@@ -33,5 +33,5 @@ $RECYCLE.BIN/
 .Trash-*/
 .nfs*
 
-# Agent skills installed from skills-lock.json
-.agents/skills/
+# Keep skills-lock.json tracked and install skills locally.
+/.agents/skills/
