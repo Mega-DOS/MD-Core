@@ -37,3 +37,15 @@ def check_process(port):
         require(port.line(b"BUFFERS") == inventory, "Changed reservations")
     check_status(port, ready, port.line(b"STATUS").decode())
     print("User   repeated ring 3 exit, intact scratch, buffers and kernel CPU mappings")
+
+
+def check_timer(port):
+    # Each run keeps a counter in RAX, a register marker and a copy
+    # on its stack. A timer must recover it without a voluntary trap.
+    for _ in range(3):
+        reply = port.line(b"TEST TIMER")
+        require(re.fullmatch(rb"Timer 4 preemptions  progress [1-9]\d*  stack intact\r\n"
+                             rb"User CS 33  fault 6  error 0\r\n\*", reply),
+                f"Failed to resume ring 3: {reply!r}")
+        require(port.line(b"TEST USER") == b"User CS 33  exit 51\r\n*", "Lost the next launch")
+    print("Timer  four preemptions, preserved progress, fault after resume, relaunch")

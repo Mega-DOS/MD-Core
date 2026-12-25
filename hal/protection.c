@@ -24,6 +24,7 @@ static uint64_t gdt[7] = {0, 0x00af9b000000ffff, 0x00cf93000000ffff};
 static uint8_t tss[104];
 static struct stack emergency, double_fault, nmi, privilege;
 void exit_entry(void);
+void timer_entry(void);
 void trap0(void);
 void trap1(void);
 void trap3(void);
@@ -108,6 +109,7 @@ void install_exceptions(void) {
     vector(16, (uintptr_t)trap16, 1);
     vector(17, (uintptr_t)trap17, 1);
     vector(19, (uintptr_t)trap19, 1);
+    vector(USER_TIMER, (uintptr_t)timer_entry, 0);
     vector(USER_EXIT, (uintptr_t)exit_entry, 0);
     idt[USER_EXIT].flags |= 0x6000; // Only this gate accepts INT from ring 3.
     vector(255, (uintptr_t)spurious_entry, 0);
@@ -294,6 +296,21 @@ void user_map(const struct machine *state, const void *record, uintptr_t stack) 
         "mov %%cr0, %%rax; bts $3, %%rax; mov %%rax, %%cr0"
         ::: "rax", "rcx", "rdx", "memory", "cc");
     switch_root((uintptr_t)process_root);
+}
+
+void user_slice(void) {
+    volatile uint32_t *apic = (volatile uint32_t *)LOCAL_APIC;
+    // Divide by 16 (encoding 3). Only the initial count starts this
+    // one-shot timer. No wall-clock promise, just a bounded turn on Q35.
+    apic[0x3e0 / 4] = 3;
+    apic[0x320 / 4] = USER_TIMER;
+    apic[0x380 / 4] = 250000;
+    user_enter();
+    // Mask and cancel before examining the saved frame. An exit or
+    // fault doesn't own a timer IRQ and must never acknowledge one.
+    apic[0x320 / 4] = USER_TIMER | (1u << 16);
+    apic[0x380 / 4] = 0;
+    if (user_cpu.vector == USER_TIMER) apic[0xb0 / 4] = 0;
 }
 
 void user_unmap(void) {

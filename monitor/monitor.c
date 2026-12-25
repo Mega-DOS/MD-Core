@@ -372,6 +372,10 @@ static void result(enum outcome outcome) {
         text("Launch refused\r\n");
         return;
     }
+    if (process_ticks == 4 && user_cpu.vector == 6) {
+        text("Timer 4 preemptions  progress "); number(user_cpu.rax, 10);
+        text("  stack intact\r\n");
+    }
     text("User CS "); number(user_cpu.cs, 16);
     if (outcome == EXITED) {
         text("  exit "); number(user_cpu.rax, 10);
@@ -401,7 +405,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     if (!count) return;
     const char *op = word[0];
     if (count == 1 && equal(op, "HELP")) {
-        text("HELP  TEST FAIL  TEST USER  TEST FAULT  STATUS  REGS  MAP\r\n"
+        text("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
@@ -412,6 +416,8 @@ static void command(struct line *editor, const struct handoff *boot, const struc
         result(process_test(state, SIMPLE, (uintptr_t)scratch));
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAULT"))
         result(process_test(state, DENIED, (uintptr_t)scratch));
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "TIMER"))
+        result(process_test(state, SPINNER, (uintptr_t)scratch));
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
     else if (count == 1 && equal(op, "MAP")) memory_map(boot);

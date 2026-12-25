@@ -8,6 +8,7 @@
 #include "../hal/user.h"
 
 enum outcome { REFUSED, EXITED, FAULTED };
-enum fixture { SIMPLE, DENIED };
+enum fixture { SIMPLE, DENIED, SPINNER };
+extern unsigned process_ticks;
 extern uintptr_t fault_address;
 enum outcome process_test(const struct machine *state, enum fixture test, uintptr_t scratch);

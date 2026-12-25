@@ -121,6 +121,7 @@ void serial_write(uint8_t byte) {
 // so we can link monitor.c on a host with no x86 registers or real UART.
 struct cpu_frame user_cpu;
 uintptr_t fault_address;
+unsigned process_ticks;
 enum outcome process_test(const struct machine *s, enum fixture test, uintptr_t scratch) {
     (void)s; (void)test; (void)scratch; abort();
 }

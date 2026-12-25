@@ -10,7 +10,7 @@ import re
 import time
 from uuid import UUID
 
-HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  STATUS  REGS  MAP\r\n"
+HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"

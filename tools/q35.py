@@ -407,11 +407,12 @@ def main():
     with guest(*base, extra=vga) as port:
         check_artifacts(port, BUILD)
     check_dma(guest, base, vga, BUILD, BANNER)
-    from check_process import check_process, check_no_nx
+    from check_process import check_process, check_no_nx, check_timer
     with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
         check_no_nx(port)
     with guest(*base) as port:
         check_process(port)
+        check_timer(port)
     print("Stage 0 console, buffer, recovery, artifact and DMA checks passed")
 
 

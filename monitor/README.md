@@ -20,6 +20,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | --- | --- |
 | `HELP` | List available operations. |
 | `TEST USER` | [Return the ring 3 code selector](../hal/docs/user.md) as the exit status. |
+| `TEST TIMER` | [Preempt and resume](../hal/docs/user.md#take-the-cpu-back) a loop four times, then contain its deliberate fault. |
 | `TEST FAULT` | Try a user write to monitor scratch and report the protection fault. |
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
 | `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |

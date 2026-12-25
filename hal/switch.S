@@ -117,6 +117,23 @@ trap19:
     pushq $19
     jmp .Lcapture
 
+// A just-expired timer may be pending when the next monitor wait
+// enables interrupts. Acknowledge that stale tick on the kernel stack.
+// Only an interrupted user task has a parked caller to return to.
+.globl timer_entry
+timer_entry:
+    testb $3, 8(%rsp)
+    jnz .Luser_tick
+    push %rax
+    mov $0xfee000b0, %eax
+    movl $0, (%rax)
+    pop %rax
+    iretq
+.Luser_tick:
+    pushq $0
+    pushq $80
+    jmp .Lcapture
+
 .globl exit_entry
 exit_entry:
     // INT 80h crosses privilege levels. The CPU fetched RSP0 from the

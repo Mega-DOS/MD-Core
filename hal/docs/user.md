@@ -51,3 +51,20 @@ write and user bits. CR2 names the refused address. The monitor keeps its
 scratch byte and its reservations. A kernel fault still stops the machine.
 [The guest test](../../tools/check_process.py) repeats both commands,
 checks the actual RAM and walks the original page tables after return.
+
+## Take the CPU back
+
+Run `TEST TIMER`. The loop increments RAX, compares a byte on its stack
+and branches back. It makes no service call. [user_slice](../protection.c)
+arms the local APIC for a single countdown before each entry. When it
+expires, vector 0x50 saves the exact interrupted context on the privilege
+stack. The kernel masks the timer and acknowledges the interrupt.
+
+On every tick [the kernel](../../microkernel/process.c) checks RIP against
+the three instruction boundaries in that loop, checks RSP and both copies
+of the marker, and requires RAX to advance. It resumes with the saved
+flags, so even a tick between the compare and the branch is safe. After
+four interruptions the kernel changes just the compared byte. The
+resumed program reaches UD2, which deliberately raises fault 6. The
+next launch gets a clean stack. The countdown demonstrates preemption
+on this guest and makes no promise about real time.
