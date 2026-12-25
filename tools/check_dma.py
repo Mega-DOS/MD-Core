@@ -119,8 +119,8 @@ def check_dma(guest, base, vga, directory, banner_prefix):
         check_status(port, ready, status, 1280 * 800 * 4)
         answer = check_memory(port, status)
         compare(port, directory / "dma.png", ready + "STATUS\r\n" + status)
-        require(port.line(b"RUN DEMO") == b"RUN requires process isolation and preemption\r\n*",
-                "DMA alone must never authorize user execution")
+        require(port.line(b"RUN DEMO") == b"RUN refused No such buffer\r\n*",
+                "DMA alone must never authorize a missing program")
     check_trace(trace.read_text(), answer)
 
     # Boot the exact same disk. The last case goes past VT-d setup,

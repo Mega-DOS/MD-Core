@@ -24,7 +24,9 @@ An overlong line or an invalid byte invalidates the entire command.
 | `TEST FAULT` | Try a user write to monitor scratch and report the protection fault. |
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
 | `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |
-| `REGS` | Sample CS, RSP and control registers in the running monitor. |
+| `REGS` | Inspect the suspended program or sample the running monitor. |
+| `RUN name` | [Launch an uploaded executable](#run-an-uploaded-program) in ring 3. |
+| `CONT`, `ABORT` | Resume a safe suspended program or terminate it and release its resources. |
 | `MAP` | Print the GPT disk GUID in disk byte order, device and file paths, and the final EFI region map. |
 | `CREATE name size` | Reserve an empty buffer. Use decimal bytes, `K` for KiB or `M` for MiB. |
 | `BUFFERS` | List names, readable lengths, capacities and states, then show free space in the pool. |
@@ -41,8 +43,34 @@ An overlong line or an invalid byte invalidates the entire command.
 For example, if `STATUS` reports `Physical scratch 12F000-12FFFF`, enter
 `POKE 12F000 2A` and then `PEEK 12F000`. The address can change between builds.
 Scratch is volatile. BREAK at the prompt discards a partial command.
-`RUN` reports the missing process isolation and preemption. Supervised execution
-and general memory access remain future work.
+## Run an uploaded program
+
+From MD-Core, run `python3 -B tools/program.py .build` and `make run`
+or `make keyboard`. Use the terminal for this example. The host reads
+the file and sends the two BREAK signals over QMP. Everything else
+executes on the guest.
+
+```text
+CREATE LOOP 4K
+:load LOOP .build/SPIN.EXE
+RUN LOOP
+:break
+REGS
+CONT
+:break
+REGS
+ABORT
+BUFFERS
+```
+
+Compare RAX at the two stops. It counts loop iterations. While suspended,
+the image stays in use and `REGS` shows the process. A second launch or
+`DROP LOOP` is refused. An unsafe stack or instruction pointer prevents
+continuation. `ABORT` discards private execution state and leaves the
+uploaded image complete. Try `EXIT.EXE` in another buffer for exit 42.
+Read the [accepted PE32+ subset](docs/program.md) before trying other images.
+
+## See the framebuffer
 
 With `make display`, look at `.build/live.png` after each prompt. The
 [framebuffer console](../display/docs/README.md) shows the accepted command

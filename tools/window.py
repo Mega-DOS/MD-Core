@@ -117,12 +117,17 @@ class Window:
         self.terminal = sys.stdin
         self.pending = bytearray()
         self.loading = False
+        self.running = False
+        self.tail = b""
         self.refresh = True
         self.retry = None
 
     def command(self, line):
         if line == ":quit":
             self.view.closed = True
+            return
+        if self.running and line != ":break":
+            print("Program running. Type :break or :quit", flush=True)
             return
         if self.job:
             if line == ":break":
@@ -151,15 +156,25 @@ class Window:
 
     def show(self, reply):
         self.loading = reply == b"READY LOAD\r\n"
+        self.observe(reply)
         sys.stdout.buffer.write(reply)
         sys.stdout.buffer.flush()
         self.refresh = True
+
+    def observe(self, data):
+        # The PS/2 operator can launch a test too. A pipe can split
+        # either the running announcement or the next prompt.
+        self.tail = (self.tail + data)[-16:]
+        if self.tail.endswith(b"\r\n*"):
+            self.running = False
+        elif self.tail.endswith(b"Running\r\n"):
+            self.running = True
 
     def update(self):
         keys = self.view.keys()
         if self.view.closed:
             return
-        if keys and not self.job and not self.loading:
+        if keys and not self.job and not self.loading and not self.running:
             type_keys(self.port, keys)
             self.refresh = True
             # QMP may acknowledge a key before the guest paints it. Take
@@ -181,6 +196,7 @@ class Window:
             if not data:
                 self.view.closed = True
                 return
+            self.observe(data)
             sys.stdout.buffer.write(data)
             sys.stdout.buffer.flush()
             if b"*" in data or data.endswith(b"\n"):

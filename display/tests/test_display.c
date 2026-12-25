@@ -119,6 +119,15 @@ void serial_write(uint8_t byte) {
 
 // The test never requests STATUS or REGS. Supply the missing HAL symbols
 // so we can link monitor.c on a host with no x86 registers or real UART.
+uint8_t user_code[PAGE];
+[[noreturn]] void stop(const char *reason) { (void)reason; abort(); }
+bool process_stopped(void) { return false; }
+bool process_resumable(const struct machine *s) { (void)s; abort(); }
+void process_abort(void) { abort(); }
+enum outcome process_continue(const struct machine *s) { (void)s; abort(); }
+enum outcome process_run(const struct machine *s, unsigned entry) {
+    (void)s; (void)entry; abort();
+}
 struct cpu_frame user_cpu;
 uintptr_t fault_address;
 unsigned process_ticks;

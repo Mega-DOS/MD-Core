@@ -138,6 +138,7 @@ def check_recovery(port, directory):
     command("load all", b"Buffer is not empty\r\n*")
     command("peek all ff", b"ALL +FF  FF\r\n*")
     command("peek all 0", b"ALL +0  00\r\n*")
+    command("run cut", b"RUN refused Incomplete output. Use DUMP\r\n*")
     rows = [("CUT", 5, 10, "INCOMPLETE"), ("FRAMING", 3, 10, "INCOMPLETE"),
             ("CHECKSUM", 10, 10, "INCOMPLETE"), ("LIMIT", 0, 9, "INCOMPLETE"),
             ("RETRY", 10, 10, "COMPLETE"), ("ALL", len(payload), len(payload), "COMPLETE"),

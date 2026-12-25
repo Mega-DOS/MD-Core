@@ -17,6 +17,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,6 +31,7 @@ BUILD = ROOT / ".build"
 UTM = Path("/Applications/UTM.app/Contents")
 BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
 READY = b"READY LOAD\r\n"
+RUNNING = b"Running\r\n"
 NAK, ENQ, ACK_PROMPT = b"\x15", b"\x05", b"\x06*"
 
 
@@ -222,6 +224,14 @@ class Console:
             return self.send_break()
         if len(line) > 79 or any(not " " <= c <= "~" for c in line):
             return b"Host expects up to 79 printable ASCII characters\r\n*"
+        # A running program has no prompt yet. Let both operator UIs
+        # accept a physical BREAK while a spin owns the guest CPU.
+        if line.upper().split()[:1] in (["RUN"], ["CONT"]):
+            self.write(line.encode("ascii") + b"\r\n")
+            reply = self.until(b"*", alternate=RUNNING)
+            if reply == RUNNING and (self.buffer or select.select([self.reader], [], [], 0.05)[0]):
+                reply += self.until(b"*")
+            return reply
         return self.line(line.encode("ascii"))
 
     # QMP acceptance proves only that QEMU received our request. Wait for
@@ -298,6 +308,21 @@ def interactive(port, greeting, display=False):
             if line == ":quit":
                 break
             reply = port.operator(line)
+            if reply == RUNNING:
+                show(reply)
+                print("Type :break to suspend the program")
+                while True:
+                    readers = select.select([port.reader, sys.stdin], [], [])[0]
+                    if port.reader in readers:
+                        reply = port.until(b"*")
+                        break
+                    command = input()
+                    if command == ":quit":
+                        return
+                    if command == ":break":
+                        reply = port.send_break()
+                        break
+                    print("Program running. Type :break or :quit")
             if reply == READY:
                 # Bare LOAD has no host file. Preserve the operator's
                 # chance to interrupt the real receiver with BREAK.
@@ -413,6 +438,11 @@ def main():
     with guest(*base) as port:
         check_process(port)
         check_timer(port)
+        from check_program_image import check_program_image, check_exit, check_control, check_unsafe
+        check_program_image(port)
+        check_exit(port)
+        check_control(port)
+        check_unsafe(port)
     print("Stage 0 console, buffer, recovery, artifact and DMA checks passed")
 
 

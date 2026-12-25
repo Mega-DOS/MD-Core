@@ -65,6 +65,10 @@ Python that includes `tkinter`. Click the window, type
 `HELX`, press Backspace, type `P` and press Return. The terminal remains
 connected to COM1. Close the window or type `:quit` in the terminal to exit.
 
+[Launch a program in ring 3](monitor/README.md#run-an-uploaded-program)
+with `RUN`, send `:break`, inspect `REGS`, resume with `CONT` and end with
+`ABORT`. Use the [example generator](tools/program.py) to create the images.
+
 Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
 `CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it
 five bytes. Try [`EXAM SOURCE 0`](monitor/README.md#examine-memory) to

@@ -8,6 +8,7 @@
 #include "monitor.h"
 #include "../microkernel/process.h"
 #include "buffers.h"
+#include "program.h"
 #include "transfer.h"
 #include "stream.h"
 #include "font.h"
@@ -122,6 +123,17 @@ static void report(const struct handoff *boot, const struct machine *state) {
 }
 
 static void registers(void) {
+    if (process_stopped()) {
+        text("User CS "); number(user_cpu.cs, 16);
+        text("  RIP "); number(user_cpu.rip, 16);
+        text("  RSP "); number(user_cpu.rsp, 16);
+        text("  RAX "); number(user_cpu.rax, 16);
+        text("\r\nRBX "); number(user_cpu.rbx, 16);
+        text("  RCX "); number(user_cpu.rcx, 16);
+        text("  RDX "); number(user_cpu.rdx, 16);
+        text("  FLAGS "); number(user_cpu.flags, 16); text("\r\n");
+        return;
+    }
     struct registers r;
     read_registers(&r);
     text("Monitor  CS "); number(r.cs, 16);
@@ -389,6 +401,49 @@ static void result(enum outcome outcome) {
     text("\r\n");
 }
 
+static buffer_id borrowed;
+
+static void release_image(void) {
+    if (!buffer_pin(borrowed, false)) stop("program buffer lifetime");
+    borrowed = 0;
+}
+
+static void run(const struct machine *state, const char *name) {
+    unsigned entry = 0;
+    if (name) {
+        // Check ownership BEFORE the loader touches the private code
+        // page. Even a malformed second RUN must leave a stop resumable.
+        if (process_stopped()) { text("RUN refused Process suspended\r\n"); return; }
+        buffer_id id = buffer_find(name);
+        const char *error = program_load(id, user_code, &entry);
+        if (error || !buffer_pin(id, true)) {
+            text("RUN refused "); text(error ? error : "Buffer unavailable"); text("\r\n");
+            return;
+        }
+        borrowed = id;
+    } else {
+        if (!process_stopped()) { text("No suspended process\r\n"); return; }
+        if (!borrowed || !buffer_capacity(borrowed) || !process_resumable(state)) {
+            text("CONT refused Unsafe context\r\n");
+            return;
+        }
+    }
+    text("Running\r\n");
+    terminal_present(&display, "", 0);
+    enum outcome out = name ? process_run(state, entry) : process_continue(state);
+    if (out == SUSPENDED) {
+        // BREAK is global, even when a local command initiated the run.
+        for (unsigned i = 0; i < 2; ++i) {
+            lines[i].used = 0;
+            lines[i].invalid = lines[i].cr = false;
+        }
+        text(process_resumable(state) ? "BREAK  suspended\r\n" : "Unsafe context  suspended\r\n");
+        return;
+    }
+    release_image();
+    result(out);
+}
+
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
     char *line = editor->data;
     // Split the private line in place. Three tokens cover POKE address byte.
@@ -410,6 +465,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+             "RUN name  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "USER"))
@@ -433,7 +489,14 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);
-    else if (equal(op, "RUN")) text("RUN requires process isolation and preemption\r\n");
+    else if (count == 2 && equal(op, "RUN")) run(state, word[1]);
+    else if (count == 1 && equal(op, "CONT")) run(state, NULL);
+    else if (count == 1 && equal(op, "ABORT")) {
+        if (!process_stopped()) { text("No suspended process\r\n"); return; }
+        process_abort();
+        release_image();
+        text("Aborted\r\n");
+    }
     else text("Unknown command or arguments. Try HELP\r\n");
 }
 

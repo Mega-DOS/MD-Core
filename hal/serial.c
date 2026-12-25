@@ -110,6 +110,24 @@ struct input console_read(void) {
     }
 }
 
+bool process_break(void) {
+    // During RUN, drain the UART on each timer tick so ordinary bytes
+    // cannot hide a later BREAK or become a command at the next prompt.
+    // status() saves the first line condition even on an IRQ path.
+    for (unsigned i = 0; i < 16; ++i) {
+        uint8_t sample = status();
+        if (condition == SERIAL_BREAK) {
+            condition = 0;
+            out8(IIR, 3);
+            return true;
+        }
+        condition = 0;
+        if (!(sample & 1)) break;
+        in8(DATA);
+    }
+    return false;
+}
+
 int serial_read(void) {
     // Drain key events too. A local Return must never end a frame or
     // submit a half-typed command when the prompt comes back.

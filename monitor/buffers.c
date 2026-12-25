@@ -22,7 +22,7 @@ struct slot {
     struct buffer_info info;
     uint16_t pages[POOL_PAGES];
     size_t required;
-    bool failed;
+    bool failed, pinned;
 };
 static struct slot slots[BUFFER_COUNT];
 
@@ -193,9 +193,19 @@ static uint8_t *at(struct slot *s, size_t offset) {
     return &pool[s->pages[offset / PAGE]][offset % PAGE];
 }
 
+// A program borrows a COMPLETE image immutably. While it is suspended
+// it looks busy to DROP and SAVE, but is never an appendable producer.
+bool buffer_pin(buffer_id id, bool acquire) {
+    struct slot *s = resolve(id);
+    if (!s || s->pinned == acquire || (acquire && s->info.state != COMPLETE)) return false;
+    s->pinned = acquire;
+    s->info.state = acquire ? IN_USE : COMPLETE;
+    return true;
+}
+
 bool buffer_append(buffer_id id, uint8_t byte) {
     struct slot *s = resolve(id);
-    if (!s || s->info.state != IN_USE) return false;
+    if (!s || s->pinned || s->info.state != IN_USE) return false;
     if (s->failed || s->info.length >= s->info.capacity) {
         s->failed = true;
         return false;
@@ -207,7 +217,7 @@ bool buffer_append(buffer_id id, uint8_t byte) {
 
 bool buffer_finish(buffer_id id, bool success) {
     struct slot *s = resolve(id);
-    if (!s || s->info.state != IN_USE) return false;
+    if (!s || s->pinned || s->info.state != IN_USE) return false;
     // A producer can stop early or ignore a short write. Keep the actual
     // prefix for inspection even if it incorrectly reports success.
     bool complete = success && !s->failed && s->info.length >= s->required;

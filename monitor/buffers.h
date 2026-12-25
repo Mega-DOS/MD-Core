@@ -41,4 +41,5 @@ const char *buffer_export(buffer_id id, bool diagnostic, size_t *length);
 const char *buffer_begin(buffer_id id, size_t required);
 bool buffer_append(buffer_id id, uint8_t byte);
 bool buffer_finish(buffer_id id, bool success);
+bool buffer_pin(buffer_id id, bool acquire);
 bool buffer_read(buffer_id id, size_t offset, uint8_t *out);

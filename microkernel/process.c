@@ -9,6 +9,7 @@
 
 uintptr_t fault_address;
 unsigned process_ticks;
+static bool stopped;
 alignas(PAGE) static uint8_t stack[PAGE];
 // A5 MDLP launch header. The reserved fields, grant and argument
 // counts and the rest of the page start at zero. Three user pages.
@@ -38,7 +39,7 @@ static bool progressed(uint64_t last) {
         && user_cpu.rbx == 0x12345678 && marker == user_cpu.rbx && user_cpu.rax > last;
 }
 
-static enum outcome execute(const struct machine *state, unsigned entry, bool spinner) {
+static void prepare(unsigned entry) {
     clear(&user_cpu, sizeof user_cpu);
     user_cpu.cs = USER_CS;
     user_cpu.ss = USER_SS;
@@ -47,13 +48,45 @@ static enum outcome execute(const struct machine *state, unsigned entry, bool sp
     user_cpu.flags = 0x202; // Fixed bit 1, IF on and no I/O privilege.
     user_cpu.rcx = USER_RECORD;
     user_cpu.rdx = 48;
-    user_map(state, &record, (uintptr_t)stack);
     process_ticks = 0;
+}
+
+bool process_stopped(void) { return stopped; }
+
+static bool safe_frame(void) {
+    // A user can move RSP anywhere. Do not feed an untrusted stack or
+    // control frame to IRETQ in ring zero. Require IF, forbid NT and IOPL.
+    return user_cpu.cs == USER_CS && user_cpu.ss == USER_SS
+        && user_cpu.rip >= USER_TEXT && user_cpu.rip < USER_TEXT + PAGE
+        && user_cpu.rsp >= USER_STACK && user_cpu.rsp <= USER_TOP
+        && (user_cpu.flags & 0x7200) == 0x200;
+}
+
+bool process_resumable(const struct machine *state) {
+    return stopped && user_ready(state) && safe_frame();
+}
+
+void process_abort(void) {
+    stopped = false;
+    clear(user_code, PAGE);
+    clear(stack, PAGE);
+}
+
+static enum outcome execute(const struct machine *state, bool spinner) {
+    user_map(state, &record, (uintptr_t)stack);
     uint64_t last = 0;
     for (;;) {
         user_slice();
         if (user_cpu.vector != USER_TIMER) break;
-        if (!spinner || !progressed(last) || ++process_ticks > 4) break;
+        if (!spinner) {
+            if (process_break() || !safe_frame()) {
+                user_unmap();
+                stopped = true;
+                return SUSPENDED;
+            }
+            continue;
+        }
+        if (!progressed(last) || ++process_ticks > 4) break;
         last = user_cpu.rax;
         // Ask the loop to take its fault path after the fourth resume.
         // Do not edit any saved register, flags or instruction pointer.
@@ -62,13 +95,25 @@ static enum outcome execute(const struct machine *state, unsigned entry, bool sp
     if (user_cpu.vector == 14)
         __asm__ volatile("mov %%cr2, %0" : "=r"(fault_address));
     user_unmap();
-    clear(user_code, PAGE);
-    clear(stack, PAGE);
+    process_abort();
     return user_cpu.vector == USER_EXIT ? EXITED : FAULTED;
 }
 
+enum outcome process_run(const struct machine *state, unsigned entry) {
+    if (stopped || !user_ready(state) || entry >= PAGE) return REFUSED;
+    prepare(entry);
+    return execute(state, false);
+}
+
+enum outcome process_continue(const struct machine *state) {
+    if (!process_resumable(state)) return REFUSED;
+    stopped = false;
+    return execute(state, false);
+}
+
 enum outcome process_test(const struct machine *state, enum fixture test, uintptr_t scratch) {
-    if (!user_ready(state)) return REFUSED;
+    if (stopped || !user_ready(state)) return REFUSED;
+    prepare(0);
     if (test == SPINNER) {
         // MOV EBX,marker / PUSH RBX / INC RAX / CMP byte [RSP-16],0
         // / JE back to INC / UD2. UD2 deliberately raises exception 6.
@@ -77,7 +122,7 @@ enum outcome process_test(const struct machine *state, enum fixture test, uintpt
             0x80,0x7c,0x24,0xf0,0, 0x74,0xf6, 0x0f,0x0b
         };
         __builtin_memcpy(user_code, spin, sizeof spin);
-        return execute(state, 0, true);
+        return execute(state, true);
     }
     if (test == DENIED) {
         // MOVABS RAX,scratch, then MOV byte [RAX],A5. This page is
@@ -88,11 +133,11 @@ enum outcome process_test(const struct machine *state, enum fixture test, uintpt
         };
         __builtin_memcpy(user_code, attempt, sizeof attempt);
         __builtin_memcpy(user_code + 2, &scratch, 8);
-        return execute(state, 0, false);
+        return execute(state, false);
     }
     // MOV AX,CS followed by INT 80h. The process returns its own code
     // selector through RAX. The CPU records the selector independently.
     static const uint8_t simple[] = {0x66, 0x8c, 0xc8, 0xcd, 0x80};
     __builtin_memcpy(user_code, simple, sizeof simple);
-    return execute(state, 0, false);
+    return execute(state, false);
 }

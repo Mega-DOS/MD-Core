@@ -1,0 +1,111 @@
+"""tools/check_program_image.py | Check bounded program-image refusal at RUN.
+
+The public seam is a completed uploaded monitor buffer named by the RUN command.
+QMP independently observes user privileges, mappings and the launch record.
+See ../monitor/docs/program.md.
+
+Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+"""
+
+from artifacts import upload
+
+
+def check_program_image(port):
+    """Upload a malformed PE image and require a loader refusal."""
+    port.line(b"CREATE BADIMAGE 4K")
+    upload(port, "BADIMAGE", b"not a PE image")
+    result = port.line(b"RUN BADIMAGE").decode("ascii")
+    if not result.startswith("RUN refused "):
+        raise RuntimeError(f"Malformed image was not refused by the loader: {result!r}")
+    print(result.rstrip())
+    from program import EXIT, executable
+    from check_guest import require
+    for offset, value in ((0x84, 0), (0x98+80, 1), (0x98+108, 1),
+                          (0x98+16, len(EXIT)), (0x188+39, 0xe0)):
+        # Wrong CPU, unaligned stack, import directories, padding entry,
+        # or writable code. A completed upload alone gives no authority.
+        broken = bytearray(executable(EXIT))
+        broken[offset] = value
+        port.line(b"DROP BADIMAGE")
+        port.line(b"CREATE BADIMAGE 4K")
+        upload(port, "BADIMAGE", bytes(broken))
+        require(port.line(b"RUN BADIMAGE").startswith(b"RUN refused "), "Malformed PE accepted")
+
+
+def check_exit(port):
+    from program import EXIT, executable
+    from check_guest import require
+    port.line(b"CREATE DONE 4K")
+    require(port.line(b"RUN DONE").startswith(b"RUN refused "), "Ran empty slot")
+    upload(port, "DONE", executable(EXIT))
+    for _ in range(2):
+        result = port.line(b"RUN DONE")
+        require(result == b"Running\r\nUser CS 33  exit 42\r\n*", f"Bad user exit: {result!r}")
+
+
+def check_control(port):
+    import re
+    import time
+    from program import SPIN, executable
+    from check_guest import physical, require
+
+    def interrupt(line):
+        port.write(line + b"\r\n")
+        port.expect(b"Running\r\n")
+        # QMP samples the actual processor. Verify real user execution
+        # before sending BREAK and inspect the read-only A5 launch page.
+        deadline = time.monotonic() + 2
+        while True:
+            registers = port.hmp("info registers")
+            if "CPL=3" in registers:
+                break
+            require(time.monotonic() < deadline, "Never observed a live ring 3 spin")
+        root = int(re.search(r"CR3=([0-9a-f]+)", registers)[1], 16)
+        for index in (0, 1, 0):
+            slot, = physical(port, root + 8*index)
+            require(slot & 7 == 7, "User branch not accessible")
+            root = slot & ~4095
+        entries = physical(port, root, count=512)
+        require([i for i, v in enumerate(entries) if v] == [1, 3, 5], "Stray user page")
+        require([v & ((1 << 63) | 7) for v in (entries[1], entries[3], entries[5])]
+                == [5, (1 << 63) | 5, (1 << 63) | 7], "User permissions")
+        launch = physical(port, entries[3] & 0xffffffffff000, count=6)
+        require(launch == [0x00300001504c444d, 48, 12288, 12288, 0, 0], "Bad launch page")
+        port.write(b"\x00")  # ordinary data cannot request a stop
+        time.sleep(0.025)
+        require(port.send_break() == b"BREAK  suspended\r\n*", "BREAK did not suspend")
+        saved = port.line(b"REGS")
+        match = re.search(rb"User CS 33  RIP 4000100[03]  RSP 40006000  RAX ([0-9A-F]+)", saved)
+        require(match, f"Missing stopped context: {saved!r}")
+        return int(match[1], 16)
+
+    require(port.line(b"CREATE LOOP 4K") == b"OK\r\n*", "Create program")
+    upload(port, "LOOP", executable(SPIN))
+    saved = port.line(b"BUFFERS")
+    first = interrupt(b"RUN LOOP")
+    require(b"IN USE" in port.line(b"BUFFERS"), "Lost image pin")
+    require(port.line(b"DROP LOOP") == b"Buffer in use\r\n*", "Dropped live program")
+    require(port.line(b"RUN DONE").startswith(b"RUN refused "), "Overwrote suspended context")
+    require(port.line(b"TEST USER") == b"Launch refused\r\n*", "Reused live slot")
+    second = interrupt(b"CONT")
+    require(second > first > 0, "CONT failed to advance from the saved counter")
+    require(port.line(b"ABORT") == b"Aborted\r\n*", "ABORT")
+    for verb in (b"CONT", b"ABORT"):
+        require(port.line(verb) == b"No suspended process\r\n*", "Stale process")
+    require(port.line(b"BUFFERS") == saved, "Process lifetime changed inventory")
+    require(port.line(b"RUN DONE").endswith(b"exit 42\r\n*"), "Relaunch failed")
+    print(f"RUN    observed ring 3, BREAK / CONT counter {first} -> {second}, ABORT and relaunch")
+
+
+def check_unsafe(port):
+    from check_guest import require
+    from program import executable
+    port.line(b"CREATE UNSAFE 4K")
+    # Clear ESP, then loop without touching the stack. A saved stack
+    # pointer outside the private allocation must prevent CONT.
+    upload(port, "UNSAFE", executable(bytes.fromhex("31e4 ebfe")))
+    port.write(b"RUN UNSAFE\r\n")
+    port.expect(b"Running\r\n")
+    require(port.until(b"*") == b"Unsafe context  suspended\r\n*", "No unsafe stop")
+    require(port.line(b"CONT") == b"CONT refused Unsafe context\r\n*", "Unsafe CONT")
+    require(port.line(b"ABORT") == b"Aborted\r\n*", "Cannot clean up unsafe stop")

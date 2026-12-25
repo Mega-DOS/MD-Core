@@ -15,6 +15,7 @@ HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
         "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+        "RUN name  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
         "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n*")
 
 
@@ -157,7 +158,7 @@ def check(port, output):
         exchange(f"POKE {address:X} 20", "Outside physical scratch. See STATUS\r\n*")
     exchange(f"POKE {lo:X} 100", "Expected hexadecimal address and byte\r\n*")
     exchange(f"PEEK 10000000000{lo:06X}", "Expected hexadecimal address and byte\r\n*")
-    exchange("run demo", "RUN requires process isolation and preemption\r\n*")
+    exchange("run demo", "RUN refused No such buffer\r\n*")
     exchange("H\0ELP", "Invalid command line\r\n*")
     exchange(" " * 80 + "HELP", "Invalid command line\r\n*")
     exchange("helx\bp", HELP)

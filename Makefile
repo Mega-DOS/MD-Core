@@ -34,7 +34,7 @@ test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		display/tests/test_display.c display/text.c hal/video.c \
-		monitor/monitor.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
+		monitor/monitor.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-keys:
