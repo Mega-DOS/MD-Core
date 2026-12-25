@@ -21,6 +21,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
 | How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |
 | How does a key become text? | [PS/2 input](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) | [Controller](hal/keyboard.c) → [scan codes](hal/keys.c) → [separate lines](monitor/docs/README.md#two-inputs-at-one-prompt) → [preview](display/text.c) |
+| Where does `CREATE SOURCE 64K` get its RAM? | [Buffer walkthrough](monitor/docs/README.md#follow-a-named-buffer) | [Commands](monitor/monitor.c) → [reservations and byte bounds](monitor/buffers.c) → [lifetime tests](monitor/tests/test_buffers.c) |
 | What happens when I type `HELP`? | [Monitor](monitor/docs/README.md) | [monitor and command](monitor/monitor.c) → [put_byte](monitor/stream.c) → [serial_write](hal/serial.c) |
 
 The kernel calls the HAL several times. Keep [start.c](microkernel/start.c)

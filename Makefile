@@ -7,7 +7,7 @@
 
 CLANG ?= clang
 
-.PHONY: build run display keyboard test test-display test-keys
+.PHONY: build run display keyboard test test-display test-keys test-buffers
 
 build:
 	python3 -B tools/build.py
@@ -24,8 +24,8 @@ keyboard: build
 test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		display/tests/test_display.c display/text.c hal/video.c monitor/monitor.c monitor/stream.c \
-		-o .build/test-display
+		display/tests/test_display.c display/text.c hal/video.c \
+		monitor/monitor.c monitor/buffers.c monitor/stream.c -o .build/test-display
 	.build/test-display
 
 test-keys:
@@ -33,7 +33,13 @@ test-keys:
 	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_keys.c hal/keys.c -o .build/test-keys
 	.build/test-keys
 
-test: build test-display test-keys
+test-buffers:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		monitor/tests/test_buffers.c monitor/buffers.c -o .build/test-buffers
+	.build/test-buffers
+
+test: build test-display test-keys test-buffers
 	python3 -B tools/test_docs.py
 	python3 -B tools/test_build.py
 	python3 -B monitor/tests/test_serial_protocol.py

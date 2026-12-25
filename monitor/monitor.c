@@ -6,11 +6,12 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "monitor.h"
+#include "buffers.h"
 #include "stream.h"
 #include "font.h"
 
 // Static storage starts zeroed. A null data pointer selects COM1.
-// The separate scratch page is the only RAM that PEEK and POKE expose.
+// Physical PEEK and POKE stay inside scratch. Named reads use buffer IDs.
 static struct stream console;
 static struct terminal display;
 alignas(PAGE) static uint8_t scratch[PAGE];
@@ -69,6 +70,14 @@ static void bytes(const uint8_t *p, size_t count) {
     text("\r\n");
 }
 
+static void pool_status(void) {
+    // These pages are already included in the linked image. Creating a
+    // buffer charges the pool, never the firmware's conventional count.
+    text("Buffer RAM "); number(buffer_free_bytes(), 10);
+    text(" / "); number(POOL_BYTES, 10);
+    text(" bytes free in image (4 KiB pages)\r\n");
+}
+
 static void report(const struct handoff *boot, const struct machine *state) {
     text("Q35  RAM pages "); number(RAM_BYTES / PAGE, 10);
     text("  conventional "); number(state->free_pages, 10);
@@ -90,6 +99,7 @@ static void report(const struct handoff *boot, const struct machine *state) {
     text("\r\nPhysical scratch "); number((uintptr_t)scratch, 16);
     text("-"); number((uintptr_t)scratch + sizeof scratch - 1, 16);
     text("\r\n");
+    pool_status();
 }
 
 static void registers(void) {
@@ -119,14 +129,18 @@ static void memory_map(const struct handoff *boot) {
     }
 }
 
+static unsigned hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 16; // Not a hexadecimal digit.
+}
+
 static bool parse_hex(const char *s, uintptr_t *out) {
     uintptr_t result = 0;
     if (!s || !*s) return false;
     while (*s) {
-        unsigned digit;
-        if (*s >= '0' && *s <= '9') digit = *s - '0';
-        else if (*s >= 'A' && *s <= 'F') digit = *s - 'A' + 10;
-        else return false;
+        unsigned digit = hex_digit(*s);
+        if (digit == 16) return false;
         // Reject before shifting in another digit. A wrapped address
         // could otherwise look like a perfectly valid scratch address.
         if (result > UINTPTR_MAX / 16) return false;
@@ -160,6 +174,72 @@ static bool equal(const char *s, const char *command) {
     return *s == *command;
 }
 
+static void buffer_result(const char *error) {
+    text(error ? error : "OK");
+    text("\r\n");
+}
+
+static void column(size_t value) {
+    // Right-align the decimal counts so unused capacity is easy to spot.
+    unsigned digits = 1;
+    for (size_t n = value; n >= 10; n /= 10) ++digits;
+    for (; digits < 10; ++digits) character(' ');
+    number(value, 10);
+}
+
+static void inventory(void) {
+    text("NAME                LENGTH  CAPACITY  STATE\r\n");
+    for (unsigned i = 0; i < BUFFER_COUNT; ++i) {
+        struct buffer_info b;
+        if (!buffer_describe(i, &b)) continue;
+        for (unsigned j = 0; j < NAME_LIMIT; ++j)
+            character(b.name[j] ? b.name[j] : ' ');
+        column(b.length);
+        column(b.capacity);
+        text("  ");
+        if (b.state == EMPTY) text("EMPTY");
+        else if (b.state == IN_USE) text("IN USE");
+        else if (b.state == COMPLETE) text("COMPLETE");
+        else text("INCOMPLETE");
+        text("\r\n");
+    }
+    pool_status();
+}
+
+static void peek_buffer(const char *name, const char *address) {
+    buffer_id id = buffer_find(name);
+    uintptr_t offset;
+    uint8_t byte;
+    if (!id) text("No such buffer\r\n");
+    else if (!parse_hex(address, &offset)) text("Expected hexadecimal offset\r\n");
+    else if (!buffer_read(id, offset, &byte)) text("Outside buffer length\r\n");
+    else {
+        text(name); text(" +"); number(offset, 16); text("  "); bytes(&byte, 1);
+    }
+}
+
+// PUT gives the operator a small test artifact before binary LOAD exists.
+// Validate the whole token before changing the buffer. A single dash
+// explicitly finishes a zero-byte result. A missing argument does nothing.
+static const char *put_hex(const char *name, const char *s) {
+    size_t digits = 0;
+    if (!equal(s, "-")) {
+        while (s[digits]) {
+            if (hex_digit(s[digits]) == 16) return "Expected hex byte pairs";
+            ++digits;
+        }
+        if (digits % 2) return "Expected hex byte pairs";
+    }
+    buffer_id id = buffer_find(name);
+    const char *error = buffer_begin(id, digits / 2);
+    if (error) return error;
+    for (size_t i = 0; i < digits; i += 2) {
+        uint8_t byte = (hex_digit(s[i]) << 4) | hex_digit(s[i+1]);
+        if (!buffer_append(id, byte)) break;
+    }
+    return buffer_finish(id, true) ? NULL : "Incomplete output";
+}
+
 static void test_failure(void) {
     // Real short write, private to the test. Keep the guard byte intact.
     uint8_t storage[2] = {0, 0xaa};
@@ -187,11 +267,18 @@ static void command(char *line, const struct handoff *boot, const struct machine
     const char *op = word[0];
     if (count == 1 && equal(op, "HELP")) {
         text("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
-             "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n");
+             "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
+             "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
+             "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
     else if (count == 1 && equal(op, "MAP")) memory_map(boot);
+    else if (count == 3 && equal(op, "CREATE")) buffer_result(buffer_create(word[1], word[2]));
+    else if (count == 1 && equal(op, "BUFFERS")) inventory();
+    else if (count == 2 && equal(op, "DROP")) buffer_result(buffer_drop(buffer_find(word[1])));
+    else if (count == 3 && equal(op, "PUT")) buffer_result(put_hex(word[1], word[2]));
+    else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);
     else if (equal(op, "RUN")) text("RUN requires process isolation and preemption\r\n");

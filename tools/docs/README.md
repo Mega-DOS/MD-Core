@@ -95,7 +95,7 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk six ways. The serial boot still takes
+`make test` boots the same disk seven times. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
 unsupported 8 MiB window. For these two boots the
@@ -132,12 +132,26 @@ without opening a window. Look at `.build/typo.png` and `.build/edited.png`
 to see the change before Return. The test waits for the expected pixels
 because an unfinished line produces no serial reply. It also tries to
 assemble a scratch write from two different devices and reads guest
-memory directly to check the result. The sixth boot removes the entire
-i8042 controller and checks that COM1 still works with VGA.
+memory directly to check the result. The [buffer checks](#how-to-check-buffer-storage) use the final two boots.
 
 Run `make test-keys` for the [scan-code checks](../../hal/tests/test_keys.c)
 alone. These exercise modifier releases, extended keys, Pause and errors
 using host arrays.
+
+## How to check buffer storage
+
+Run `make test-buffers` for the [host tests](../../monitor/tests/test_buffers.c).
+They keep one page live while reusing every other page, read back the
+bytes and try an expired ID after reusing its name and storage.
+
+The sixth `make test` boot [operates the buffers](../check_buffers.py)
+from the keyboard and COM1. It saves `.build/buffers.png`. A temporary
+QEMU memory snapshot locates the actual five-byte result inside the image.
+The test checks that physical writes to that address fail, then drops
+the buffer and reads the released pages back as zeroes. It leaves another
+buffer live when QEMU exits. The seventh boot starts a fresh guest
+without the i8042 controller and verifies an empty inventory, the full
+2 MiB pool, serial control and VGA output.
 
 [The documentation test](../test_docs.py) follows local links and checks
 heading fragments as part of `make test`. Run it alone with

@@ -35,7 +35,7 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and six guest boots
+make test     # Run host checks and seven guest boots
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
 make keyboard # Open the guest display and type directly into it (requires Tk)
@@ -55,6 +55,11 @@ For [keyboard input](monitor/README.md#use-the-keyboard), run `make keyboard`
 with a desktop Python that includes `tkinter`. Click the window, type
 `HELX`, press Backspace, type `P` and press Return. The terminal remains
 connected to COM1. Close the window or type `:quit` in the terminal to exit.
+
+Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
+`CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it
+five bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
+`BUFFERS` and `DROP SOURCE`.
 
 ## License
 

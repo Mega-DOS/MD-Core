@@ -86,8 +86,10 @@ On our 1280 × 800 guest the last pixel ends at byte 4,096,000.
 [`protect_image`](../protection.c) maps 1,000 writable, supervisor-only,
 non-executable 4 KiB pages at `0x80000000`. Video memory lies outside the
 128 MiB RAM ledger. The extra page tables live inside the guest image.
-The display boot used ten tables and the serial boot seven, both from
-seventeen reserved slots.
+With the [buffer pool](../../monitor/docs/README.md#follow-a-named-buffer),
+the display boot used eleven tables and the serial boot eight. The image
+reserves eighteen slots. A different load address can make this image
+cross two 2 MiB boundaries, requiring three leaf tables for the image alone.
 
 An absent or unsuitable mode leaves the surface empty. The same monitor
 then operates over COM1 alone. To follow a pixel store, continue to the

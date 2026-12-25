@@ -75,6 +75,53 @@ boundary. The expected error proves the write was refused, the recorded
 length stayed correct and the sentinel survived. The next `HELP` checks
 that the command loop can still accept input.
 
+## Follow a named buffer
+
+Try the [operator example](../README.md#try-a-named-buffer). At
+`CREATE SOURCE 64K`, [`command`](../monitor.c) hands two strings to
+[`buffer_create`](../buffers.c). The monitor already owns the backing
+RAM. The linker reserved 2 MiB of zero-initialized storage in the image.
+The [kernel](../../microkernel/docs/README.md#read-a-line-of-map) counted
+it at boot. No EFI call is possible or needed at this point.
+
+1. Normalize the name and check for a duplicate. Read the digits in
+   decimal. To add a digit, first check that the current count is at
+   most `(SIZE_MAX - digit) / 10`. Check the suffix before multiplying
+   by 1,024 or 1,048,576. Either operation could wrap a huge request
+   into a surprisingly small one.
+2. Check that a name slot and enough pages remain. Every failure so far
+   leaves the inventory untouched. For 64 KiB we need 16 pages. A one-byte
+   reservation costs one page, but its capacity stays one byte.
+3. Fill the slot's page list from free pages. A hole left by `DROP` is
+   usable even if the next page is occupied. Each list can hold 512
+   two-byte page numbers. All sixteen lists cost 16 KiB inside the image.
+4. Assign a fresh ID last. The single monitor loop is the only writer.
+   A later operation resolves that ID again. A name can be reused, but
+   a saved ID for the old buffer must fail after `DROP`.
+
+### Which bytes can I read?
+
+`PUT SOURCE 42494C4C59` checks the complete hex token before starting.
+Each pair becomes one byte. `buffer_append` checks against capacity
+before writing. `buffer_read` checks against the actual length before
+reading. Only after that check does `at` divide an offset by 4,096 to
+find its page and use the remainder to select one byte. For example,
+offset `1002` in hex selects byte 2 of the second page. In this example
+the five-byte result makes that offset invalid.
+
+| State | What it means |
+| --- | --- |
+| `EMPTY` | Capacity is reserved. A producer can start. |
+| `IN USE` | A writer owns the reservation. A second writer and `DROP` are refused. |
+| `COMPLETE` | The writer succeeded and met its byte commitment. A zero-byte result is possible. |
+| `INCOMPLETE` | The writer failed, stopped early or ran out of space. The prefix remains inspectable. |
+
+The interactive `PUT` finishes during one command. The [host tests](../tests/test_buffers.c)
+exercise the intermediate and failed states, including a writer that
+claims success after a failed append. The [guest checks](../../tools/check_buffers.py)
+use QEMU to confirm that physical `POKE` cannot reach the buffer and
+that dropping it clears its pages before another reservation uses them.
+
 ## How a physical address becomes an array index
 
 Use the address in your own `STATUS` output. If scratch begins at

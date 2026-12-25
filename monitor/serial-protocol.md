@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-**Stage 0 design.** Use COM1 to operate the [machine monitor](README.md), move a complete artifact in either direction or recover incomplete output for diagnosis. The native guest supports the [initial text commands](README.md#at-the-prompt) and BREAK at the prompt. Named buffers and binary transfers below are still design targets with host frame tests. The command line spellings and reply lines marked **proposed** give the first pair of implementations a common test.
+**Stage 0 design.** Use COM1 to operate the [machine monitor](README.md), move a complete artifact in either direction or recover incomplete output for diagnosis. The native guest supports the [initial text commands](README.md#at-the-prompt) and BREAK at the prompt. [Named RAM buffers](README.md#try-a-named-buffer) work on both inputs. Binary transfers remain design targets with host frame tests. The command line spellings and reply lines marked **proposed** give the first pair of implementations a common test.
 
 ## Connect to the monitor
 
@@ -22,9 +22,11 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `CREATE SOURCE 64K` | Reserve 65,536 bytes of RAM for a new empty buffer. No automatic growth or replacement. |
 | `BUFFERS` | Show name, actual byte length, capacity and state. A complete zero-byte artifact differs from an empty slot. |
 | `DROP SOURCE` | Release a buffer with no outstanding users. A suspended test still counts as a user. |
-| `LOAD SOURCE` | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
-| `SAVE OBJECT` | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
-| `DUMP OBJECT` | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
+| `PUT SOURCE 4142` | Store a short hex literal in an empty buffer. Use `-` for zero bytes. |
+| `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
+| `LOAD SOURCE` (proposed) | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
+| `SAVE OBJECT` (proposed) | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
+| `DUMP OBJECT` (proposed) | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
 
 The monitor owns each buffer until `DROP` or reset. Neither export releases it. Never send unused capacity. Keep tool diagnostics on a separate stream. A short or failed output write, fault, cancellation or failed producer exit prevents completion even if some bytes are useful.
 
@@ -113,4 +115,4 @@ The sync ACK reports readiness only. It cannot complete an earlier transfer. A l
 
 ## Check the examples
 
-From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. Guest tests still need to exercise transfer state, command isolation, buffer lifetime and recovery over COM1.
+From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. The [guest buffer checks](../tools/check_buffers.py) exercise reservation and release. Transfer state, command isolation during transfer and recovery over COM1 still need guest tests.

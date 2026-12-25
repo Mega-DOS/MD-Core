@@ -218,10 +218,16 @@ def main():
     print("\nPS/2 and COM1 together")
     with guest(*base, extra=vga) as port:
         check_keyboard(port, BUILD)
+    from check_buffers import check_buffers, inventory
+    print("\nNamed monitor buffers")
+    with guest(*base, extra=vga) as port:
+        check_buffers(port, BUILD)
     print("\nNo keyboard controller")
     with guest(*base, extra=(*vga, "-machine", "i8042=off")) as port:
         check_absent(port, BUILD)
-    print("Stage 0 serial, framebuffer and keyboard checks passed")
+        if port.line(b"buffers").decode() != inventory(2097152):
+            raise RuntimeError("Fresh guest inherited monitor buffers")
+    print("Stage 0 serial, framebuffer, keyboard and buffer checks passed")
 
 
 if __name__ == "__main__":

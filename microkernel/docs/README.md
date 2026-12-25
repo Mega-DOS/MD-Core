@@ -47,7 +47,10 @@ decimal image count in `STATUS` on the same boot.
 Why is the image in RAM larger than the EFI file? The linker reserves
 space for data that starts at zero. The file describes how much to clear
 without storing every zero. The stacks, their guard slots, the saved map
-and the page tables all count toward the image. Count them only once.
+and the page tables all count toward the image. So does the monitor's
+[2 MiB buffer pool](../../monitor/docs/README.md#follow-a-named-buffer).
+Creating a buffer changes how much of that pool is free. The conventional
+RAM snapshot from firmware stays the same. Count each page only once.
 See the [measured frame totals](../../boot/README.md#first-serial-run).
 
 ## Where startup can stop

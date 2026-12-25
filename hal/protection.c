@@ -77,10 +77,12 @@ void install_exceptions(void) {
 // One table fits a page (512 eight-byte slots). DEVICE combines the
 // write-through and cache-disable bits for device memory.
 // No entry sets the user bit. NX means data cannot be executed.
-// The optional VGA window fits inside one 1 GiB directory. Each leaf
-// table maps 512 * 4 KiB = 2 MiB. Reserve the worst case before boot.
+// One root, one directory pointer table, two directories for RAM and
+// APICs, then two APIC leaf tables. Each leaf covers 2 MiB. The image
+// with the buffer pool is under 4 MiB but can straddle THREE leaves
+// after relocation. The aligned VGA window needs one more directory.
 enum { PRESENT = 1, WRITE = 2, DEVICE = 24,
-       TABLES = 8 + 1 + VGA_BYTES / (512 * PAGE) };
+       TABLES = 6 + 3 + 1 + VGA_BYTES / (512 * PAGE) };
 static const uint64_t NX = 1ULL << 63;
 alignas(PAGE) static uint64_t tables[TABLES][512];
 static unsigned used = 1;
