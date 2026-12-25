@@ -111,11 +111,47 @@ four captures in `.build/` and checks the [first lit dot](../../display/docs/REA
 directly in video memory. These checks target the pinned firmware's
 1280 × 800 mode.
 
+## How to keep the demo guest on COM1
+
+Run `make artifacts Q35_ARGS=--serial` or `make recovery Q35_ARGS=--serial`.
+The checks still use the headless framebuffer. Once they pass, the runner
+requests `BUFFERS` over COM1 and leaves the same guest at the prompt.
+No graphical desktop is needed. Type `:quit` to exit.
+For a fresh serial guest with an empty inventory, run `make run`.
+
+The framebuffer captures test the guest's pixels. They cannot tell you
+whether a separate host window successfully displayed those pixels.
+
+## How the framebuffer reaches the Mac
+
+The guest writes pixels into video RAM. [`capture`](../screen.py) asks
+QEMU over QMP for a screen dump in a temporary file. The PPM header gives
+the dimensions. Each pixel follows as three bytes, red, green and blue.
+There are no character codes, fonts or cursor instructions in that data.
+
+On macOS, [`MacView`](../window.py) uses the host Clang to build
+[`mac_view.m`](../mac_view.m) as `.build/md-screen`. The viewer is a
+separate AppKit process. Its two pipes are private to the host.
+
+- Python sends `F`, two big-endian 32-bit dimensions (width then height)
+  and exactly three bytes per pixel. Between images, `B` and `R` switch
+  the title between a busy transfer and the normal ready state.
+- A background reader assembles a full frame before handing it to
+  AppKit's main thread. The view keeps that image for redraws. Nearest
+  neighbor scaling keeps the guest's bitmap font sharp on Retina.
+- AppKit sends ASCII keys back to Python. Only Python talks to QEMU,
+  so the [PS/2 path](../keyboard.py) is shared with the headless tests.
+
+To check presentation, run `make keyboard` and look for the banner in
+the actual window. Type `HELP` there, then `STATUS` in the terminal.
+Both replies should appear in both places. A successful headless pixel
+comparison alone cannot detect a blank host window.
+
 ## How to try the keyboard
 
-`make keyboard` opens a [Tk window](../window.py). Only this target
-requires Python's `tkinter` and a graphical desktop. The emulator still
-uses `-display none`. The window sends [key events](../keyboard.py) to
+`make keyboard` opens a [desktop window](../window.py). On macOS it uses
+AppKit. Other hosts use Python's `tkinter`. The emulator still uses
+`-display none`. The window sends [key events](../keyboard.py) to
 QEMU over the same private socket and reads the actual screen pixels
 back. It never draws a letter of its own. The terminal remains available
 for COM1 commands and the host controls `:break` and `:quit`.
@@ -130,7 +166,9 @@ select the right line buffer, erase the X and paint the P.
 The fifth boot in `make test` runs the [keyboard checks](../check_keyboard.py)
 without opening a window. Look at `.build/typo.png` and `.build/edited.png`
 to see the change before Return. The test waits for the expected pixels
-because an unfinished line produces no serial reply. It also tries to
+because an unfinished line produces no serial reply. See `draft-scroll.png`
+for the local draft after `MAP` and `shared-replies.png` for the reverse
+case with a serial draft interrupted by local `HELP`. It also tries to
 assemble a scratch write from two different devices and reads guest
 memory directly to check the result. The [buffer checks](#how-to-check-buffer-storage) use boots six and seven.
 
@@ -152,6 +190,16 @@ the buffer and reads the released pages back as zeroes. It leaves another
 buffer live when QEMU exits. The seventh boot starts a fresh guest
 without the i8042 controller and verifies an empty inventory, the full
 2 MiB pool, serial control and VGA output.
+
+### How to check EXAM
+
+The buffer boot also compares [`EXAM`](../../monitor/README.md#examine-memory)
+with known bytes and saves `.build/exam-scratch.png`. It checks the final
+scratch byte and both invalid neighboring addresses. The [artifact
+boot](../check_artifacts.py) saves `.build/exam.png` after displaying
+a page crossing, an interrupted prefix and the boot image. Both compare
+the text on COM1 and the actual framebuffer. Look for the literal star
+in `EXAM ALL 2A` and the separate prompt after the last row.
 
 ## How to replace a broken connection
 
@@ -213,7 +261,7 @@ A collision leaves the existing destination alone. Any failed delivery
 can be retried from the original buffer.
 
 In [the keyboard window](../window.py), one worker owns both serial I/O
-and QMP while moving files. Tk keeps handling window events and terminal
+and QMP while moving files. The UI keeps handling window events and terminal
 `:break`, but suspends keyboard injection and screenshots. A cancellation
 request reaches the worker between records while the guest is waiting.
 It sends a real BREAK, replaces COM1 and verifies the handshake before

@@ -63,11 +63,13 @@ static void number(uint64_t value, unsigned base) {
     while (n) character(digits[--n]);
 }
 
+static void hex_byte(uint8_t byte) {
+    character(hex[byte >> 4]);
+    character(hex[byte & 15]);
+}
+
 static void bytes(const uint8_t *p, size_t count) {
-    for (size_t i = 0; i < count; ++i) {
-        character(hex[p[i] >> 4]);
-        character(hex[p[i] & 15]);
-    }
+    for (size_t i = 0; i < count; ++i) hex_byte(p[i]);
     text("\r\n");
 }
 
@@ -152,20 +154,23 @@ static bool parse_hex(const char *s, uintptr_t *out) {
     return true;
 }
 
+static bool scratch_offset(uintptr_t pa, uintptr_t *offset) {
+    // PEEK, POKE and EXAM all use this gate. An address below scratch
+    // wraps to a large unsigned index and fails the same bounds check.
+    // No operator-supplied address is ever dereferenced directly.
+    *offset = pa - (uintptr_t)scratch;
+    if (*offset < sizeof scratch) return true;
+    text("Outside physical scratch. See STATUS\r\n");
+    return false;
+}
+
 static void memory(const char *address, const char *value) {
-    uintptr_t pa, byte;
+    uintptr_t pa, byte, offset;
     if (!parse_hex(address, &pa) || (value && (!parse_hex(value, &byte) || byte > 255))) {
         text("Expected hexadecimal address and byte\r\n");
         return;
     }
-    // An address below scratch wraps to a large unsigned index and fails
-    // the same bounds check. Form a pointer only after validating the index.
-    // No operator-supplied address is ever dereferenced directly.
-    uintptr_t offset = pa - (uintptr_t)scratch;
-    if (offset >= sizeof scratch) {
-        text("Outside physical scratch. See STATUS\r\n");
-        return;
-    }
+    if (!scratch_offset(pa, &offset)) return;
     if (value) scratch[offset] = byte;
     text("Physical "); number(pa, 16); text("  "); bytes(scratch + offset, 1);
 }
@@ -216,6 +221,66 @@ static void peek_buffer(const char *name, const char *address) {
     else if (!buffer_read(id, offset, &byte)) text("Outside buffer length\r\n");
     else {
         text(name); text(" +"); number(offset, 16); text("  "); bytes(&byte, 1);
+    }
+}
+
+enum { EXAM_COLUMNS = 16, EXAM_ROWS = 4 };
+
+static void exam_row(uintptr_t start, const uint8_t *row, unsigned used) {
+    // Pad to eight hex digits on Q35. Leave an extra space at the
+    // midpoint so the eye can find offsets 8 through F on every row.
+    // Four bits per digit. Leave the units digit to number(), even for 0.
+    for (unsigned shift = 28; shift && !(start >> shift); shift -= 4) character('0');
+    number(start, 16);
+    for (unsigned i = 0; i < EXAM_COLUMNS; ++i) {
+        if (i == 0 || i == 8) character(' ');
+        character(' ');
+        if (i < used) hex_byte(row[i]);
+        else text("  ");
+    }
+    // Never let a byte in RAM move the cursor or control the terminal.
+    // A real zero displays as 00 and a dot. Missing bytes stay blank.
+    text("  |");
+    for (unsigned i = 0; i < EXAM_COLUMNS; ++i) {
+        if (i >= used) character(' ');
+        else character(row[i] >= 32 && row[i] <= 126 ? row[i] : '.');
+    }
+    text("|\r\n");
+}
+
+static void examine(const char *name, const char *address) {
+    buffer_id id = name ? buffer_find(name) : 0;
+    if (name && !id) { text("No such buffer\r\n"); return; }
+    uintptr_t start;
+    if (!parse_hex(address, &start)) {
+        text(name ? "Expected hexadecimal offset\r\n" : "Expected hexadecimal address\r\n");
+        return;
+    }
+    uintptr_t offset = start;
+    if (!name && !scratch_offset(start, &offset)) return;
+
+    // Fetch each byte once for both columns. Named pages need not be
+    // adjacent in RAM. buffer_read follows the page list and stops at
+    // the produced length, including the readable prefix after BREAK.
+    for (unsigned line = 0; line < EXAM_ROWS; ++line) {
+        uint8_t row[EXAM_COLUMNS];
+        unsigned used = 0;
+        while (used < EXAM_COLUMNS) {
+            if (name) {
+                if (!buffer_read(id, offset, &row[used])) break;
+            } else {
+                if (offset >= sizeof scratch) break;
+                row[used] = scratch[offset];
+            }
+            // Advance only after a bounded read. An invalid offset near
+            // UINTPTR_MAX cannot wrap around to the start of the buffer.
+            ++offset;
+            ++used;
+        }
+        if (used) exam_row(start, row, used);
+        else if (!line) text("Outside buffer length\r\n");
+        if (used < EXAM_COLUMNS) break;
+        start += EXAM_COLUMNS;
     }
 }
 
@@ -304,6 +369,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     if (count == 1 && equal(op, "HELP")) {
         text("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
+             "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
@@ -318,6 +384,8 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              (equal(op, "LOAD") || equal(op, "SAVE") || equal(op, "DUMP")))
         transfer(editor, op, word[1], count == 3);
     else if (count == 3 && equal(op, "PUT")) buffer_result(put_hex(word[1], word[2]));
+    else if (count == 2 && equal(op, "EXAM")) examine(NULL, word[1]);
+    else if (count == 3 && equal(op, "EXAM")) examine(word[1], word[2]);
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);

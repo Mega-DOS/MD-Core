@@ -38,7 +38,7 @@ make build    # Cross-build .build/monitor.efi
 make test     # Run host checks and nine guest boots
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
-make keyboard # Open the guest display and type directly into it (requires Tk)
+make keyboard # Open the guest display with AppKit on macOS or Tk elsewhere
 make recovery # Break a COM1 upload, replay stale commands and check guest RAM
 make artifacts # Send monitor.efi through the running monitor and verify the returned file
 ```
@@ -54,13 +54,15 @@ after `make display` reaches the prompt. Try `HELP`, `STATUS` and `MAP`.
 The guest draws the text. The host captures it without opening a window.
 
 For [keyboard input](monitor/README.md#use-the-keyboard), run `make keyboard`
-with a desktop Python that includes `tkinter`. Click the window, type
+on a graphical desktop. macOS uses Clang and AppKit. Other hosts need a
+Python that includes `tkinter`. Click the window, type
 `HELX`, press Backspace, type `P` and press Return. The terminal remains
 connected to COM1. Close the window or type `:quit` in the terminal to exit.
 
 Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
 `CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it
-five bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
+five bytes. Try [`EXAM SOURCE 0`](monitor/README.md#examine-memory) to
+see `BILLY` beside its hex bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
 `BUFFERS` and `DROP SOURCE`.
 
 To [try BREAK during an upload](monitor/README.md#try-break-during-an-upload),
@@ -69,9 +71,11 @@ Compare the incomplete and verified results in `.build/recovery.png`.
 
 To [move a file through guest RAM](monitor/README.md#transfer-host-files),
 use `:load NAME PATH`, `:save NAME PATH` or `:dump NAME PATH` in the host
-terminal. Run `make artifacts Q35_ARGS=--keyboard` to inspect the same
-guest after the automated round trip. Try `PEEK BOOT 0` and `PEEK BOOT 1`
-to read the first two bytes of its own EFI image.
+terminal. Run `make artifacts Q35_ARGS=--serial` to keep the same guest
+at the COM1 prompt after the automated round trip. Use `--keyboard` in
+place of `--serial` for the optional desktop window. Try `PEEK BOOT 0` and `PEEK BOOT 1`
+to read the first two bytes of its own EFI image. `EXAM BOOT 40` shows
+the next 64 bytes starting at hexadecimal offset `40`.
 
 ## License
 

@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from artifacts import ACK, NAK, CHUNK, Refused, begin, export, packets, upload
-from check_buffers import inventory
+from check_buffers import examination, inventory
 from check_guest import banner, require
 from check_screen import compare
 from keyboard import type_keys
@@ -161,3 +161,12 @@ def check_artifacts(port, directory):
     command("BUFFERS", listing[:-3])
     print(listing[:-1], end="")
     compare(port, directory / "artifacts.png", transcript)
+
+    # Only an explicit EXAM renders artifact data. Read across a logical
+    # page, start on a literal star, and stop at the interrupted prefix.
+    command("EXAM BOOT FF9", examination(0xff9, image[0xff9:]))
+    command("EXAM CUT 1000", "Outside buffer length")
+    command("EXAM CUT FF0", examination(0xff0, group[0xff0:CHUNK]))
+    command("EXAM ALL 2A", examination(0x2a, data[0x2a:]))
+    command("EXAM BOOT 40", examination(0x40, image[0x40:]))
+    compare(port, directory / "exam.png", transcript)

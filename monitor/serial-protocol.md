@@ -14,6 +14,12 @@ Wait for the native banner and `*` prompt. They follow successful handoff, prote
 
 ## Command mode
 
+COM1 shares the [monitor session](README.md#use-the-keyboard) with the
+local keyboard. Expect ordinary replies and prompts from either input.
+The monitor never echoes command lines onto COM1. Each device keeps its
+own draft. When automating a command sequence, keep the keyboard idle
+until the exchange finishes. Binary frames travel only on COM1.
+
 Commands and flat buffer names use case-insensitive ASCII. Addresses and memory values default to hexadecimal. Buffer capacities use decimal bytes with optional `K` (1,024) or `M` (1,048,576) multipliers. Check arithmetic before allocation. A wire length has no suffix.
 
 | Command | Meaning |
@@ -24,9 +30,15 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `DROP SOURCE` | Release a buffer with no outstanding users. A suspended test still counts as a user. |
 | `PUT SOURCE 4142` | Store a short hex literal in an empty buffer. Use `-` for zero bytes. |
 | `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
+| `EXAM SOURCE 0` | Display up to 64 produced bytes in hex and ASCII from the specified offset. |
+| `EXAM address` | Display up to 64 bytes in the physical scratch range from `STATUS`. |
 | `LOAD SOURCE` | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
 | `SAVE OBJECT` | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
 | `DUMP OBJECT` | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
+
+An [`EXAM` reply](README.md#examine-memory) can contain literal stars.
+Recognize the prompt at the beginning of a line. An empty command receives
+a bare star. Binary transfers always follow the counted protocol below.
 
 The monitor owns each buffer until `DROP` or reset. Neither export releases it. Never send unused capacity. Keep tool diagnostics on a separate stream. A short or failed output write, fault, cancellation or failed producer exit prevents completion even if some bytes are useful.
 

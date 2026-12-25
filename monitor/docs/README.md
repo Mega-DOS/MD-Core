@@ -127,7 +127,7 @@ that dropping it clears its pages before another reservation uses them.
 Run [the experiment](../README.md#try-break-during-an-upload) with
 `make recovery`. One `LOAD CUT` crosses three boundaries.
 
-1. **From text to binary.** [`load`](../monitor.c) resolves the name
+1. **From text to binary.** [`transfer`](../monitor.c) resolves the name
    and claims the empty buffer. Only then does [`receive_upload`](../transfer.c)
    send `READY LOAD`. The editor submitted the command on CR, so the next
    byte may be its LF. After that, the very next byte must be SOH (`01`).
@@ -187,6 +187,27 @@ declared number of bytes and checked the final checksum.
 a line error even while sending. Failure returns through the same link
 recovery as an upload. No export calls `buffer_finish`. A successful
 diagnostic copy therefore leaves the failed producer's state untouched.
+
+## How EXAM reads a row
+
+Follow [`examine`](../monitor.c) with [the operator examples](../README.md#examine-memory).
+The argument count selects the source, just as it does for `PEEK`.
+This lets a buffer named `FACE` coexist with hexadecimal addresses.
+
+- `EXAM BOOT FF9` reads seven bytes from the end of the first logical
+  page and nine from the next page for its first row. [`buffer_read`](../buffers.c)
+  checks the produced length before each lookup. The next physical page
+  could belong to a different buffer.
+- `EXAM 12FFFF` uses [`scratch_offset`](#how-a-physical-address-becomes-an-array-index)
+  just like `PEEK` and `POKE`. If this is the last address in the scratch
+  page, the first read succeeds and the next index reaches the stop limit.
+
+The loop fills one 16-byte array, then `exam_row` uses those same bytes
+for both views. For a byte like `4D`, shifting right four bits selects
+the digit `4` and masking the low four bits selects `D`. The ASCII side
+shows `M`. A line feed (`0A`) becomes a dot so it cannot split the row.
+The host [recognizes the prompt](../../tools/q35.py) only at the start
+of a line, leaving any `*` inside the ASCII column alone.
 
 ## How a physical address becomes an array index
 

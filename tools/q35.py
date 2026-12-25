@@ -180,12 +180,22 @@ class Console:
     # only frames text replies. A binary payload could contain any marker.
     def until(self, marker, timeout=3, alternate=None):
         deadline = time.monotonic() + timeout
-        while marker not in self.buffer:
+        # EXAM can print a literal star in its ASCII column. A prompt
+        # starts a line, either by itself after an empty command or
+        # immediately after CR LF. The pair can straddle two pipe reads.
+        boundary = b"\r\n*" if marker == b"*" else marker
+        while True:
+            if marker == b"*" and self.buffer.startswith(b"*"):
+                end = 1
+                break
             if alternate and self.buffer.startswith(alternate):
-                marker = alternate
+                end = len(alternate)
+                break
+            pos = self.buffer.find(boundary)
+            if pos >= 0:
+                end = pos + len(boundary)
                 break
             self._read_more(deadline)
-        end = self.buffer.index(marker) + len(marker)
         result = bytes(self.buffer[:end])
         del self.buffer[:end]
         return result
@@ -269,7 +279,7 @@ def guest(qemu, resources, code, variables, disk, extra=()):
                             proc.kill()
 
 
-def interactive(port, display=False):
+def interactive(port, greeting, display=False):
     def show(data):
         if display:
             save_screen(BUILD / "live.png", *capture(port))
@@ -279,7 +289,7 @@ def interactive(port, display=False):
         print(f"Guest screen at each prompt  {BUILD / 'live.png'}")
     print("Host controls  :break sends serial BREAK, :quit exits QEMU")
     print("Host files  :load NAME PATH   :save NAME PATH   :dump NAME PATH")
-    show(port.ready())
+    show(greeting)
     try:
         while True:
             line = input()
@@ -308,6 +318,7 @@ def main():
     demo.add_argument("--artifacts", action="store_true", help="round-trip files on a live Q35")
     demo.add_argument("--recovery", action="store_true", help="interrupt uploads on a live Q35")
     mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
+    mode.add_argument("--serial", action="store_true", help="stay on COM1 after a demonstration")
     mode.add_argument("--keyboard", action="store_true", help="show guest pixels in a PS/2 window")
     parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
     parser.add_argument("--code", type=Path)
@@ -315,7 +326,7 @@ def main():
     args = parser.parse_args()
     demonstration = args.recovery or args.artifacts
     if demonstration and (args.test or args.display):
-        parser.error("A demonstration can run alone or with --keyboard")
+        parser.error("A demonstration can run alone or with --serial or --keyboard")
     qemu = emulator()
     resources = args.resources
     code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
@@ -339,15 +350,17 @@ def main():
             else:
                 from check_artifacts import check_artifacts
                 check_artifacts(port, BUILD)
-            if not args.keyboard:
+            if not (args.serial or args.keyboard):
                 return
-        if args.keyboard:
-            from window import operate
-            # Keep the very same guest and its surviving prefixes alive.
-            greeting = port.line(b"BUFFERS") if demonstration else port.ready()
-            return operate(port, greeting)
         if not args.test:
-            return interactive(port, args.display)
+            # The demo already consumed the boot banner. Ask that same
+            # guest for its inventory so the operator can work with the
+            # surviving buffers on COM1 without opening a desktop window.
+            greeting = port.line(b"BUFFERS") if demonstration else port.ready()
+            if args.keyboard:
+                from window import operate
+                return operate(port, greeting)
+            return interactive(port, greeting, args.display)
         from check_guest import check
         check(port, BUILD / "handoff.txt")
     print("\nExtra PCI device, same disk")

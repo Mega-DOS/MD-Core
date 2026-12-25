@@ -31,6 +31,19 @@ def inventory(free, *rows):
     return result + f"Buffer RAM {free} / 2097152 bytes free in image (4 KiB pages)\r\n*"
 
 
+def examination(start, data):
+    # Compute the expected text from known bytes independently of the
+    # guest's formatter. A missing byte gets a space, a real NUL a dot.
+    rows = []
+    for offset in range(0, min(len(data), 64), 16):
+        row = data[offset:offset+16]
+        first = row[:8].hex(" ").upper()
+        second = row[8:].hex(" ").upper()
+        chars = "".join(chr(c) if 32 <= c <= 126 else "." for c in row)
+        rows.append(f"{start+offset:08X}  {first:23}  {second:23}  |{chars:16}|")
+    return "\r\n".join(rows)
+
+
 def check_buffers(port, directory):
     transcript = banner(port)
 
@@ -61,12 +74,41 @@ def check_buffers(port, directory):
     obj = ("OBJECT", 0, 1048576, "EMPTY")
     listing(inventory(983040, ("SOURCE", 0, 65536, "EMPTY"), obj))
     command("peek source 0", "Outside buffer length")
+    command("exam source 0", "Outside buffer length")
     command("put source 42494c4c59", keyboard=True)
     command("peek source 4", "SOURCE +4  59")
     command("peek source 5", "Outside buffer length", keyboard=True)
     both = inventory(983040, ("SOURCE", 5, 65536, "COMPLETE"), obj)
     listing(both)
     compare(port, directory / "buffers.png", transcript)
+
+    command("exam sOuRcE 0", examination(0, b"BILLY"), keyboard=True)
+    command("exam source 4", examination(4, b"Y"))
+    command("exam source 5", "Outside buffer length")
+    command("exam source 0 1", "Too many arguments")
+    command("exam missing 0", "No such buffer")
+    command("exam source FFFFFFFFFFFFFFFF", "Outside buffer length")
+    command("exam source 10000000000000000", "Expected hexadecimal offset")
+    command("exam source -1", "Expected hexadecimal offset")
+    command("exam 10000000000000000", "Expected hexadecimal address")
+
+    # The last row stops exactly at the page boundary. Include a literal
+    # star (the prompt byte), a line feed and non-ASCII data. No following
+    # reply may inherit even a single character from this display.
+    lo, hi = (int(s, 16) for s in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
+    command(f"exam {lo:X}", examination(lo, bytes(64)))
+    sample = b"*a\n~\x7f\xff"
+    start = hi + 1 - len(sample)
+    for i, byte in enumerate(sample):
+        command(f"poke {start+i:X} {byte:X}", f"Physical {start+i:X}  {byte:02X}")
+    command(f"exam {start:X}", examination(start, sample))
+    command(f"exam {hi:X}", examination(hi, sample[-1:]), keyboard=True)
+    compare(port, directory / "exam-scratch.png", transcript)
+    for outside in (lo-1, hi+1, 0, 0xffffffffffffffff):
+        command(f"exam {outside:X}", "Outside physical scratch. See STATUS")
+    require(ram(port, start, len(sample)) == sample, "EXAM changed scratch")
+    require(port.line(b"") == b"*", "Empty command lost its bare prompt")
+    print("EXAM   named length, partial rows, scratch limits and literal star passed")
 
     # Locate the five real bytes, independent of layout and linker changes.
     # The displayed ASCII hex string in the terminal is a different sequence.
@@ -76,6 +118,7 @@ def check_buffers(port, directory):
     address = base + matches[0]
     command(f"poke {address:X} ff", "Outside physical scratch. See STATUS")
     command(f"peek {address:X}", "Outside physical scratch. See STATUS")
+    command(f"exam {address:X}", "Outside physical scratch. See STATUS")
     for line, error in (
         ("create SoUrCe 1", "Buffer already exists"),
         ("create .. 1", "Invalid buffer name"),
@@ -102,6 +145,7 @@ def check_buffers(port, directory):
     command("put source 0102", "Exceeds buffer capacity")
     listing(inventory(1044480, ("SOURCE", 0, 1, "EMPTY"), obj))
     command("put source -")
+    command("exam source 0", "Outside buffer length")
     listing(inventory(1044480, ("SOURCE", 0, 1, "COMPLETE"), obj))
     command("drop source")
     command("drop object")

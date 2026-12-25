@@ -30,6 +30,8 @@ An overlong line or an invalid byte invalidates the entire command.
 | `SAVE name [FRAMES]` | Export exactly the produced bytes of a complete buffer. |
 | `DUMP name [FRAMES]` | Extract incomplete bytes for diagnosis. The buffer remains incomplete. |
 | `PEEK name offset` | Read one byte at a hexadecimal offset from the start of the buffer. |
+| `EXAM name offset` | [Show up to 64 bytes](#examine-memory) from a hexadecimal buffer offset. |
+| `EXAM address` | Show up to 64 bytes starting at a physical address in the scratch range printed by `STATUS`. |
 | `DROP name` | Erase and release a buffer with no active user. |
 | `POKE address byte`, `PEEK address` | Change or read one byte in the monitor's 4 KiB scratch page. Both arguments are hexadecimal. All other addresses are refused before access. |
 
@@ -85,6 +87,42 @@ value leaves the buffer empty. To replace completed data, choose a new
 name or explicitly drop and recreate the old one. Reset loses the entire
 inventory. [Follow the reservation in C](docs/README.md#follow-a-named-buffer).
 
+## Examine memory
+
+Use either the keyboard or COM1. Both forms of `EXAM` start at the
+exact hexadecimal position you give them. Each row holds 16 bytes in two
+groups of eight, followed by printable ASCII. A dot stands for a byte
+outside `20` through `7E` hex. Unavailable bytes leave blank cells.
+
+With the five bytes from [the buffer example](#try-a-named-buffer),
+try this before dropping `SOURCE`.
+
+```text
+*EXAM SOURCE 0
+00000000  42 49 4C 4C 59                                    |BILLY           |
+```
+
+Run `make artifacts Q35_ARGS=--serial` to examine the monitor's own
+boot file. Here is the view from one build.
+
+```text
+*EXAM BOOT 40
+00000040  0E 1F BA 0E 00 B4 09 CD  21 B8 01 4C CD 21 54 68  |........!..L.!Th|
+00000050  69 73 20 70 72 6F 67 72  61 6D 20 63 61 6E 6E 6F  |is program canno|
+00000060  74 20 62 65 20 72 75 6E  20 69 6E 20 44 4F 53 20  |t be run in DOS |
+00000070  6D 6F 64 65 2E 24 00 00  50 45 00 00 64 86 04 00  |mode.$..PE..d...|
+```
+
+Continue with `EXAM BOOT 80`. On this guest, `EXAM CUT FF0` shows the
+last 16 bytes of an interrupted upload. `EXAM CUT 1000` is beyond its
+produced length. Reading a prefix leaves it incomplete.
+
+For physical scratch, run `STATUS` first. If it shows `12F000-12FFFF`,
+try `POKE 12FFFF 2A` followed by `EXAM 12FFFF`. Substitute the last address
+from your own guest. Expect one byte, `2A`, and a literal star in the
+ASCII column. The [reader](docs/README.md#how-exam-reads-a-row) stops
+before crossing the page.
+
 ## Transfer host files
 
 Run `make run`, `make display` or `make keyboard` in MD-Core. Type these
@@ -118,7 +156,7 @@ file with this suffix are refused. A failed export leaves the original
 available to try again. A failed upload needs a new empty reservation.
 
 Run `make artifacts` for the [automated exercise](../tools/docs/README.md#how-to-check-file-transfers).
-Add `Q35_ARGS=--keyboard` to inspect `BOOT` (the boot image), `ALL`
+Add `Q35_ARGS=--serial` to inspect `BOOT` (the boot image), `ALL`
 (every byte value) and `CUT` (one good record before BREAK) in that guest.
 
 ## Try BREAK during an upload
@@ -130,8 +168,9 @@ the guest back to the prompt. Inspect `.build/interrupted.png` and
 `.build/recovery.png`. The surviving five bytes belong to `CUT`.
 All ten bytes of `CHECKSUM` arrived, but its checksum failed.
 
-Use `make recovery Q35_ARGS=--keyboard` to open the keyboard window on
-that same guest after the checks. All seven reservations remain available.
+Use `make recovery Q35_ARGS=--serial` to stay at the COM1 prompt after
+the checks. Both demos also accept `--keyboard` for a desktop window.
+All seven reservations remain available.
 Try `PEEK CUT 4`, `PEEK CUT 5` and `PEEK ALL FF`.
 
 To interrupt a transfer yourself in `make run` or `make display`, enter
@@ -156,6 +195,13 @@ punctuation, Shift, Space, Backspace, Delete and Return or keypad Enter.
 Backspace and Delete both remove the last character. The cursor stays at
 the end. Arrow navigation, history, shortcuts and USB keyboards are outside
 this implementation.
+
+**Independent input, shared output** is a [monitor guarantee](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/07-microkernel-and-hal.md#machine-monitor).
+Each device edits and submits its own line. Both see each ordinary reply
+and the next prompt once, in order. The framebuffer shows local edits and
+submitted commands. COM1 receives no typing echo. A reply can scroll the
+entire screen without losing either draft. [Binary transfers](#transfer-host-files)
+reserve COM1 and cancel local editing.
 
 Try typing `TES` in the window. Leave it there and run `STATUS` in the
 terminal. Your three letters reappear at the new prompt. Finish with
