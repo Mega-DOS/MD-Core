@@ -130,5 +130,6 @@ def check_unsafe(port):
     port.write(b"RUN UNSAFE\r\n")
     port.expect(b"Running\r\n")
     require(port.until(b"*") == b"Unsafe context  suspended\r\n*", "No unsafe stop")
-    require(port.line(b"CONT") == b"CONT refused Unsafe context\r\n*", "Unsafe CONT")
+    reply = port.line(b"CONT")
+    require(reply == b"CONT refused Unsafe context\r\n*", f"Unsafe CONT: {reply!r}")
     require(port.line(b"ABORT") == b"Aborted\r\n*", "Cannot clean up unsafe stop")

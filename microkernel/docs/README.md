@@ -34,10 +34,13 @@ and executable before entering ring 3. The live CPU frame and code page are
 private to HAL and Process.
 
 A timer, exit or fault returns to Process first. Process copies selected
-registers and fault facts into a value result. A BREAK leaves the frame and
+registers and fault facts into a value result, then clears the private frame
+on a terminal return. A BREAK during an uploaded `RUN` leaves the frame and
 stack in the slot; `REGS` gets a read-only snapshot, and `CONT` checks that
 frame again before resuming it. An unsafe frame stays inspectable until
-`ABORT`. A refused `RUN` never changes that frame. The Monitor keeps the
+`ABORT`, which clears its private frame and diagnostic data. Built-in tests
+finish or fault at the prompt and do not leave a suspended slot. A refused
+`RUN` never changes an existing suspended frame. The Monitor keeps the
 named buffer pinned until the run ends or is aborted.
 
 The built-in NVMe driver uses the same result path. Process disconnects its
