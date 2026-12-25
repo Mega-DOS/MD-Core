@@ -54,6 +54,17 @@ Creating a buffer changes how much of that pool is free. The conventional
 RAM snapshot from firmware stays the same. Count each page only once.
 See the [measured frame totals](../../boot/README.md#first-serial-run).
 
+## Who owns the process?
+
+[process.c](../process.c) owns one context. The monitor borrows that slot
+for an uploaded program, a built-in test or the [separately built NVMe
+driver](../../driver/docs/README.md). Each launch starts with a fresh
+register frame, a private stack and a read-only launch record. On a timer
+tick the [HAL](../../hal/docs/user.md) returns control to the kernel.
+A suspended program keeps its pages and buffer reservation. An exit,
+fault or ABORT releases the slot. The driver always finishes teardown
+before the next launch and can never be continued from the prompt.
+
 ## Where startup can stop
 
 - **`unarmed or invalid handoff`** means the loader and kernel disagree on

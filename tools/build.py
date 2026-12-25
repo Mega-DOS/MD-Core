@@ -180,38 +180,11 @@ def linker():
     return [path] if path else [zig if zig.exists() else "zig", "lld-link"]
 
 
-def build_driver(work):
-    # Link separately. The EFI image carries only immutable bytes, never
-    # a privileged call target. Internal relative calls stay in .text.
-    obj, exe = work / "driver.obj", work / "driver.exe"
-    subprocess.run(CLANG + FLAGS + ["-Oz", "-c", "driver/nvme.c", "-o", obj], check=True)
-    subprocess.run(linker() + ["/entry:nvme_main", "/nodefaultlib", "/fixed",
-                   "/base:0x40000000", "/subsystem:native", "/timestamp:0",
-                   "/stack:4096,4096", "/out:" + str(exe), obj], check=True)
-    data = exe.read_bytes()
-    pe, = unpack_from("<I", data, 60)
-    opt = pe + 24
-    entry, = unpack_from("<I", data, opt + 16)
-    section = opt + 240
-    size, rva, raw, offset = unpack_from("<IIII", data, section + 8)
-    if (unpack_from("<H", data, pe + 6)[0] != 1 or data[section:section+8] != b".text\0\0\0"
-            or rva != 4096 or not 0 < size <= min(raw, 4096) or offset + raw > len(data)
-            or not rva <= entry < rva + size or any(data[opt+112:section])):
-        raise ValueError("Driver must be one private static RX page")
-    code = ",".join(map(str, data[offset:offset+size]))
-    (work / "driver_image.h").write_text(
-        f"enum {{ DRIVER_ENTRY = {entry-rva} }};\nstatic const uint8_t driver_code[] = {{{code}}};\n")
-
-
-def compile_image(work):
-    build_driver(work)
-    flags = FLAGS + ["-I", work]
-    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor", "display")
-                     for p in Path(folder).glob("*.[cS]"))
-    check_assembly([p for p in sources if p.suffix == ".S"])
-    early = {n: targets.copy() for n, (_, targets) in ASM.items()}
+def checked_objects(work, sources, flags, optimization, stubs):
+    """Compile one restricted output with its own call graph and frame records."""
+    early = {n: targets.copy() for n, (_, targets) in stubs.items()}
     final = early.copy()
-    frames = {n: size for n, (size, _) in ASM.items()}
+    frames = {n: size for n, (size, _) in stubs.items()}
     objects = []
     for src in sources:
         obj = work / (src.stem + ".obj")
@@ -233,7 +206,7 @@ def compile_image(work):
         # .su report records each function's own stack bytes. Assemble this exact
         # .s file so the linker gets the instructions we just checked.
         asm = obj.with_suffix(".s")
-        subprocess.run(CLANG + flags + ["-Os", "-S", "-fstack-usage", src, "-o", asm], check=True)
+        subprocess.run(CLANG + flags + [optimization, "-S", "-fstack-usage", src, "-o", asm], check=True)
         compiled = calls(asm.read_text(), False)
         for line in asm.with_suffix(".su").read_text().splitlines():
             location, size, kind = line.split("\t")
@@ -247,8 +220,54 @@ def compile_image(work):
     if frames.keys() != final.keys():
         raise ValueError(f"Missing stack records or functions: {frames.keys() ^ final.keys()}")
     bounds(early, dict.fromkeys(early, 0))
+    return objects, final, frames
+
+
+def check_budget(sizes, entry, extra, budget):
+    count, chain = sizes[entry]
+    print(f"{count+extra:5d} / {budget:5d} bytes  {chain}")
+    if count + extra > budget:
+        raise ValueError(f"Stack budget exceeded for {entry}")
+
+
+def build_driver(work):
+    # Link separately. The EFI image carries only immutable bytes, never
+    # a privileged call target. Internal relative calls stay in .text.
+    # Stage 0 critical user target. Controller access can change media.
+    # Enter with four x64 argument slots and an eight-byte return slot.
+    # Interrupts switch to a kernel stack, never this private user stack.
+    target = work / "driver"
+    target.mkdir()
+    objects, graph, frames = checked_objects(target, [Path("driver/nvme.c")], FLAGS, "-Oz", {})
+    check_budget(bounds(graph, frames), "nvme_main", 40, 4096)
+    exe = target / "driver.exe"
+    subprocess.run(linker() + ["/entry:nvme_main", "/nodefaultlib", "/fixed",
+                   "/base:0x40000000", "/subsystem:native", "/timestamp:0",
+                   "/stack:4096,4096", "/out:" + str(exe), *objects], check=True)
+    data = exe.read_bytes()
+    pe, = unpack_from("<I", data, 60)
+    opt = pe + 24
+    entry, = unpack_from("<I", data, opt + 16)
+    section = opt + 240
+    size, rva, raw, offset = unpack_from("<IIII", data, section + 8)
+    if (unpack_from("<H", data, pe + 6)[0] != 1 or data[section:section+8] != b".text\0\0\0"
+            or rva != 4096 or not 0 < size <= min(raw, 4096) or offset + raw > len(data)
+            or not rva <= entry < rva + size or any(data[opt+112:section])):
+        raise ValueError("Driver must be one private static RX page")
+    code = ",".join(map(str, data[offset:offset+size]))
+    (work / "driver_image.h").write_text(
+        f"enum {{ DRIVER_ENTRY = {entry-rva} }};\nstatic const uint8_t driver_code[] = {{{code}}};\n")
+
+
+def compile_image(work):
+    build_driver(work)
+    flags = FLAGS + ["-I", work]
+    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor", "display")
+                     for p in Path(folder).glob("*.[cS]"))
+    check_assembly([p for p in sources if p.suffix == ".S"])
+    objects, final, frames = checked_objects(work, sources, flags, "-Os", ASM)
     # The one-way switch starts a new stack. Reserve for one non-nesting IRQ
-    # even though this image only enables interrupts during the console wait.
+    # while the kernel waits. IRQs arriving from ring 3 switch stacks.
     # The loader calls enter, but the first stack allocation in enter is
     # already on the kernel stack. Charge it to that separate root.
     final["efi_main"].remove("enter")
@@ -256,10 +275,7 @@ def compile_image(work):
     irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
     for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, STACK),
                                  ("irq_entry", 55, STACK), ("fault_entry", 48, STACK)):
-        count, chain = sizes[entry]
-        print(f"{count+extra:5d} / {budget:5d} bytes  {chain}")
-        if count + extra > budget:
-            raise ValueError(f"Stack budget exceeded for {entry}")
+        check_budget(sizes, entry, extra, budget)
 
     command = linker()
     # The linker resolves references between our objects and writes a PE32+

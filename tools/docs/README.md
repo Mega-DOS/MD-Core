@@ -72,6 +72,28 @@ take turns. Count A plus the larger child and the return address.
 unresolved destinations. See the [first run](../../boot/README.md#first-serial-run)
 for measured inputs, budgets and limits on this check.
 
+### Stage 0 critical programs
+
+[Spec 06 C1 and C6](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/06-base-languages.md)
+require a decision for every driver. The NVMe program runs in ring 3,
+but access to the controller gives it authority over media. A programming
+error could change persistent data. It therefore requires the same
+call graph and stack checks as the privileged image.
+
+| Critical output | Entry points | Stack budget |
+| --- | --- | --- |
+| Firmware loader | `efi_main` | 4 KiB on our side of the firmware boundary |
+| Native kernel, HAL and monitor | `enter`, `irq_entry`, `spurious_entry`, `fault_entry` | 16 KiB per kernel stack |
+| Ring transitions | `user_enter`, `timer_entry`, `exit_entry` and the [exception stubs](../../hal/switch.S) | 64 bytes parked on the caller's stack, up to 176 bytes on a separate 16 KiB entry stack |
+| NVMe driver | `nvme_main` | 4 KiB including the initial 40 bytes |
+
+The driver has its own graph. Four eight-byte argument slots plus a
+return slot give the entry alignment a C function expects. The CPU
+switches stacks when the driver enters the kernel. The build reports
+the longest path for each output and stops before replacing the working
+image if a bound is unknown or exceeds its budget. The operator's
+uploaded examples have no device authority and are ordinary programs.
+
 ## How the file reaches firmware
 
 `make run` starts [q35.py](../q35.py). The [disk builder](../disk.py)
@@ -96,7 +118,8 @@ kernel copies them into the private user page on each launch. Its own
 call graph has no call into the driver.
 
 [The live test](../check_storage.py) identifies the namespace, faults
-the driver on an unmapped page and tries again. After each launch,
+the driver on an unmapped page and tries again. It checks the live
+admin mapping during the fault fixture. After each launch,
 [QMP](../check_driver_dma.py) checks the registers and VT-d root. A
 successful relaunch alone would miss stale permissions.
 

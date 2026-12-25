@@ -24,8 +24,11 @@ struct launch {
 };
 alignas(PAGE) static const struct launch record =
     {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}};
-// The driver also owns five DMA pages and one private report page.
-alignas(PAGE) static const struct launch driver_record =
+// Both driver modes own the private report page. Identify adds three
+// DMA pages. Only READ adds a submission and completion queue for I/O.
+alignas(PAGE) static const struct launch admin_record =
+    {0x504c444d, 1, 48, 48, 0, 7 * PAGE, 7 * PAGE, 0, 0, 0, {}};
+alignas(PAGE) static const struct launch read_record =
     {0x504c444d, 1, 48, 48, 0, 9 * PAGE, 9 * PAGE, 0, 0, 0, {}};
 static_assert(sizeof record == PAGE);
 
@@ -180,8 +183,9 @@ const struct nvme_report *process_driver(const struct machine *state, unsigned m
     // and space for four argument slots. There is no return to ring zero
     // through this stack. The driver must exit via the interrupt gate.
     user_cpu.rsp -= 40;
-    driver_bind(state, (uintptr_t)&report);
-    user_map(state, &driver_record, (uintptr_t)stack);
+    bool io = mode == 2;
+    driver_bind(state, (uintptr_t)&report, io);
+    user_map(state, io ? &read_record : &admin_record, (uintptr_t)stack);
     for (;;) {
         user_slice();
         if (user_cpu.vector != USER_TIMER) break;

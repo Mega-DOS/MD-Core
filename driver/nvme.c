@@ -1,19 +1,18 @@
 // driver/nvme.c  |  A single polled NVMe transaction in ring 3.
 //
 // The kernel starts us with a reset Q35 controller, zeroed queue pages
-// and a private stack. Only the five DMA pages have device addresses.
+// and a private stack. Only granted DMA pages have device addresses.
 // See docs/README.md for the grants and fault experiment.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "nvme.h"
+#include "../hal/nvme_regs.h"
 
 enum {
-    BAR = 0x40200000, CAP = 0, INTMS = 0x0c, CC = 0x14, CSTS = 0x1c,
-    AQA = 0x24, ASQ = 0x28, ACQ = 0x30, DOORBELLS = 0x1000,
+    BAR = 0x40200000,
     CPU = 0x40202000, DEVICE = 0x20000000, PAGE = 4096,
-    ANSWER = DEVICE + 4 * PAGE, DEPTH = 8,
-    ENABLE = (4 << 20) | (6 << 16) | 1
+    ANSWER = DEVICE + 4 * PAGE, DEPTH = 8
 };
 #define REG32(offset) (*(volatile uint32_t *)(uintptr_t)(BAR + (offset)))
 #define REG64(offset) (*(volatile uint64_t *)(uintptr_t)(BAR + (offset)))
@@ -39,11 +38,10 @@ static int wait_status(unsigned expected) {
 static int start(void) {
     // CAP.MQES counts from zero. Require adjacent 32-bit doorbells,
     // 4 KiB pages and a disabled controller from the HAL.
-    uint64_t cap = REG64(CAP);
-    if ((uint16_t)cap < DEPTH - 1 || ((cap >> 32) & 15) || ((cap >> 48) & 15)
+    if (!nvme_queue_supported(REG64(CAP), DEPTH)
         || (REG32(CC) & 1) || (REG32(CSTS) & 3)) return 0;
     REG32(INTMS) = UINT32_MAX;
-    REG32(AQA) = ((DEPTH - 1) << 16) | (DEPTH - 1);
+    REG32(AQA) = nvme_admin_size(DEPTH);
     REG64(ASQ) = DEVICE;
     REG64(ACQ) = DEVICE + PAGE;
     fence();
@@ -111,12 +109,6 @@ static unsigned read_disk(struct nvme_report *report) {
 
 static unsigned run(struct nvme_report *report) {
     if (!start()) return 3;
-    if (report->mode == 1) {
-        // Deliberately cross into the unmapped page after the report. A successful
-        // load is an isolation failure even if it reads zero.
-        (void)REG32(0x8000);
-        return 4;
-    }
     // Identify (opcode 6) selects the controller with CNS 1 and namespace 1 with CNS 0.
     if (!submit(0, 0, 6, 0, ANSWER, 1, 0)) return 5;
     for (unsigned i = 0; i < 20; ++i) report->serial[i] = RESPONSE(uint8_t, 4 + i);
@@ -133,6 +125,14 @@ static unsigned run(struct nvme_report *report) {
     report->nsid = 1;
     for (unsigned i = 0; i < 8; ++i) report->eui[i] = RESPONSE(uint8_t, 120 + i);
     if (report->blocks < 3 || report->mode > 2) return 8;
+    if (report->mode == 1) {
+        // Give QMP a bounded sampling window in this fault fixture only.
+        // Then try to read the I/O submission page. Identification has
+        // no use for it. Even a successful load of zero is a test failure.
+        for (unsigned i = 0; i < 250000; ++i) __asm__ volatile("pause");
+        (void)REG32(0x4000);
+        return 4;
+    }
     unsigned result = report->mode == 2 ? read_disk(report) : 0;
 
     REG32(CC) = ENABLE | (1 << 14); // Normal shutdown notification.

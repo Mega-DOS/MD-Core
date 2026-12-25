@@ -4,7 +4,7 @@
 
 Run `TEST NVME` on the disposable Q35 guest. The controller should report
 serial MD0001 and namespace 1 should contain 135168 blocks of 512 bytes.
-Run `TEST DRIVERFAULT` and expect a fault at 40208000. Try `TEST NVME`
+Run `TEST DRIVERFAULT` and expect a fault at 40204000. Try `TEST NVME`
 again. A second identification exercises a fresh launch after the fault.
 
 Start at [nvme_main](../nvme.c). The kernel enters user mode with a private
@@ -21,6 +21,10 @@ These hexadecimal addresses refer to two separate views of the same pages.
 | 40206000 | 20004000 | Device answer |
 | 40207000 | | Private request and result |
 
+The I/O queue pair is present only during a block read. Both identification
+tests leave those two slots empty in both address spaces. The report page
+is private to the CPU in every mode.
+
 The kernel and HAL have already stopped firmware access and restricted
 the controller's DMA. The driver programs fresh queue addresses. Each
 doorbell is a register that tells the controller how far the CPU has
@@ -29,8 +33,9 @@ and waits for the controller to change the phase bit in the completion.
 The controller can now overwrite its answer on the next command, so copy
 the serial before asking about namespace 1.
 
-Mode 0 requests identification and normal shutdown. Mode 1 attempts a
-read just beyond the private report. The expected page fault takes control
+Mode 0 requests identification and normal shutdown. Mode 1 identifies
+the namespace, pauses briefly for the host to inspect the mapping and
+tries to read the absent I/O submission page. The expected page fault takes control
 away from the driver while the device is enabled. On an
 ordinary exit, `int 0x80` enters the kernel with the result in RAX, zero
 for success. In either case the HAL must independently stop the controller

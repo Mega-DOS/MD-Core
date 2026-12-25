@@ -173,13 +173,18 @@ static void clear_buffers(void) {
     dma_fence();
 }
 
-void driver_grant(uintptr_t frames[5]) {
+void driver_grant(uintptr_t frames[5], bool io) {
     if (!vtd_clean() || !empty_root()) stop("VT-d inherited binding");
     // Retire any startup directory pointers while the empty root blocks
-    // all walks. The only requester receives four queues and one result.
+    // all walks. Identify needs only admin queues and a result page.
+    // Leave the I/O slots empty in both views unless READ needs them.
     clear_buffers();
     for (unsigned i = 0; i < 512; ++i) directory[i] = 0;
     for (unsigned i = 0; i < 5; ++i) {
+        if (!io && (i == 2 || i == 3)) {
+            frames[i] = driver_table[i] = 0;
+            continue;
+        }
         frames[i] = (uintptr_t)buffers[i];
         driver_table[i] = frames[i] | (i == 0 || i == 2 ? READ : WRITE);
     }

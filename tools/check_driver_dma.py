@@ -1,14 +1,60 @@
-"""tools/check_driver_dma.py  |  Read Q35 hardware after the driver exits.
+"""tools/check_driver_dma.py  |  Inspect live and retired Q35 driver mappings.
 
-Use QMP after either a normal return or a user exception on the pinned
-single-controller fixture. See hal/docs/driver-dma.md.
+Use QMP before a deliberate fault and after each return to the monitor.
+See ../hal/docs/driver-dma.md for the single-controller fixture.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 import re
+import time
 
 from check_guest import physical, require
+
+
+def check_admin_binding(port):
+    """Freeze the running fault fixture and walk the two hardware views."""
+    port.write(b"TEST DRIVERFAULT\r\n")
+    deadline = time.monotonic() + 3
+    while True:
+        require(time.monotonic() < deadline, "Did not observe the live driver")
+        if "CPL=3" not in port.hmp("info registers"):
+            continue
+        port.execute("stop")
+        regs = port.hmp("info registers")
+        if "CPL=3" in regs:
+            break
+        port.execute("cont")
+
+    def descend(table, slot):
+        entry, = physical(port, table + 8 * slot)
+        require(entry & 1, "Missing table while walking live binding")
+        return entry & 0xffffffffff000
+
+    try:
+        # CPU virtual 40200000 and device address 20000000 use different
+        # roots. Both should lead to the same three physical DMA pages.
+        root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
+        for slot in (0, 1, 1):
+            root = descend(root, slot)
+        cpu = physical(port, root, count=512)
+        unit, = physical(port, 0xfed90020)
+        for slot in (0, 2 * 8, 0, 256):
+            unit = descend(unit, slot)
+        dma = physical(port, unit, count=512)
+        require([i for i, p in enumerate(cpu) if p] == [0, 1, 2, 3, 6, 7],
+                "CPU can reach extra pages during Identify")
+        require([i for i, p in enumerate(dma) if p] == [0, 1, 4],
+                "Device can reach extra pages during Identify")
+        for index, rights in ((0, 1), (1, 2), (4, 2)):
+            page = cpu[2 + index]
+            require(page & 7 == (7 if rights == 1 else 5) and page >> 63,
+                    "Wrong CPU permissions for a queue or answer")
+            require(dma[index] == (page & 0xffffffffff000) | rights, "DMA mapping or rights")
+        print("QMP    live Identify grants only admin queues and answer for DMA")
+    finally:
+        port.execute("cont")
+    return port.until(b"*")
 
 
 def check_driver_dma(port):

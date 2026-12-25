@@ -16,8 +16,12 @@ The driver polls. MSI-X must be disabled. Its table and pending bits live at
 offsets 0x2000 and 0x3000, outside both register pages.
 
 [vtd.c](../vtd.c) checks for an active unit, empty root and clear fault state.
-It clears five reserved image pages, each 4 KiB, and returns their physical
-addresses for the kernel to map. The device sees a different address space.
+It clears five reserved image pages, each 4 KiB. Only READ receives all
+five. Both identification fixtures use the admin pair and the answer
+page. The other two slots stay absent from the CPU and device maps.
+The HAL returns physical addresses for the kernel to map. The device
+sees a different address space. The startup probe and driver share
+[register offsets and queue requirements](../nvme_regs.h).
 
 | Device address | Use | Device access |
 | --- | --- | --- |
@@ -38,13 +42,16 @@ After the driver leaves the CPU, the HAL writes zero to CC and waits for
 Ready to fall. On this QEMU model the disable transition drains the namespaces
 and removes the queues. The HAL clears bus mastering and reads it back, then
 clears and verifies the queue addresses and sizes. It detaches the requester,
-removes the five translations, publishes the changes and checks completion of
+removes the active translations, publishes the changes and checks completion of
 both global invalidations with read and write draining. Only then can it
 erase the pages. They stay reserved in the image. An unsafe teardown stops
 the machine.
 
-[The QMP check](../../tools/check_driver_dma.py) independently reads the PCI
-command and MSI-X state, controller status, queue registers, active root,
-invalidation results and pending fault status. These observations describe the
-state after return. They cannot establish when a physical device finishes a
-delayed transfer.
+[The QMP check](../../tools/check_driver_dma.py) pauses the fault fixture in
+ring 3. It walks the CPU and device page tables independently, matches
+the physical pages and checks the permissions. The guest then resumes,
+faults on the absent I/O queue and returns to the monitor. After every
+return the host checks the PCI command and MSI-X state, controller status,
+queue registers, active root, invalidations and pending faults. These
+observations cannot establish when a physical device finishes a delayed
+transfer.

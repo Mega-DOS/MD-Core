@@ -349,14 +349,16 @@ static void device_window(const struct machine *state, bool open) {
     switch_root(state->cr3);
 }
 
-void driver_bind(const struct machine *state, uintptr_t report) {
+void driver_bind(const struct machine *state, uintptr_t report, bool io) {
     uintptr_t frames[5];
     device_window(state, true);
-    driver_dma_start(state, frames);
+    driver_dma_start(state, frames, io);
     // The first two BAR pages expose registers and doorbells. The next
     // physical pages contain MSI-X state and have no user mapping.
     for (unsigned i = 0; i < 2; ++i) driver_pt[i] = bar_pt[i] | USER;
     for (unsigned i = 0; i < 5; ++i) {
+        // A missing frame denotes a hole in both address spaces.
+        if (!frames[i]) continue;
         // The CPU only writes submissions. It reads completions and data.
         uint64_t rights = i == 0 || i == 2 ? WRITE : 0;
         driver_pt[i + 2] = frames[i] | USER | PRESENT | NX | rights;

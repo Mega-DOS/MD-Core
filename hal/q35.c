@@ -6,6 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
+#include "nvme_regs.h"
 #include "x86.h"
 
 enum { COMMAND = 4, BUS_MASTER = 4, MEMORY = 2 };
@@ -70,7 +71,7 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
     state->pci_before = config(fn, COMMAND);
     if (!(state->pci_before & MEMORY) || base < RAM_BYTES || (base & (PAGE - 1))
         || base >= (1ULL << 46)) stop("NVMe BAR");
-    state->nvme_cc = *(volatile uint32_t *)(base + 0x14);
+    state->nvme_cc = *(volatile uint32_t *)(base + CC);
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
     state->pci_after = stop_nvme(base);
 }
@@ -80,8 +81,8 @@ uint16_t stop_nvme(uintptr_t base) {
     // drains namespaces and deletes queues. Never adopt firmware's queues.
     // CC is controller configuration. CSTS is controller status. Each
     // volatile access must reach the device, including every poll below.
-    volatile uint32_t *cc = (volatile uint32_t *)(base + 0x14);
-    volatile uint32_t *csts = (volatile uint32_t *)(base + 0x1c);
+    volatile uint32_t *cc = (volatile uint32_t *)(base + CC);
+    volatile uint32_t *csts = (volatile uint32_t *)(base + CSTS);
     // Request disable. Wait for Ready (bit 0) to drop. Fail on Fatal Status
     // (bit 1), failed readback or timeout. The poll count bounds the wait.
     // Elapsed time alone cannot tell us the queues have stopped.
@@ -164,16 +165,15 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
     }
 }
 
-enum { CC = 0x14, CSTS = 0x1c, AQA = 0x24, ASQ = 0x28, ACQ = 0x30 };
 #define CTRL32(offset) (*(volatile uint32_t *)(state->nvme_bar + (offset)))
 #define CTRL64(offset) (*(volatile uint64_t *)(state->nvme_bar + (offset)))
 
-void driver_dma_start(const struct machine *state, uintptr_t frames[5]) {
+void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io) {
     check_driver_binding(state, false);
     if (CTRL32(CC) || (CTRL32(CSTS) & 3))
         stop("NVMe driver inherited state");
 
-    driver_grant(frames);
+    driver_grant(frames, io);
     enable_probe_master();
 }
 

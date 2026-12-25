@@ -40,6 +40,8 @@ bool boot_match(const struct handoff *boot, const struct nvme_report *r,
     // Check geometry, the primary header and the first partition entry.
     // The disk GUID occupies 16 bytes at 56. The unique ESP GUID follows
     // its type GUID in the entry. Compare both against the loader's copy.
+    // The two little-endian 32-bit fields at 80 and 84 share one
+    // 64-bit load below. Require 128 entries of 128 bytes each.
     const uint8_t *header = r->header, *esp = r->entries;
     static const uint8_t efi_type[] = {
         0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b

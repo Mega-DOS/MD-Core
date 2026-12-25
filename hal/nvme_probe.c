@@ -7,32 +7,26 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
+#include "nvme_regs.h"
 
 static struct dma_pages pages;
-enum {
-    CAP = 0, INTMS = 0x0c, CC = 0x14, CSTS = 0x1c,
-    AQA = 0x24, ASQ = 0x28, ACQ = 0x30, SQ_TAIL = 0x1000, CQ_HEAD = 0x1004
-};
+enum { DEPTH = 4, SQ_TAIL = DOORBELLS, CQ_HEAD = DOORBELLS + 4 };
 #define REG32(offset) (*(volatile uint32_t *)(base + (offset)))
 #define REG64(offset) (*(volatile uint64_t *)(base + (offset)))
 
 static bool start_admin(uintptr_t base) {
-    // CAP encodes maximum queue size minus one, doorbell spacing
-    // (bits 35:32) and minimum page size (51:48). Require room for
-    // four entries, adjacent 32-bit doorbells and 4 KiB pages.
-    uint64_t cap = REG64(CAP);
-    if ((uint16_t)cap < 3 || ((cap >> 32) & 15) || ((cap >> 48) & 15)) return false;
+    if (!nvme_queue_supported(REG64(CAP), DEPTH)) return false;
     REG32(INTMS) = UINT32_MAX;
-    REG32(AQA) = (3 << 16) | 3; // Four completions and four submissions.
+    REG32(AQA) = nvme_admin_size(DEPTH);
     REG64(ASQ) = (uintptr_t)pages.submit;
     REG64(ACQ) = (uintptr_t)pages.complete;
-    if (REG32(AQA) != 0x30003 || REG64(ASQ) != (uintptr_t)pages.submit
+    if (REG32(AQA) != nvme_admin_size(DEPTH) || REG64(ASQ) != (uintptr_t)pages.submit
         || REG64(ACQ) != (uintptr_t)pages.complete) return false;
 
     // CC.EN starts the controller. The entry size fields are log2
     // bytes, so 6 means 64-byte commands and 4 means 16-byte replies.
     dma_fence();
-    REG32(CC) = (4 << 20) | (6 << 16) | 1;
+    REG32(CC) = ENABLE;
     for (unsigned i = 0; i < 1000000; ++i) {
         uint32_t status = REG32(CSTS);
         if (status & 2) return false;
