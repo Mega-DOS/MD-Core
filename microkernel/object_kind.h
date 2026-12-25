@@ -1,4 +1,10 @@
+// microkernel/object_kind.h  |  Classify private resources inside the microkernel.
+//
+// A tag tells kernel code what kind of resource it has. A grant decides
+// who may use it. See README.md for the boundary.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
 #ifndef MD_MICROKERNEL_OBJECT_KIND_H
 #define MD_MICROKERNEL_OBJECT_KIND_H
 

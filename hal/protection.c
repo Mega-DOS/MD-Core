@@ -1,13 +1,24 @@
+// hal/protection.c  |  Give the CPU a safe way to take a fault and a smaller memory map.
+//
+// First prepare the entry points under the firmware map. Then make the
+// same code and stacks reachable under our own map. See docs/README.md.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
 #include "hal.h"
 #include "x86.h"
 
+// The CPU expects a two-byte limit followed immediately by an eight-byte
+// address. Suppress the padding a C compiler normally inserts between them.
 struct __attribute__((packed)) descriptor { uint16_t limit; uint64_t address; };
 struct gate {
     uint16_t low, selector, flags, middle;
     uint32_t high, reserved;
 };
 static_assert(sizeof(struct gate) == 16);
+// The interrupt descriptor table (IDT) maps a vector number to an entry
+// point. The global descriptor table (GDT) names the code, data and task
+// state segments. Its first slot is deliberately unusable.
 static struct gate idt[256];
 static uint64_t gdt[5] = {0, 0x00af9b000000ffff, 0x00cf93000000ffff};
 static uint8_t tss[104];
@@ -18,6 +29,10 @@ void irq_entry(void);
 void spurious_entry(void);
 
 static void vector(unsigned number, uintptr_t address, unsigned ist) {
+    // The hardware format splits the handler address into 16, 16 and 32
+    // bits. Selector 8 means GDT slot 1. 0x8e selects a present ring-0
+    // interrupt gate. Its low three bits select a stack (zero keeps ours
+    // for these same-privilege interrupts).
     struct gate *gate = &idt[number];
     gate->low = address;
     gate->selector = 8;
@@ -28,6 +43,9 @@ static void vector(unsigned number, uintptr_t address, unsigned ist) {
 
 static void ist(unsigned index, struct stack *stack) {
     uint64_t top = (uintptr_t)(stack->data + STACK_BYTES);
+    // The task state segment (TSS) holds the interrupt stack table (IST).
+    // Its first 64-bit stack pointer starts at the unaligned byte offset 36.
+    // Copy the bytes directly so C never assumes natural pointer alignment.
     __builtin_memcpy(tss + 36 + 8 * (index - 1), &top, 8);
 }
 
@@ -37,9 +55,13 @@ void install_exceptions(void) {
     ist(3, &nmi);
     tss[102] = sizeof tss; // I/O bitmap beyond segment limit
     uintptr_t base = (uintptr_t)tss;
+    // A 64-bit TSS descriptor occupies two GDT slots. Encode the inclusive
+    // limit (104 - 1), the split base address and the available-TSS type.
     gdt[3] = 103 | ((base & 0xffffff) << 16) | (0x89ULL << 40)
              | ((base & 0xff000000) << 32);
     gdt[4] = base >> 32;
+    // Any unexpected vector is fatal. Give double fault (8) and NMI (2)
+    // separate stacks so either can arrive during a fault on stack 1.
     for (int i = 0; i < 256; ++i)
         vector(i, (uintptr_t)fault_entry, i == 8 ? 2 : i == 2 ? 3 : 1);
     vector(SERIAL_VECTOR, (uintptr_t)irq_entry, 0);
@@ -49,12 +71,18 @@ void install_exceptions(void) {
     load_descriptors(&gdtr, &idtr);
 }
 
+// One table fits a page (512 eight-byte slots). DEVICE combines the
+// write-through and cache-disable bits for interrupt-controller registers.
+// No entry sets the user bit. NX means data cannot be executed.
 enum { PRESENT = 1, WRITE = 2, DEVICE = 24, TABLES = 8 };
 static const uint64_t NX = 1ULL << 63;
 alignas(PAGE) static uint64_t tables[TABLES][512];
 static unsigned used = 1;
 
 static void map(uintptr_t address, uint64_t flags) {
+    // Identity mapping keeps a virtual address equal to its physical one.
+    // Walk three sets of nine bits to find or allocate the leaf table.
+    // One more set selects the frame. Bits 0..11 are the byte offset.
     uint64_t *table = tables[0];
     for (int shift = 39; shift >= 21; shift -= 9) {
         uint64_t *slot = table + ((address >> shift) & 511);
@@ -62,6 +90,8 @@ static void map(uintptr_t address, uint64_t flags) {
             if (used == TABLES) stop("out of page tables");
             *slot = (uintptr_t)tables[used++] | PRESENT | WRITE;
         }
+        // Remove the low permission bits before treating a slot as an
+        // address. Every table is page-aligned and reachable under OVMF.
         table = (uint64_t *)(*slot & ~(uint64_t)(PAGE - 1));
     }
     uint64_t *page = table + ((address >> 12) & 511);
@@ -86,6 +116,10 @@ void protect_image(const struct handoff *boot, struct machine *state) {
     if (boot->image != (uintptr_t)__ImageBase || boot->image < PAGE
         || boot->image >= RAM_BYTES || boot->image_bytes < PAGE
         || boot->image_bytes > RAM_BYTES - boot->image) stop("image placement");
+    // At byte 60 the DOS header points to the PE signature. Our linker
+    // emits 4 signature bytes + 20 COFF bytes + 240 PE32+ optional-header
+    // bytes, then 40 bytes per section. Require all headers in page zero
+    // of the image before trusting section offsets.
     unsigned offset = field(__ImageBase + 60);
     if (offset > PAGE - 264) stop("PE offset");
     const uint8_t *pe = __ImageBase + offset;
@@ -96,6 +130,8 @@ void protect_image(const struct handoff *boot, struct machine *state) {
     map(boot->image, NX);
     for (unsigned i = 0; i < count; ++i) {
         const uint8_t *section = pe + 264 + 40 * i;
+        // VirtualAddress is relative to the load base. VirtualSize covers
+        // zero-initialized storage too, including the kernel's stacks.
         unsigned start = field(section + 12), size = field(section + 8);
         unsigned bits = field(section + 36);
         bool execute = bits & 0x20000000, write = bits & 0x80000000;
@@ -106,16 +142,26 @@ void protect_image(const struct handoff *boot, struct machine *state) {
             if (!guard(page)) map(page, (execute ? 0 : NX) | (write ? WRITE : 0));
         }
     }
+
+    // Apart from the image we need just two pages to deliver interrupts.
+    // NVMe has already stopped. Its register page disappears at MOV CR3.
     map(IO_APIC, NX | WRITE | DEVICE);
     map(LOCAL_APIC, NX | WRITE | DEVICE);
     state->tables = used;
     state->cr3 = (uintptr_t)tables;
-    // Nehalem, 4 levels. Flush inherited global translations, enforce NX
-    // and supervisor write protection before using the new mappings.
+
+    // Four operations, in order, on the pinned Nehalem CPU. BTS sets one
+    // bit and BTR clears one. RDMSR/WRMSR read and write the special
+    // register selected by ECX. The final "memory" clobber keeps the
+    // compiler from moving table writes past the switch.
     __asm__ volatile(
+        // Enable NX page bits in the extended feature register (EFER).
         "mov $0xc0000080, %%ecx; rdmsr; bts $11, %%eax; wrmsr;"
+        // CR0.WP makes even kernel writes obey read-only page permissions.
         "mov %%cr0, %%rax; bts $16, %%rax; mov %%rax, %%cr0;"
+        // Clear CR4.PGE so global translations cannot survive the switch.
         "mov %%cr4, %%rax; btr $7, %%rax; mov %%rax, %%cr4;"
+        // Install the new root. Even the next instruction must be mapped.
         "mov %0, %%cr3"
         :: "r"(state->cr3) : "rax", "rcx", "rdx", "cc", "memory");
 }

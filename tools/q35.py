@@ -1,4 +1,7 @@
-"""Run the temporary developer disk on one headless Q35, with private COM1.
+"""tools/q35.py  |  Run the temporary developer disk on one headless Q35.
+
+Both interactive use and the guest tests go through the same serial path.
+Keep QEMU control traffic on a private socket. See docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -46,6 +49,8 @@ class Console:
             raise RuntimeError("Missing QMP greeting")
         self.execute("qmp_capabilities")
 
+    # The QEMU Machine Protocol (QMP) may send unsolicited events between
+    # a request and its response. Keep one outstanding request at a time.
     def execute(self, command, **args):
         packet = {"execute": command, "arguments": args}
         self.control.write(json.dumps(packet).encode() + b"\n")
@@ -60,6 +65,9 @@ class Console:
     def hmp(self, command):
         return self.execute("human-monitor-command", **{"command-line": command})
 
+    # A pipe read can split a line or return multiple lines. Consume just
+    # through the marker and leave the rest for the next step. This helper
+    # only frames text replies. A binary payload could contain any marker.
     def until(self, marker, timeout=3):
         deadline = time.monotonic() + timeout
         while marker not in self.buffer:
@@ -75,6 +83,8 @@ class Console:
         del self.buffer[:end]
         return result
 
+    # Firmware talks over COM1 too. Only the native banner followed by a
+    # prompt means the guest has finished the hardware checks.
     def ready(self):
         self.until(BANNER, 30)
         return BANNER + self.until(b"\r\n*")
@@ -83,6 +93,8 @@ class Console:
         self.proc.stdin.write(data + b"\r\n")
         return self.until(b"*")
 
+    # QMP acceptance proves only that QEMU received our request. Wait for
+    # the guest's reply on COM1 to establish that the UART event arrived.
     def send_break(self):
         self.execute("chardev-send-break", id="com1")
         return self.until(b"*")
@@ -95,9 +107,14 @@ def guest(qemu, resources, code, variables, disk, extra=()):
         (work / "disk.raw").write_bytes(disk)
         shutil.copyfile(code, work / "code.fd")
         shutil.copyfile(variables, work / "vars.fd")
+        # Standard input and output carry raw serial bytes. Pass the other
+        # end of this private socket to QEMU for control. No TCP listener.
         host, child = socket.socketpair()
         with host, child:
             host.settimeout(5)
+            # Attach a GPT disk behind NVMe and let OVMF load the application.
+            # The snapshot and private variable store keep each boot disposable.
+            # A guest reset ends QEMU so a reboot cannot look like recovery.
             args = [qemu, "-machine", "pc-q35-10.0", "-accel", "tcg", "-cpu", "Nehalem",
                     "-m", "128", "-smp", "1", "-nodefaults", "-no-reboot", "-display", "none",
                     "-nic", "none", "-monitor", "none", "-device", "intel-iommu",

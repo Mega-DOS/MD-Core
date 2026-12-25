@@ -2,7 +2,9 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-The microkernel manages execution, address spaces and grants. The [HAL](../hal/README.md) supplies the hardware operations needed to enforce them. The [machine monitor](../monitor/README.md) is the microkernel’s developer interface. The first interactive test runs over COM1.
+The Stage 0 microkernel checks the boot record, accounts for memory and calls the [HAL](../hal/README.md) to prepare the machine. It then enters the [machine monitor](../monitor/README.md) over COM1. Process execution, separate address spaces and grants come later.
+
+[Read the startup checklist](docs/README.md) to see what the kernel does before the first prompt. The [context map](../CONTEXT-MAP.md) connects it to the loader and HAL.
 
 ## Private object kinds
 

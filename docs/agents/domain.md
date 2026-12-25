@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-Before exploring code, read the [glossary map](../../GLOSSARY-MAP.md) and the glossary for each affected context. Check relevant architecture decision records (ADRs) in both `docs/adr/` at the repository root and `<context>/docs/adr/` in the affected components. If a file or directory is absent, continue silently.
+Use the [context map](../../CONTEXT-MAP.md) to follow execution across components. Before exploring code, read the [glossary map](../../GLOSSARY-MAP.md) and the glossary for each affected context. Check relevant architecture decision records (ADRs) in both `docs/adr/` at the repository root and `<context>/docs/adr/` in the affected components. If a file or directory is absent, continue silently.
 
 ## Where to record decisions
 

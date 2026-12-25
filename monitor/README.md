@@ -6,6 +6,8 @@ This is the [microkernel’s](../microkernel/README.md) privileged developer int
 
 Read the [serial protocol](serial-protocol.md) for command mode, transfer framing, diagnostic extraction and recovery after BREAK. The [glossary](GLOSSARY.md) defines the operating terms. The [monitor design](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/07-microkernel-and-hal.md#machine-monitor) covers entry, isolation and resource ownership.
 
+[Trace a command from input to reply](docs/README.md) or return to the [context map](../CONTEXT-MAP.md).
+
 ## At the prompt
 
 [Boot the disposable disk](../README.md#run-the-monitor). After firmware I/O

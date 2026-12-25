@@ -2,6 +2,8 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
+For execution order and source locations, start with the [context map](CONTEXT-MAP.md).
+
 | Context | Read this for |
 | --- | --- |
 | [HAL](hal/GLOSSARY.md) | Hardware takeover, serial line conditions and display memory |

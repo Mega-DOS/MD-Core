@@ -1,11 +1,19 @@
+// hal/q35.c  |  Retire inherited device access on the disposable Q35 machine.
+//
+// Use the firmware mappings one last time to disable NVMe. No native
+// storage transfers or DMA grants follow. See docs/README.md.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
-// Trusted QEMU Q35 test disk only. No storage driver, queue or DMA grant.
+
 #include "hal.h"
 #include "x86.h"
 
 enum { COMMAND = 4, BUS_MASTER = 4, MEMORY = 2 };
 
 static uint32_t config(uint32_t function, unsigned offset) {
+    // PCI configuration uses two ports. Write the selector to CF8 and read
+    // a 32-bit value from CFC. Bit 31 enables the access. On bus zero the
+    // packed device and function number for slot 1, function 0 is 1 << 3.
     uint32_t address = 0x80000000 | (function << 8) | offset;
     __asm__ volatile("outl %0,%w1" :: "a"(address), "d"(0xcf8));
     uint32_t value;
@@ -14,6 +22,8 @@ static uint32_t config(uint32_t function, unsigned offset) {
 }
 
 static uint16_t block_master(uint32_t function) {
+    // A bus master can initiate memory transfers independently of the CPU.
+    // Clear its permission, then read back what the device actually accepted.
     uint16_t command = config(function, COMMAND) & ~BUS_MASTER;
     // Write only Command. A dword write could acknowledge PCI status bits.
     __asm__ volatile("outw %0,%w1" :: "a"(command), "d"(0xcfc));
@@ -23,6 +33,9 @@ static uint16_t block_master(uint32_t function) {
 }
 
 static void retire_nvme(uint32_t fn, struct machine *state) {
+    // A base address register (BAR) locates the controller's registers.
+    // Strip the four attribute bits. A 64-bit BAR uses the next 32-bit register
+    // for the high half of the address.
     uint32_t bar = config(fn, 0x10);
     uint64_t base = bar & ~15u;
     if ((bar & 7) == 4) base |= (uint64_t)config(fn, 0x14) << 32;
@@ -33,10 +46,15 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
         || base >= (1ULL << 46)) stop("NVMe BAR");
     // Still under OVMF's identity map. In the pinned QEMU model CC.EN 1->0
     // drains namespaces and deletes queues. Never adopt firmware's queues.
+    // CC is controller configuration. CSTS is controller status. Each
+    // volatile access must reach the device, including every poll below.
     volatile uint32_t *cc = (volatile uint32_t *)(base + 0x14);
     volatile uint32_t *csts = (volatile uint32_t *)(base + 0x1c);
     state->nvme_cc = *cc;
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
+    // Request disable. Wait for Ready (bit 0) to drop. Fail on Fatal Status
+    // (bit 1), failed readback or timeout. The poll count bounds the wait.
+    // Elapsed time alone cannot tell us the queues have stopped.
     *cc = 0;
     for (unsigned i = 0; i < 1000000; ++i) {
         if (!(*csts & 1)) {
@@ -55,6 +73,8 @@ void contain_devices(struct machine *state) {
     for (unsigned fn = 0; fn < 256; ++fn) {
         uint32_t id = config(fn, 0);
         if (id == UINT32_MAX) continue;
+        // Offset 8 packs class, subclass, interface and revision. Ignore
+        // the revision. Require the QEMU vendor/device pair and NVMe class.
         uint32_t type = config(fn, 8) >> 8;
         if (type == 0x010802 && id == 0x00101b36 && !state->nvme_bar) {
             retire_nvme(fn, state);

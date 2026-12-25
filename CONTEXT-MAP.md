@@ -1,0 +1,45 @@
+# Follow Mega-DOS from power-on to the prompt
+
+*Co-authored by Mega-DOS contributors and OpenAI Codex.*
+
+[Run the monitor](README.md#run-the-monitor) first. When you see `*`, the
+PC has already changed hands. To see where that happens, start at the
+bottom of [boot/loader.c](boot/loader.c) in `efi_main`. To see who prints
+the star, start at the bottom of [monitor/monitor.c](monitor/monitor.c).
+
+## Reading order
+
+There are two computers in this story. Your **host** builds the disk and
+runs QEMU. The **guest** is the emulated PC. Its firmware loads one file
+containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
+
+| Question | Read | Follow in the source |
+| --- | --- | --- |
+| How do C and assembly become a bootable disk? | [Host tools](tools/docs/README.md) | [compile_image](tools/build.py) → [disk_image](tools/disk.py) → [guest](tools/q35.py) |
+| How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit and enter](boot/efi.S) |
+| What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |
+| Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
+| What happens when I type `HELP`? | [Monitor](monitor/docs/README.md) | [monitor and command](monitor/monitor.c) → [put_byte](monitor/stream.c) → [serial_write](hal/serial.c) |
+
+The kernel calls the HAL several times. Keep [start.c](microkernel/start.c)
+open beside the HAL source so you can always get back to the next step.
+
+## Where to look when something goes wrong
+
+| Symptom | First place to look |
+| --- | --- |
+| No EFI file | [Build and stack checks](tools/docs/README.md#why-a-build-can-stop-before-linking) |
+| Firmware output, no native banner | [The last two firmware calls](boot/docs/README.md#the-last-two-firmware-calls) |
+| A native `STOP` message | [Startup checks](microkernel/docs/README.md#where-startup-can-stop) |
+| Banner appears, input stalls | [The sleeping CPU](hal/docs/README.md#how-a-byte-wakes-the-cpu) |
+| A command reaches the prompt but produces the wrong answer | [Command processing](monitor/docs/README.md) and [guest checks](tools/check_guest.py) |
+
+## Where facts belong
+
+- The [operator guide](monitor/README.md) lists working commands. The
+  [wire reference](monitor/serial-protocol.md) also includes proposed transfers.
+- The [glossary map](GLOSSARY-MAP.md) points to the owner of each term.
+  The [domain guide](docs/agents/domain.md) explains where to record decisions.
+- The [first run](boot/README.md#first-serial-run) records measurements.
+  The [design repository](https://github.com/Mega-DOS/MD-Design) holds the
+  system contracts, including work the current guest cannot do yet.

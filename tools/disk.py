@@ -1,4 +1,8 @@
-"""Disposable GPT/FAT32 fixture adapted from MD-Design scripts/probe-uefi/build.py.
+"""tools/disk.py  |  Put one EFI application on a disposable GPT/FAT32 disk.
+
+Build in memory. All offsets below are relative to the disk or to a view
+of its EFI partition. Adapted from MD-Design scripts/probe-uefi/build.py.
+See docs/README.md for how the guest finds the file.
 
 Copyright (c) 2026 Mega-DOS contributors. Co-authored with OpenAI Codex.
 MIT, see LICENSE. Never attach two copies with the same disk identifiers.
@@ -11,9 +15,13 @@ from zlib import crc32
 
 def gpt_disk():
     """Single disposable x64 fixture. Never attach two copies with these GUIDs."""
+    # Numbers here are logical blocks of 512 bytes. Leave room for the
+    # primary and backup partition tables. The ESP starts at block 2048.
     first, length = 2048, 131072
     last = first + length + 2048 - 1
     disk = bytearray((last + 1) * 512)
+    # A protective MBR entry of type EE marks the GPT disk as occupied
+    # for older utilities. The actual partition record goes in entries.
     pack_into("<B3sB3sII", disk, 446, 0, b"\0\2\0", 0xEE, b"\xff" * 3, 1, last)
     disk[510:512] = b"\x55\xaa"
     entries = bytearray(128 * 128)
@@ -21,6 +29,9 @@ def gpt_disk():
               UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le,
               UUID("621face0-e982-46fa-8695-06b32c278c5d").bytes_le,
               first, first + length - 1, 0, "EFI System".encode("utf-16le"))
+    # The GPT copies point to each other. Each header covers its own
+    # location and the checksum of its entry array. Compute the header
+    # checksum while its own checksum field is still zero.
     for here, other, table in [(1, last, 2), (last, 1, last - 32)]:
         disk[table * 512:table * 512 + len(entries)] = entries
         header = bytearray(92)
@@ -42,6 +53,8 @@ def gpt_disk():
 
 def disk_image(image):
     disk, volume = gpt_disk()
+    # From here on use offsets into the partition. Skip 32 reserved sectors
+    # and two 1024-sector FATs. Cluster numbers start at 2, the root directory.
     root = (32 + 2 * 1024) * 512
     eof = 0x0fffffff
     fat = [0x0ffffff8, eof, eof, eof, eof]
@@ -54,6 +67,9 @@ def disk_image(image):
         pack_into("<11sB14xHI", volume, directory + index * 32,
                   name.ljust(11), 32 if size else 16, cluster, size)
 
+    # Spell the firmware fallback path one directory at a time. FAT short
+    # names store eight name bytes followed by three extension bytes. The
+    # dot in BOOTX64.EFI is implicit.
     record(root, 0, b"EFI", efi)
     record(offset(efi), 0, b".", efi)
     record(offset(efi), 1, b"..", 0)

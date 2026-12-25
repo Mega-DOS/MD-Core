@@ -4,8 +4,12 @@ MD-Core is the implementation monorepo for Mega-DOS. The [design repository](htt
 
 Stage 0 boots an interactive serial monitor on the disposable Q35 reference machine. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
 
+[Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
+The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
+
 | Component | Responsibility |
 | --- | --- |
+| [tools/](tools/docs/README.md) | Cross-build the EFI application, create the virtual disk and operate QEMU on the host. |
 | [boot/](boot/README.md) | Read the temporary image's boot source, finish UEFI I/O and enter the native kernel. |
 | [hal/](hal/README.md) | Take control of the hardware and expose the platform operations the microkernel needs. |
 | [microkernel/](microkernel/README.md) | Enforce isolation, manage execution and control grants. |

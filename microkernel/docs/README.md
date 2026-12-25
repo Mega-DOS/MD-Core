@@ -1,0 +1,68 @@
+# Read the startup checklist
+
+*Co-authored by Mega-DOS contributors and OpenAI Codex.*
+
+[Context map](../../CONTEXT-MAP.md) · [Previous · Leaving firmware](../../boot/docs/README.md)
+
+## Who is in charge now?
+
+Open [start.c](../start.c) at `kernel_entry`. The CPU is executing privileged
+code on our own stack. The firmware has given up control, but its address
+translations still work and its disk controller may still be active.
+
+Read this function from top to bottom. The kernel decides the order.
+The [HAL](../../hal/docs/README.md) carries out the processor and device
+operations. A failure such as an unknown device prevents the later calls.
+
+| Step | What this makes possible |
+| --- | --- |
+| `serial_init` | Report a fatal error by polling the serial port before interrupts work. |
+| `install_exceptions` | Give the CPU a known place to go if an instruction faults. |
+| Check the handoff and call `account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
+| `contain_devices` | Stop the inherited disk controller while its registers are still reachable. |
+| `protect_image` | Leave only the pages needed by this guest accessible. |
+| `route_serial` | Allow the serial port to wake a waiting CPU. |
+| `monitor` | Hand the developer the console. The local `state` object remains live because this call never returns. |
+
+## Read a line of MAP
+
+A **frame** is one physical chunk of RAM. A **page** is the corresponding
+unit of address translation. Both are 4 KiB here. Firmware groups consecutive
+frames into descriptors. `account` reads one descriptor at a time from the
+[handoff record](../../boot/stage0.h). It advances by the spacing firmware
+reported, which can exceed the part of the descriptor we understand.
+
+For example, the first run included this line in `MAP`.
+
+```text
+1  100000  31  F
+```
+
+All four fields are hexadecimal. Type 1 means loader code. The base is
+`0x100000` and the length is `0x31` frames. That is **49 frames**, or
+196 KiB, ending just before `0x131000`. The last field holds firmware
+attributes. The HAL decides native permissions separately. Compare the
+decimal image count in `STATUS` on the same boot.
+
+Why is the image in RAM larger than the EFI file? The linker reserves
+space for data that starts at zero. The file describes how much to clear
+without storing every zero. The stacks, their guard slots, the saved map
+and the page tables all count toward the image. Count them only once.
+See the [measured frame totals](../../boot/README.md#first-serial-run).
+
+## Where startup can stop
+
+- **`unarmed or invalid handoff`** means the loader and kernel disagree on
+  the record or the temporary boot did not arm the console.
+- **`memory map`** means a range was empty, out of order, overlapping,
+  misaligned or too large for the address calculation.
+- **`image ownership`** or **`image coverage`** means the kernel cannot
+  account for all image frames as loader storage.
+- **`unsupported PCI device`** comes from [q35.c](../../hal/q35.c).
+  The second boot in `make test` deliberately adds a USB controller.
+
+A native `STOP` followed by reset differs from the controlled error returned
+by [`TEST FAIL`](../../monitor/docs/README.md#why-the-failure-is-useful).
+Only the latter leaves a working prompt.
+
+Next, [follow a machine operation through the HAL](../../hal/docs/README.md).

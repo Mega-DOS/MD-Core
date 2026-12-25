@@ -1,7 +1,15 @@
+// monitor/monitor.c  |  Turn COM1 input into commands at the native prompt.
+//
+// The monitor runs with kernel privileges. Keep raw input separate from
+// dispatch and limit byte edits to scratch RAM. See docs/README.md.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
 #include "monitor.h"
 #include "stream.h"
 
+// Static storage starts zeroed. A null data pointer selects COM1.
+// The separate scratch page is the only RAM that PEEK and POKE expose.
 static struct stream console;
 alignas(PAGE) static uint8_t scratch[PAGE];
 static const char hex[] = "0123456789ABCDEF";
@@ -11,6 +19,8 @@ static void text(const char *s) {
 }
 
 static void number(uint64_t value, unsigned base) {
+    // Only base 10 and 16 reach here. A 64-bit unsigned value needs at
+    // most 20 decimal digits. Division yields the least significant first.
     char digits[20];
     unsigned n = 0;
     do {
@@ -62,6 +72,8 @@ static void registers(void) {
     text("\r\n");
 }
 
+// Calling firmware again here would cross a boundary we left permanently
+// in boot/loader.c. Decode the saved copy using the kernel-checked stride.
 static void memory_map(const struct handoff *boot) {
     text("GPT disk GUID (raw) "); bytes(boot->disk_guid, sizeof boot->disk_guid);
     text("Device path "); bytes(boot->device, boot->device_bytes);
@@ -84,6 +96,8 @@ static bool parse_hex(const char *s, uintptr_t *out) {
         if (*s >= '0' && *s <= '9') digit = *s - '0';
         else if (*s >= 'A' && *s <= 'F') digit = *s - 'A' + 10;
         else return false;
+        // Reject before shifting in another digit. A wrapped address
+        // could otherwise look like a perfectly valid scratch address.
         if (result > UINTPTR_MAX / 16) return false;
         result = result * 16 + digit;
         ++s;
@@ -98,6 +112,9 @@ static void memory(const char *address, const char *value) {
         text("Expected hexadecimal address and byte\r\n");
         return;
     }
+    // An address below scratch wraps to a large unsigned index and fails
+    // the same bounds check. Form a pointer only after validating the index.
+    // No operator-supplied address is ever dereferenced directly.
     uintptr_t offset = pa - (uintptr_t)scratch;
     if (offset >= sizeof scratch) {
         text("Outside physical scratch. See STATUS\r\n");
@@ -124,6 +141,8 @@ static void test_failure(void) {
 }
 
 static void command(char *line, const struct handoff *boot, const struct machine *state) {
+    // Split the private line in place. Three tokens cover POKE address byte.
+    // Reject extra input before dispatch so a malformed write has no effect.
     char *word[3];
     unsigned count = 0;
     while (*line) {
@@ -157,9 +176,13 @@ static void command(char *line, const struct handoff *boot, const struct machine
     bool invalid = false, cr = false;
     for (;;) {
         int byte = serial_read();
+        // A terminal may send CR, LF or both. Dispatch at the first
+        // terminator and swallow only the LF immediately following CR.
         bool skip = cr && byte == '\n';
         cr = byte == '\r';
         if (skip) continue;
+        // Negative events cancel a partial line. A literal NUL follows
+        // the invalid byte path and cannot terminate a C string early.
         if (byte < 0) {
             text(byte == SERIAL_BREAK ? "BREAK\r\n*" : "Serial error\r\n*");
         } else if (cr || byte == '\n') {
@@ -171,6 +194,8 @@ static void command(char *line, const struct handoff *boot, const struct machine
             if (byte == 8 || byte == 127) {
                 if (used) --used;
             } else if (byte < 32 || byte > 126 || used == sizeof line - 1) {
+                // Stay invalid until the line ends, even after Backspace.
+                // A plausible suffix must never become a new command.
                 invalid = true;
             } else {
                 line[used++] = byte >= 'a' && byte <= 'z' ? byte - 32 : byte;

@@ -1,4 +1,7 @@
-"""Regression checks for the temporary cross-build's stack accounting.
+"""tools/test_build.py  |  Check call graphs before spending time booting a guest.
+
+Small compiler excerpts exercise the assumptions in build.py. The build
+also inspects our real C and assembly on every run. See docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """

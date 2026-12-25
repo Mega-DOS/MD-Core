@@ -1,4 +1,7 @@
-"""Host checks for the documented frames. No serial driver or guest required.
+"""monitor/tests/test_serial_protocol.py  |  Verify the proposed binary frames.
+
+These tests run entirely on the host. They do not advertise transfer
+commands in the guest. See ../docs/README.md for the working text path.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -10,6 +13,8 @@ import zlib
 
 
 def frame(payload):
+    # CRC coverage starts at the first decimal digit and includes STX.
+    # The framing bytes before and after this slice are checked separately.
     covered = str(len(payload)).encode("ascii") + b"\x02" + payload
     return b"\x01" + covered + b"\x03%08X\x04" % zlib.crc32(covered)
 
@@ -24,6 +29,8 @@ def decode(packet, capacity):
     size = 0
     for byte in packet[1:start]:
         digit = byte - 48
+        # Check before multiplying. Python integers can grow, but the guest
+        # must be able to reject each digit using fixed-width arithmetic.
         if not 0 <= digit <= 9 or digit > capacity or size > (capacity - digit) // 10:
             raise ValueError("length")
         size = 10 * size + digit
@@ -49,6 +56,8 @@ class FrameExamples(unittest.TestCase):
             raw = bytes.fromhex(line)
             self.assertEqual(raw, frame(payload))
             self.assertEqual(decode(raw, len(payload)), payload)
+            # Damage each bit of the published frame in isolation, including
+            # delimiters and length. Every mutation must fail verification.
             for bit in range(8 * len(raw)):
                 changed = bytearray(raw)
                 changed[bit // 8] ^= 1 << (bit % 8)

@@ -16,6 +16,12 @@ Track tickets and specs in GitHub Issues for `Mega-DOS/MD-Core`. See [the issue 
 
 Use the five default triage labels to indicate issue status. See [the label definitions](docs/agents/triage-labels.md).
 
+### Reading and commenting source
+
+- Give each source file a short opening block with its path, purpose, important assumptions, the relevant reading guide and existing credits. Use line comments for assembly so the build's stub check can read it. Use a module docstring for Python.
+- Write for someone who knows how to program and is learning hardware. At a firmware or assembly boundary, explain who calls whom, what the registers and stack carry, and what becomes unsafe after the transition. Explain why an order, offset or mask matters where the reader encounters it.
+- Keep each component's walkthrough under its own `docs/`. Link it from [CONTEXT-MAP.md](CONTEXT-MAP.md) and check examples against the running guest.
+
 ### Domain docs
 
-MD-Core is a multi-context monorepo. Start with the [glossary map](GLOSSARY-MAP.md) and follow [the domain guide](docs/agents/domain.md) for shared and component decisions.
+MD-Core is a multi-context monorepo. Start with the [context map](CONTEXT-MAP.md) for execution order, the [glossary map](GLOSSARY-MAP.md) for terminology and [the domain guide](docs/agents/domain.md) for shared and component decisions.

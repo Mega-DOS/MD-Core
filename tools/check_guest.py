@@ -1,4 +1,7 @@
-"""Acceptance tests at COM1 and independent readback over a private QMP socket.
+"""tools/check_guest.py  |  Check the live guest through COM1 and QEMU.
+
+Compare what the operator can see with independent CPU and device reads.
+The two connections are described in docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -31,6 +34,9 @@ def inspect(port, base, pages, scratch):
     require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
     ram = set(range(base, base + pages * 4096, 4096))
     mmio = {0xfec00000, 0xfee00000}
+    # Start with the CPU's root, not the address reported by STATUS.
+    # Each pending tuple carries a table frame, the next group of nine
+    # address bits and the virtual prefix reconstructed so far.
     pending = [(reg["CR3"], 39, 0)]
     tables, writable, executable, mapped = set(), set(), set(), set()
     while pending:
@@ -41,6 +47,8 @@ def inspect(port, base, pages, scratch):
             if not entry & 1:
                 continue
             address = prefix | (i << shift)
+            # Strip permission bits, including the top execute-disable bit.
+            # A leaf should map the same physical and virtual page on this guest.
             frame = entry & 0xffffffffff000
             require(not entry & 0x84, f"Large or user page at {address:X}")
             if shift > 12:
@@ -67,6 +75,9 @@ def inspect(port, base, pages, scratch):
         return int(hits.pop(), 16)
 
     nvme = region("nvme-bar0")
+    # Read the PCI command register through QEMU's configuration window.
+    # The fixture puts NVMe at device 1, function 0. Eight functions per
+    # device times 4096 bytes per function gives a 1 << 15 byte offset.
     pci = region("pcie-mmcfg-mmio") + (1 << 15)
     command, = physical(port, pci + 4, "h")
     cc, _, csts = physical(port, nvme + 0x14, "w", 3)

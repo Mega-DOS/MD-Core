@@ -1,4 +1,10 @@
+// monitor/stream.h  |  Define the two destinations a monitor writer can use.
+//
+// Callers own the backing memory and track the produced length separately
+// from the allocation. See docs/README.md.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
 #pragma once
 #include "../hal/hal.h"
 

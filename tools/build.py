@@ -1,4 +1,7 @@
-"""Cross-build one disposable Q35 image with Clang and lld-link.
+"""tools/build.py  |  Build the guest on the host with Clang and lld-link.
+
+Follow compile_image for the two compiler passes, assembly and final link.
+The stack checks assume the exact x64 stubs described in docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -12,11 +15,19 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build"
+
+# Select the guest object format and calling convention explicitly. Even
+# on an Arm Mac this compiler invocation emits x86-64 Windows-style COFF.
 CLANG = [os.getenv("CLANG", "clang"), "--target=x86_64-pc-windows-msvc"]
 STACK = 16384
+
+# Freestanding code cannot rely on a host C library. Keep the compiler
+# off vector registers and avoid implicit recovery or stack helpers. The
+# checker below needs visible calls, so disable sibling-call optimization.
 FLAGS = ["-std=c23", f"-DMD_STACK_BYTES={STACK}", "-ffreestanding", "-mno-red-zone", "-mgeneral-regs-only",
          "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
          "-fno-jump-tables", "-fno-optimize-sibling-calls", "-Wall", "-Wextra", "-Werror"]
+
 # Maximum extra bytes on entry, exclusive of the caller's return address.
 # enter switches stacks before using any slots. Hardware pushes up to six
 # qwords after aligning the stack. Exception entries use independent ISTs.
@@ -33,6 +44,9 @@ ASM = {
 def check_assembly(sources):
     """Only these straight-line x64 stubs may supply manual frame data."""
     seen = {}
+    # Only these UEFI table slots may supply indirect destinations. efi.S
+    # tail-jumps through a pointer, so the firmware uses the original return
+    # address. We only account for code on our side of that boundary.
     adapters = {"firmware_protocol": "152(%rax)", "firmware_variable": "72(%rax)",
                 "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
                 "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
@@ -94,6 +108,9 @@ def calls(code, ir):
 
 
 def bounds(graph, frames):
+    # Start at leaves whose callees are all accounted for. A caller keeps
+    # its own frame throughout a call, but its sibling calls do not overlap.
+    # Each x64 CALL pushes an extra eight-byte return address.
     pending = set(graph)
     done = {}
     while pending:
@@ -121,13 +138,20 @@ def compile_image(work):
         if obj in objects:
             raise ValueError(f"Duplicate object {obj}")
         objects.append(obj)
+        # Uppercase .S means preprocess the hand-written assembly, then
+        # assemble it directly into a relocatable object. No C pass here.
         if src.suffix == ".S":
             subprocess.run(CLANG + ["-c", src, "-o", obj], check=True)
             continue
+        # Ask Clang for unoptimized intermediate representation (IR) first.
+        # An optimizer could turn a recursive call into a loop before we saw it.
         ir = subprocess.check_output(CLANG + FLAGS + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
                                      text=True)
         for name, targets in calls(ir, True).items():
             early.setdefault(name, set()).update(targets)
+        # Compile a second time for size. -S stops at assembly. The matching
+        # .su report records each function's own stack bytes. Assemble this exact
+        # .s file so the linker gets the instructions we just checked.
         asm = obj.with_suffix(".s")
         subprocess.run(CLANG + FLAGS + ["-Os", "-S", "-fstack-usage", src, "-o", asm], check=True)
         compiled = calls(asm.read_text(), False)
@@ -145,6 +169,8 @@ def compile_image(work):
     bounds(early, dict.fromkeys(early, 0))
     # The one-way switch starts a new stack. Reserve for one non-nesting IRQ
     # even though this image only enables interrupts during the console wait.
+    # The loader calls enter, but the first stack allocation in enter is
+    # already on the kernel stack. Charge it to that separate root.
     final["efi_main"].remove("enter")
     sizes = bounds(final, frames)
     irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
@@ -158,10 +184,15 @@ def compile_image(work):
     zig = BUILD / "tools/ziglang/zig"
     linker = os.getenv("LLD_LINK") or shutil.which("lld-link")
     command = [linker] if linker else [zig if zig.exists() else "zig", "lld-link"]
+    # The linker resolves references between our objects and writes a PE32+
+    # image. Choose the EFI subsystem and our own entry instead of CRT startup.
+    # Suppress the link timestamp so identical inputs can compare byte for byte.
     image = work / "monitor.efi"
     subprocess.run(command + ["/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
                               "/base:0x100000", "/timestamp:0", "/out:" + str(image), *objects],
                    check=True)
+    # Only publish after a successful link. The temporary directory lives
+    # under .build so a failed attempt leaves the previous EFI file intact.
     image.replace(BUILD / image.name)
     print("Built .build/monitor.efi")
 

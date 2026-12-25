@@ -8,6 +8,8 @@ install it or boot it on physical hardware. It assumes trusted OVMF, QEMU's
 single-CPU Q35 fixture and no other OS. There is no startup process, installer,
 native disk I/O, firmware callback after exit or path from an installed system.
 
+[Trace an EFI call in C and assembly](docs/README.md) or return to the [context map](../CONTEXT-MAP.md).
+
 ## Private boundary for the first prompt
 
 The temporary record has its own magic, version, length and explicit armed
@@ -22,9 +24,9 @@ The whole temporary image uses Clang's x64 COFF calling convention and
 fixed-width fields. No arguments live in vector registers. No return.
 
 Keep the firmware identity mappings until the HAL owns the exception tables
-and switches CR3. Identity-map only the live image with 4 KiB supervisor
-pages, write protection and NX, omitting guards below the bootstrap and
-emergency stacks. All other memory remains untouched. Preserve the final
+and switches CR3. Use 4 KiB supervisor pages for the image with write
+protection and NX, omitting guards below the bootstrap and emergency
+stacks. Keep two interrupt-controller pages mapped for the HAL. Preserve the final
 firmware map, including firmware I/O storage. No page reclamation, native DMA
 or user code in this image.
 

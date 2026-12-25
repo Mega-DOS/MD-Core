@@ -1,6 +1,16 @@
+// boot/loader.c  |  Build the last record the kernel will receive from firmware.
+//
+// OVMF starts efi_main on its own stack. We can ask about the boot disk
+// until ExitBootServices succeeds. See docs/README.md for the call path.
+//
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
 #include "stage0.h"
 
+// Firmware owns these binary layouts. Skip unused fields without moving
+// the ones we need. Each uint64_t placeholder consumes one x64 slot.
+// GUIDs are 16-byte identifiers. Two little-endian halves make it easy
+// to compare their in-memory bytes without formatting a string.
 struct guid { uint64_t lo, hi; };
 struct config { struct guid id; uint64_t table; };
 struct system_table {
@@ -16,6 +26,9 @@ struct loaded_image {
 static_assert(offsetof(struct loaded_image, base) == 64);
 static_assert(offsetof(struct system_table, boot) == 96);
 
+// efi.S reads these globals with RIP-relative loads. Only the copied info
+// record and the new stack are inputs to the kernel. A firmware handle or
+// service pointer would have no useful lifetime in the command loop.
 uint64_t boot_services, runtime_services;
 static struct handoff info;
 struct stack bootstrap;
@@ -26,6 +39,11 @@ struct media {
     uint32_t size, alignment;
 };
 struct block_io { uint64_t revision; struct media *media; };
+
+// These look like ordinary C functions. The linker resolves each name to
+// a short piece of assembly in efi.S that dispatches one UEFI operation.
+// For EFI_STATUS, zero is success. This loader rejects other results
+// except where it explicitly handles an optional field or a retry.
 uint64_t firmware_locate(const struct guid *, uint8_t **, void **);
 uint64_t firmware_read(struct block_io *, uint32_t, uint64_t, size_t, void *);
 uint64_t firmware_protocol(void *, const struct guid *, void **);
@@ -34,6 +52,10 @@ uint64_t firmware_map(uint64_t *, void *, uint64_t *, uint64_t *, uint32_t *);
 uint64_t firmware_exit(void *, uint64_t);
 [[noreturn]] void enter(const struct handoff *, size_t, void *);
 
+// A UEFI device path is a chain of variable-sized records. Each begins
+// with type, subtype and a little-endian length INCLUDING that header.
+// OVMF supplies a readable path. Bound the copy and require an end node
+// so the monitor never has to follow a pointer back into firmware memory.
 static uint32_t copy_path(uint8_t *dest, const uint8_t *path) {
     if (!path) return 0;
     for (unsigned i = 0; i <= sizeof info.device - 4;) {
@@ -51,11 +73,16 @@ static bool disk_source(void) {
     // source of the trusted fixture. No identity check for native writes.
     static const struct guid block = {0x11d26459964e5b21, 0x3b7269c9a000398e};
     alignas(PAGE) static uint8_t sector[512];
+    // Our ESP path ends with a 42-byte hard-drive node followed by a
+    // four-byte end node. The last two fields select GPT and a GUID.
     uint8_t *cursor = info.device;
     if (info.device_bytes < 46) return false;
     uint8_t *partition = cursor + info.device_bytes - 46;
     if (partition[0] != 4 || partition[1] != 1 || partition[2] != 42
         || partition[3] || partition[40] != 2 || partition[41] != 2) return false;
+    // Temporarily terminate our private copy just before the partition.
+    // Otherwise LocateDevicePath can return the partition's Block I/O
+    // handle and LBA 1 would mean the second sector INSIDE the filesystem.
     uint8_t saved[4];
     __builtin_memcpy(saved, partition, 4);
     __builtin_memcpy(partition, "\x7f\xff\x04\x00", 4);
@@ -64,13 +91,17 @@ static bool disk_source(void) {
     __builtin_memcpy(partition, saved, 4);
     if (status || cursor != partition || firmware_protocol(disk, &block, &interface))
         return false;
+    // Read logical block 1 of the whole disk through firmware. The 512-byte
+    // sector size is a constraint of this test disk. Native code issues no
+    // NVMe requests. The following signature check only identifies the header.
     struct block_io *io = interface;
     if (!io || !io->media || io->media->partition || io->media->size != sizeof sector
         || io->media->alignment > PAGE
         || firmware_read(io, io->media->id, 1, sizeof sector, sector)) return false;
     uint64_t signature;
     __builtin_memcpy(&signature, sector, 8);
-    if (signature != 0x5452415020494645) return false;
+    if (signature != 0x5452415020494645) return false; // "EFI PART" in memory
+    // The GPT header stores the 16-byte disk GUID at byte 56.
     __builtin_memcpy(info.disk_guid, sector + 56, sizeof info.disk_guid);
     return true;
 }
@@ -80,6 +111,8 @@ static bool boot_source(void *image, const struct system_table *system) {
     static const struct guid path = {0x11d26d3f09576e91, 0x3b7269c9a000398e};
     static const struct guid global = {0x11d293ca8be4df61, 0x8c2b0398e0000daa};
     static const uint16_t current[] = u"BootCurrent";
+    // The loaded image describes the file relative to its device. Follow
+    // that device handle separately to learn how firmware reached the ESP.
     void *value;
     if (firmware_protocol(image, &loaded, &value) || !value) return false;
     const struct loaded_image *app = value;
@@ -89,6 +122,9 @@ static bool boot_source(void *image, const struct system_table *system) {
     if (firmware_protocol(app->device, &path, &value)) return false;
     info.device_bytes = copy_path(info.device, value);
 
+    // BootCurrent is an optional boot menu number. The paths above are
+    // still useful when that number is absent. Save the ACPI root address
+    // as evidence only. No ACPI table is dereferenced after handoff.
     uint64_t bytes = sizeof info.boot_current;
     info.have_current = !firmware_variable(current, &global, NULL, &bytes, &info.boot_current)
                         && bytes == sizeof info.boot_current;
@@ -100,6 +136,9 @@ static bool boot_source(void *image, const struct system_table *system) {
     return info.file_bytes && info.rsdp && disk_source();
 }
 
+// Start here. The PE entry point is selected by /entry:efi_main in
+// tools/build.py. OVMF supplies the image handle and EFI system table.
+// Until the first exit attempt we can return an ordinary EFI load error.
 uint64_t efi_main(void *image, const struct system_table *system) {
     boot_services = system->boot;
     runtime_services = system->runtime;
@@ -108,12 +147,18 @@ uint64_t efi_main(void *image, const struct system_table *system) {
     info.version = 1;
     info.length = sizeof info;
     info.armed = ARMED;
+    // GetMemoryMap returns a snapshot and a key identifying that snapshot.
+    // ExitBootServices accepts only the current key. Even a convenience
+    // call that allocates memory between these two calls can invalidate it.
+    // Use preallocated storage and restore its full capacity on each retry.
     for (int attempt = 0; attempt < 3; ++attempt) {
         uint64_t key;
         info.map_bytes = sizeof info.map;
         if (firmware_map(&info.map_bytes, info.map, &key, &info.stride, &info.map_version))
             break;
         uint64_t result = firmware_exit(image, key);
+        // Success ends boot services for good. A downward-growing stack
+        // starts one byte past the backing array. The first push moves down.
         if (!result) enter(&info, sizeof info, bootstrap.data + sizeof bootstrap.data);
         if (result != 0x8000000000000002) break; // only EFI_INVALID_PARAMETER can retry
     }
