@@ -120,6 +120,8 @@ void serial_write(uint8_t byte) {
 // The test never requests STATUS or REGS. Supply the missing HAL symbols
 // so we can link monitor.c on a host with no x86 registers or real UART.
 uint64_t serial_interrupts(void) { abort(); }
+int serial_read(void) { abort(); }
+int serial_after_reset(void) { abort(); }
 void read_registers(struct registers *regs) { (void)regs; abort(); }
 
 struct input console_read(void) {

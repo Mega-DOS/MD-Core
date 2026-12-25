@@ -22,6 +22,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |
 | How does a key become text? | [PS/2 input](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) | [Controller](hal/keyboard.c) → [scan codes](hal/keys.c) → [separate lines](monitor/docs/README.md#two-inputs-at-one-prompt) → [preview](display/text.c) |
 | Where does `CREATE SOURCE 64K` get its RAM? | [Buffer walkthrough](monitor/docs/README.md#follow-a-named-buffer) | [Commands](monitor/monitor.c) → [reservations and byte bounds](monitor/buffers.c) → [lifetime tests](monitor/tests/test_buffers.c) |
+| Why does BREAK leave five bytes marked `INCOMPLETE`? | [Interrupt an upload](monitor/docs/README.md#interrupt-an-upload) | [Frame reader](monitor/transfer.c) → [UART reset](hal/docs/README.md#why-a-fifo-flush-isnt-enough) → [Q35 adapter](tools/docs/README.md#how-to-replace-a-broken-connection) → [live test](tools/check_recovery.py) |
 | What happens when I type `HELP`? | [Monitor](monitor/docs/README.md) | [monitor and command](monitor/monitor.c) → [put_byte](monitor/stream.c) → [serial_write](hal/serial.c) |
 
 The kernel calls the HAL several times. Keep [start.c](microkernel/start.c)
@@ -36,6 +37,7 @@ open beside the HAL source so you can always get back to the next step.
 | A native `STOP` message | [Startup checks](microkernel/docs/README.md#where-startup-can-stop) |
 | COM1 works but the screen is blank | [Display fixture](tools/docs/README.md#how-to-check-the-display) and [video mapping](hal/docs/README.md#which-video-pages-are-safe) |
 | The window shows the prompt but keys do nothing | [Keyboard window](tools/docs/README.md#how-to-try-the-keyboard) and [IRQ1](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) |
+| `READY LOAD` appeared but there is no prompt | [Interrupt a binary upload](monitor/README.md#try-break-during-an-upload) and [resynchronize](monitor/serial-protocol.md#abort-and-resynchronize) |
 | Banner appears, input stalls | [The sleeping CPU](hal/docs/README.md#how-a-byte-wakes-the-cpu) |
 | A command reaches the prompt but produces the wrong answer | [Command processing](monitor/docs/README.md) and [guest checks](tools/check_guest.py) |
 

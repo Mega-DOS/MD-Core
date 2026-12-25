@@ -29,6 +29,7 @@ const char *buffer_drop(buffer_id id);
 buffer_id buffer_find(const char *name);
 bool buffer_describe(unsigned slot, struct buffer_info *out);
 size_t buffer_free_bytes(void);
+size_t buffer_capacity(buffer_id id);
 
 // A producer starts once in an empty reservation. Finish even on failure
 // so the monitor can retain an inspectable prefix without certifying it.

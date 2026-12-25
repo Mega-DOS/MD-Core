@@ -30,6 +30,10 @@ enum { SERIAL_BREAK = -1, SERIAL_ERROR = -2 };
 enum source { COM1, KEYBOARD };
 struct input { enum source source; int byte; };
 struct input console_read(void);
+// While a transfer owns the console, ignore local typing. On a failed
+// transfer, wait for the Q35 adapter to replace the entire byte stream.
+int serial_read(void);
+int serial_after_reset(void);
 uint64_t serial_interrupts(void);
 [[noreturn]] void stop(const char *reason);
 void install_exceptions(void);

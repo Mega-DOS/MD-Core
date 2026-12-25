@@ -1,7 +1,7 @@
-"""monitor/tests/test_serial_protocol.py  |  Verify the proposed binary frames.
+"""monitor/tests/test_serial_protocol.py  |  Verify the published binary frames.
 
-These tests run entirely on the host. They do not advertise transfer
-commands in the guest. See ../docs/README.md for the working text path.
+These checks run entirely on the host. See ../docs/README.md for the
+companion interrupted upload checks on a running guest.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """

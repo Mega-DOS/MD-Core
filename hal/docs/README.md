@@ -117,6 +117,36 @@ Why save line errors? Reading status can clear the BREAK indication. Even
 a check for transmitter space can consume it. The HAL preserves the flag
 so a [BREAK](../GLOSSARY.md) still differs from receiving a zero byte.
 
+## Why a FIFO flush isn't enough
+
+A UART FIFO is a small queue on the device. COM1 also has queues in
+QEMU and on the host. Suppose a transfer fails with `POKE` still waiting
+in a host pipe. Emptying the UART alone gives those bytes room to arrive.
+
+[`uart_condition`](../uart.h) decodes the Line Status Register. Bit 3
+means a bad stop bit, a framing error. Bit 4 means BREAK. Both can end
+a transfer. [`console_read`](../serial.c) handles a saved condition before
+reading the data register. It clears the receive FIFO so the zero byte
+that can accompany BREAK cannot escape into the editor.
+
+The [trusted Q35 adapter](../../tools/docs/README.md#how-to-replace-a-broken-connection)
+and [`serial_after_reset`](../serial.c) share one byte outside the serial
+stream. The 16550 scratch register at COM1 base `3F8` plus 7 is I/O port
+`3FF` in hex. It is separate from the monitor's 4 KiB scratch RAM.
+
+| Scratch byte | Writer | Meaning |
+| --- | --- | --- |
+| `Q` | Guest | Discard input. Even a repeated BREAK on this connection leaves the editor closed. |
+| `C` | Host via QMP | Both directions have been replaced. Send a wake-up BREAK. |
+| `E` | Guest | Both FIFOs and saved errors are clear. Send ENQ now. |
+| `00` hex | Guest | The first event arrived. Anything except ENQ starts recovery again. |
+
+A scratch write alone generates no interrupt. The second BREAK wakes
+the halted CPU so it can check for `C`. An incoming data byte with
+value `43` hex (ASCII C) reaches a different port and cannot set this flag.
+This convention depends on the private emulator control channel.
+A physical board would need its own way to confirm the link reset.
+
 ## How the keyboard wakes the CPU
 
 At the native prompt, press **H** in the [guest window](../../tools/docs/README.md#how-to-try-the-keyboard).

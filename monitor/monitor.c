@@ -7,6 +7,7 @@
 
 #include "monitor.h"
 #include "buffers.h"
+#include "transfer.h"
 #include "stream.h"
 #include "font.h"
 
@@ -17,8 +18,8 @@ static struct terminal display;
 alignas(PAGE) static uint8_t scratch[PAGE];
 static const char hex[] = "0123456789ABCDEF";
 
-// Fan out only human-readable output. Raw streams (including future
-// artifact frames) know nothing about this terminal or its cursor.
+// Fan out only human-readable output. Raw artifact frames bypass both
+// this function and the terminal cursor.
 static void character(uint8_t byte) {
     terminal_put(&display, byte, false);
     put_byte(&console, byte);
@@ -218,7 +219,7 @@ static void peek_buffer(const char *name, const char *address) {
     }
 }
 
-// PUT gives the operator a small test artifact before binary LOAD exists.
+// PUT gives the operator a small test artifact from either editor.
 // Validate the whole token before changing the buffer. A single dash
 // explicitly finishes a zero-byte result. A missing argument does nothing.
 static const char *put_hex(const char *name, const char *s) {
@@ -251,7 +252,33 @@ static void test_failure(void) {
         text("FAIL  unexpected stream behavior\r\n");
 }
 
-static void command(char *line, const struct handoff *boot, const struct machine *state) {
+static void load(struct line *editor, const char *name) {
+    if (editor != &lines[COM1]) {
+        text("LOAD requires binary COM1\r\n");
+        return;
+    }
+    buffer_id id = buffer_find(name);
+    const char *error = buffer_begin(id, 0);
+    if (error) {
+        buffer_result(error);
+        return;
+    }
+
+    // The serial receiver now owns both inputs. Cancel any local draft
+    // so a lost keystroke cannot turn it into a different command later.
+    lines[KEYBOARD].used = 0;
+    lines[KEYBOARD].cr = lines[KEYBOARD].invalid = false;
+    preview(); // Show the accepted LOAD and remove the old draft now.
+    bool complete = receive_upload(id, editor->cr);
+    editor->cr = false;
+    // The host expects just ACK and a star. Only the screen needs a
+    // human-readable result, especially after a failed upload.
+    const char *result = complete ? "COMPLETE\r\n" : "INCOMPLETE\r\n";
+    while (*result) terminal_put(&display, *result++, false);
+}
+
+static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
+    char *line = editor->data;
     // Split the private line in place. Three tokens cover POKE address byte.
     // Reject extra input before dispatch so a malformed write has no effect.
     char *word[3];
@@ -269,7 +296,8 @@ static void command(char *line, const struct handoff *boot, const struct machine
         text("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
-             "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n");
+             "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+             "LOAD name  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
@@ -277,6 +305,7 @@ static void command(char *line, const struct handoff *boot, const struct machine
     else if (count == 3 && equal(op, "CREATE")) buffer_result(buffer_create(word[1], word[2]));
     else if (count == 1 && equal(op, "BUFFERS")) inventory();
     else if (count == 2 && equal(op, "DROP")) buffer_result(buffer_drop(buffer_find(word[1])));
+    else if (count == 2 && equal(op, "LOAD")) load(editor, word[1]);
     else if (count == 3 && equal(op, "PUT")) buffer_result(put_hex(word[1], word[2]));
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
@@ -308,7 +337,7 @@ static void submit(struct line *line, const struct handoff *boot, const struct m
     for (unsigned i = 0; i < line->used; ++i) terminal_put(&display, line->data[i], true);
     terminal_put(&display, '\r', false);
     terminal_put(&display, '\n', false);
-    command(line->data, boot, state);
+    command(line, boot, state);
 }
 
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state) {

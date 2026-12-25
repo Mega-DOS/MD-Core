@@ -161,6 +161,11 @@ const char *buffer_drop(buffer_id id) {
     return NULL;
 }
 
+size_t buffer_capacity(buffer_id id) {
+    struct slot *s = resolve(id);
+    return s ? s->info.capacity : 0;
+}
+
 const char *buffer_begin(buffer_id id, size_t required) {
     struct slot *s = resolve(id);
     if (!s) return "No such buffer";

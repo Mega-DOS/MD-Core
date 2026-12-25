@@ -7,6 +7,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 import argparse
+import array
 from contextlib import contextmanager
 from hashlib import sha256
 import json
@@ -26,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build"
 UTM = Path("/Applications/UTM.app/Contents")
 BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
+READY = b"READY LOAD\r\n"
+NAK, ENQ, ACK_PROMPT = b"\x15", b"\x05", b"\x06*"
 
 
 def emulator():
@@ -45,6 +48,8 @@ class Console:
     def __init__(self, proc, control, started):
         self.proc, self.control = proc, control
         self.started = started
+        self.reader = proc.stdout
+        self.link = None
         self.buffer = bytearray()
         if "QMP" not in json.loads(control.readline()):
             raise RuntimeError("Missing QMP greeting")
@@ -52,9 +57,21 @@ class Console:
 
     # The QEMU Machine Protocol (QMP) may send unsolicited events between
     # a request and its response. Keep one outstanding request at a time.
-    def execute(self, command, **args):
+    def execute(self, command, *, _fd=None, **args):
         packet = {"execute": command, "arguments": args}
-        self.control.write(json.dumps(packet).encode() + b"\n")
+        request = json.dumps(packet).encode() + b"\n"
+        if _fd is None:
+            if self.control.write(request) != len(request):
+                raise RuntimeError("Short QMP request")
+        else:
+            # SCM_RIGHTS passes an open socket alongside the QMP request.
+            # A file descriptor number alone is meaningful only to its
+            # owner. Close our duplicate of the control socket afterward.
+            with socket.fromfd(self.control.fileno(), socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                qmp.settimeout(5)
+                rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [_fd]))]
+                if qmp.sendmsg([request], rights) != len(request):
+                    raise RuntimeError("Short QMP descriptor handoff")
         while True:
             reply = json.loads(self.control.readline())
             if "event" in reply:
@@ -66,19 +83,95 @@ class Console:
     def hmp(self, command):
         return self.execute("human-monitor-command", **{"command-line": command})
 
+    def write(self, data):
+        if self.link:
+            self.link.sendall(data)
+        else:
+            while data:
+                sent = self.proc.stdin.write(data)
+                if not sent:
+                    raise RuntimeError("Closed COM1 input")
+                data = data[sent:]
+
+    def read(self):
+        return os.read(self.reader.fileno(), 4096)
+
+    def _read_more(self, deadline):
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([self.reader], [], [], left)[0]:
+            raise RuntimeError(f"Timed out reading COM1, got {self.buffer[-512:]!r}")
+        chunk = self.read()
+        if not chunk or len(self.buffer) > 65536:
+            raise RuntimeError(f"Closed or excessive serial output: {self.buffer[-512:]!r}")
+        self.buffer.extend(chunk)
+
+    def expect(self, reply):
+        # No scanning for ACK inside possibly stale output. Even one
+        # unexpected byte invalidates the exchange. Stop on uncertainty.
+        deadline = time.monotonic() + 3
+        while len(self.buffer) < len(reply) and reply.startswith(self.buffer):
+            self._read_more(deadline)
+        if self.buffer != reply:
+            raise RuntimeError(f"Expected {reply!r}, got {self.buffer[:80]!r}")
+        self.buffer.clear()
+
+    def _wait_uart(self, value):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if self.hmp("i /b 0x3ff").strip().endswith(f"= {ord(value):#04x}"):
+                return
+            time.sleep(0.005)
+        raise RuntimeError(f"Guest did not reach COM1 recovery state {value}")
+
+    def _replace_link(self):
+        # QEMU can still have bytes queued beyond the guest FIFO. Attach
+        # a brand-new socket pair in place of BOTH directions of COM1.
+        # Only the private QMP connection survives this change.
+        link, peer = socket.socketpair()
+        try:
+            with peer:
+                self.execute("getfd", fdname="fresh", _fd=peer.fileno())
+                address = {"type": "fd", "data": {"str": "fresh"}}
+                self.execute("chardev-change", id="com1", backend={
+                    "type": "socket", "data": {"addr": address, "server": False}})
+        except BaseException:
+            link.close()
+            raise
+        if self.link:
+            self.link.close()
+        else:
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+        self.buffer.clear()
+        self.reader = self.link = link
+        link.settimeout(5)
+
+    def reset_link(self):
+        # UART scratch (COM1 + 7) is a side channel on this Q35 fixture.
+        # Tell the guest the link changed only AFTER replacing the queues.
+        # BREAK wakes the guest to flush the UART. Wait for its receipt
+        # before sending anything, even the synchronization enquiry.
+        self._wait_uart("Q")
+        self._replace_link()
+        self.hmp("o /b 0x3ff 0x43")  # C = changed
+        self.execute("chardev-send-break", id="com1")
+        self._wait_uart("E")
+
+    def recover(self):
+        self.reset_link()
+        self.write(ENQ)
+        self.expect(ACK_PROMPT)
+
     # A pipe read can split a line or return multiple lines. Consume just
     # through the marker and leave the rest for the next step. This helper
     # only frames text replies. A binary payload could contain any marker.
-    def until(self, marker, timeout=3):
+    def until(self, marker, timeout=3, alternate=None):
         deadline = time.monotonic() + timeout
         while marker not in self.buffer:
-            left = deadline - time.monotonic()
-            if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
-                raise RuntimeError(f"Timed out waiting for {marker!r}, got {self.buffer[-512:]!r}")
-            chunk = self.proc.stdout.read(4096)
-            if not chunk or len(self.buffer) > 65536:
-                raise RuntimeError(f"Closed or excessive serial output: {self.buffer[-512:]!r}")
-            self.buffer.extend(chunk)
+            if alternate and self.buffer.startswith(alternate):
+                marker = alternate
+                break
+            self._read_more(deadline)
         end = self.buffer.index(marker) + len(marker)
         result = bytes(self.buffer[:end])
         del self.buffer[:end]
@@ -91,8 +184,9 @@ class Console:
         return BANNER + self.until(b"\r\n*")
 
     def line(self, data):
-        self.proc.stdin.write(data + b"\r\n")
-        return self.until(b"*")
+        self.write(data + b"\r\n")
+        # LOAD yields to the frame receiver instead of printing a star.
+        return self.until(b"*", alternate=READY)
 
     # QMP acceptance proves only that QEMU received our request. Wait for
     # the guest's reply on COM1 to establish that the UART event arrived.
@@ -134,7 +228,12 @@ def guest(qemu, resources, code, variables, disk, extra=()):
                 child.close()
                 try:
                     with host.makefile("rwb", buffering=0) as control:
-                        yield Console(proc, control, started)
+                        port = Console(proc, control, started)
+                        try:
+                            yield port
+                        finally:
+                            if port.link:
+                                port.link.close()
                 finally:
                     if proc.poll() is None:
                         proc.terminate()
@@ -163,6 +262,15 @@ def interactive(port, display=False):
                 print("Host expects up to 79 ASCII characters\n*", end="", flush=True)
                 continue
             reply = port.send_break() if line == ":break" else port.line(line.encode())
+            if reply == READY:
+                # This text terminal has no file sender. Let the operator
+                # interrupt the real receiver, then reattach before input.
+                print("READY LOAD\nPress Return to send BREAK and recover COM1")
+                input()
+                port.execute("chardev-send-break", id="com1")
+                port.expect(NAK)
+                port.recover()
+                reply = b"INCOMPLETE  COM1 recovered\r\n*"
             show(reply)
     except (EOFError, KeyboardInterrupt):
         print()
@@ -172,12 +280,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
+    parser.add_argument("--recovery", action="store_true", help="interrupt uploads on a live Q35")
     mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
     mode.add_argument("--keyboard", action="store_true", help="show guest pixels in a PS/2 window")
     parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
+    if args.recovery and (args.test or args.display):
+        parser.error("--recovery can run alone or with --keyboard")
     qemu = emulator()
     resources = args.resources
     code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
@@ -192,10 +303,18 @@ def main():
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
-    with guest(*base, extra=vga if args.display or args.keyboard else ()) as port:
+    video = args.display or args.keyboard or args.recovery
+    with guest(*base, extra=vga if video else ()) as port:
+        if args.recovery:
+            from check_recovery import check_recovery
+            check_recovery(port, BUILD)
+            if not args.keyboard:
+                return
         if args.keyboard:
             from window import operate
-            return operate(port)
+            # Keep the very same guest and its surviving prefixes alive.
+            greeting = port.line(b"BUFFERS") if args.recovery else port.ready()
+            return operate(port, greeting)
         if not args.test:
             return interactive(port, args.display)
         from check_guest import check
@@ -227,7 +346,11 @@ def main():
         check_absent(port, BUILD)
         if port.line(b"buffers").decode() != inventory(2097152):
             raise RuntimeError("Fresh guest inherited monitor buffers")
-    print("Stage 0 serial, framebuffer, keyboard and buffer checks passed")
+    from check_recovery import check_recovery
+    print("\nCOM1 transfer recovery")
+    with guest(*base, extra=vga) as port:
+        check_recovery(port, BUILD)
+    print("Stage 0 serial, framebuffer, keyboard, buffer and recovery checks passed")
 
 
 if __name__ == "__main__":

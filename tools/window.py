@@ -55,20 +55,31 @@ class Window:
         self.refresh = False
 
     def poll(self):
-        # A keyboard reply can arrive at any time. Never block the Tk
-        # event loop waiting for a serial command or a specific prompt.
-        readers = [self.port.proc.stdout]
+        # A keyboard reply can arrive at any time. Poll both sources.
+        # Only a transfer failure suspends input to replace the link.
+        readers = [self.port.reader]
         if self.terminal:
             readers.append(self.terminal)
         readable, _, _ = select.select(readers, [], [], 0)
-        if self.port.proc.stdout in readable:
-            data = self.port.proc.stdout.read(4096)
+        if self.port.reader in readable:
+            data = self.port.read()
             if not data:
                 self.root.quit()
                 return
+            # The text window never receives a binary payload. A NAK
+            # means an upload aborted. Stop accepting terminal input
+            # until the adapter has replaced both queues and seen ACK *.
+            if b"\x15" in data:
+                try:
+                    self.port.recover()
+                except Exception as error:
+                    print(f"COM1 recovery failed: {error}", file=sys.stderr)
+                    self.root.quit()
+                    return
+                data = data.split(b"\x15")[0] + b"INCOMPLETE  COM1 recovered\r\n*"
             sys.stdout.buffer.write(data)
             sys.stdout.buffer.flush()
-            if b"*" in data:
+            if b"*" in data or data.endswith(b"\n"):
                 self.refresh = True
         if self.terminal in readable:
             # Leave host line editing in charge of COM1. A closed input
@@ -82,15 +93,15 @@ class Window:
             elif data.rstrip(b"\r\n") == b":break":
                 self.port.execute("chardev-send-break", id="com1")
             else:
-                self.port.proc.stdin.write(data)
+                self.port.write(data)
         if self.refresh:
             self.paint()
         self.root.after(20, self.poll)
 
 
-def operate(port):
+def operate(port, greeting):
     print("PS/2 in the guest window. COM1 here. Type :break or :quit here to control QEMU.")
-    print(port.ready().decode(), end="", flush=True)
+    print(greeting.decode(), end="", flush=True)
     root = tk.Tk()
     window = Window(root, port)
     try:

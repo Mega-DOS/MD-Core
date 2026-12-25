@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-**Stage 0 design.** Use COM1 to operate the [machine monitor](README.md), move a complete artifact in either direction or recover incomplete output for diagnosis. The native guest supports the [initial text commands](README.md#at-the-prompt) and BREAK at the prompt. [Named RAM buffers](README.md#try-a-named-buffer) work on both inputs. Binary transfers remain design targets with host frame tests. The command line spellings and reply lines marked **proposed** give the first pair of implementations a common test.
+**Stage 0.** Use COM1 to operate the [machine monitor](README.md) and upload one frame to an empty [named RAM buffer](README.md#try-a-named-buffer). The native guest supports `LOAD`, BREAK and link recovery. The [Q35 runner](../tools/q35.py) exercises uploads with test data. A general host file client and the proposed `SAVE` and `DUMP` operations remain future work.
 
 ## Connect to the monitor
 
@@ -24,7 +24,7 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `DROP SOURCE` | Release a buffer with no outstanding users. A suspended test still counts as a user. |
 | `PUT SOURCE 4142` | Store a short hex literal in an empty buffer. Use `-` for zero bytes. |
 | `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
-| `LOAD SOURCE` (proposed) | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
+| `LOAD SOURCE` | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
 | `SAVE OBJECT` (proposed) | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
 | `DUMP OBJECT` (proposed) | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
 
@@ -36,13 +36,13 @@ Use [`RUN`, `CONT`, `ABORT` and `GO`](GLOSSARY.md) for execution control. BREAK 
 
 The operator selects the direction, buffer and purpose before binary mode. Admit one transfer at a time. Check the buffer state and reserve its use first. If admission fails, explain the error and stay at the prompt. Never stream data speculatively into a command interpreter.
 
-**Proposed line convention.** End command and reply lines with CR LF. On success send exactly one of the following reply lines before the frame. Suppress command echo during automated transactions. Do not send an intervening prompt.
+**Line convention.** End command and reply lines with CR LF. On success send exactly one of the following reply lines before the frame. Suppress command echo during automated transactions. Do not send an intervening prompt.
 
 | Host command | Monitor reply | Frame sender | Host destination |
 | --- | --- | --- | --- |
 | `LOAD SOURCE` | `READY LOAD` | Host | None |
-| `SAVE OBJECT` | `READY SAVE` | Monitor | Completed artifact after verification |
-| `DUMP OBJECT` | `INCOMPLETE DUMP` | Monitor | Diagnostic output only |
+| `SAVE OBJECT` (proposed) | `READY SAVE` | Monitor | Completed artifact after verification |
+| `DUMP OBJECT` (proposed) | `INCOMPLETE DUMP` | Monitor | Diagnostic output only |
 
 Match the reply to the outstanding command. Never search arbitrary text for a frame start. Reject a missing or mismatched reply. A bare frame carries no name or completion status. Keep the diagnostic designation with the host copy even when its CRC is correct. An automated build accepts an export only in a successful `SAVE` transaction.
 
@@ -86,7 +86,7 @@ Use CRC-32/ISO-HDLC. Start with `FFFFFFFF`, process bits least significant first
 
 ### One round trip
 
-Start with an empty `SOURCE` buffer of at least ten bytes. This trace uses the proposed reply lines. The frame in each direction is the complete 24-byte sequence in the ten-byte example. The sender waits for the reply before starting the next step.
+Start with an empty `SOURCE` buffer of at least ten bytes. The upload works today. The export half shows the proposed reply lines. The frame in each direction is the complete 24-byte sequence in the ten-byte example. The sender waits for the reply before starting the next step.
 
 | Host sends | Monitor sends | Result |
 | --- | --- | --- |
@@ -111,8 +111,8 @@ BREAK is a [serial line condition](../hal/GLOSSARY.md), independent of every byt
 2. Establish that old data cannot still arrive. An idle interval, one empty UART FIFO or a successful QMP reply cannot establish this. If either end cannot guarantee it, reset the connection and discard old queues. Stay closed if a clean connection cannot be established.
 3. Only on that clean connection does the host send ENQ (`05`). The monitor replies with ACK (`06`) and a fresh `*` prompt. The host waits for both before sending a command. Unexpected bytes or a failed exchange restart recovery.
 
-The sync ACK reports readiness only. It cannot complete an earlier transfer. A link reset must clear transport queues without trusting any queued command. The native host adapter still needs to demonstrate that operation on the QEMU transport.
+The sync ACK reports readiness only. It cannot complete an earlier transfer. A link reset must clear transport queues without trusting any queued command. On this Q35 fixture, the [adapter](../tools/docs/README.md#how-to-replace-a-broken-connection) replaces the COM1 backend through private QMP and signals the [HAL](../hal/docs/README.md#why-a-fifo-flush-isnt-enough) outside the data stream. Neither a repeated BREAK nor a byte pattern can announce that replacement. The guest has no transfer timer. If the sender stalls partway through a frame, the operator or host must interrupt it with BREAK. A timeout alone cannot reopen command mode.
 
 ## Check the examples
 
-From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. The [guest buffer checks](../tools/check_buffers.py) exercise reservation and release. Transfer state, command isolation during transfer and recovery over COM1 still need guest tests.
+From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. The [guest buffer checks](../tools/check_buffers.py) exercise reservation and release. Run `make test-transfer` to interrupt the receiver at every field. Run `make recovery` to [break and reconnect COM1](../tools/check_recovery.py) on a live guest.

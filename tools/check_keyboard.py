@@ -59,7 +59,7 @@ def check_keyboard(port, directory):
     require(port.line(suffix.encode()) == unknown, "Serial completed a local command")
     tap(port, "ret")
     require(port.until(b"*") == unknown and scratch() == 0, "Local prefix was consumed")
-    port.proc.stdin.write(b"po")
+    port.write(b"po")
     type_keys(port, suffix + "\r")
     require(port.until(b"*") == unknown and scratch() == 0, "Keyboard completed serial POKE")
     require(port.line(b"") == unknown, "Lost serial prefix")

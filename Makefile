@@ -1,13 +1,13 @@
 # Makefile  |  Build and exercise the disposable Stage 0 machine.
 #
 # All recipes run on the host. Python selects the cross-compiler and starts
-# QEMU for run, display, keyboard and test. See tools/docs/README.md.
+# QEMU for run, display, keyboard, recovery and test. See tools/docs/README.md.
 #
 # Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 CLANG ?= clang
 
-.PHONY: build run display keyboard test test-display test-keys test-buffers
+.PHONY: build run display keyboard recovery test test-display test-keys test-buffers test-transfer
 
 build:
 	python3 -B tools/build.py
@@ -21,11 +21,14 @@ display: build
 keyboard: build
 	python3 -Bu tools/q35.py --keyboard $(Q35_ARGS)
 
+recovery: build
+	python3 -Bu tools/q35.py --recovery $(Q35_ARGS)
+
 test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		display/tests/test_display.c display/text.c hal/video.c \
-		monitor/monitor.c monitor/buffers.c monitor/stream.c -o .build/test-display
+		monitor/monitor.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-keys:
@@ -39,7 +42,13 @@ test-buffers:
 		monitor/tests/test_buffers.c monitor/buffers.c -o .build/test-buffers
 	.build/test-buffers
 
-test: build test-display test-keys test-buffers
+test-transfer:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		monitor/tests/test_transfer.c monitor/transfer.c monitor/buffers.c -o .build/test-transfer
+	.build/test-transfer
+
+test: build test-display test-keys test-buffers test-transfer
 	python3 -B tools/test_docs.py
 	python3 -B tools/test_build.py
 	python3 -B monitor/tests/test_serial_protocol.py

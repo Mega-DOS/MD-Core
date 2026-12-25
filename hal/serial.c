@@ -5,21 +5,21 @@
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
-#include "hal.h"
+#include "uart.h"
 #include "x86.h"
 #include "keyboard.h"
 
 // COM1 uses consecutive I/O ports. Offset 2 reads Interrupt Identification
 // (IIR) but writes FIFO Control. LSR is Line Status. Only status() reads it.
-enum { DATA = 0x3f8, IER, IIR, LCR, MCR, LSR };
-static volatile uint8_t errors;
+enum { DATA = 0x3f8, IER, IIR, LCR, MCR, LSR, MSR, SCR };
+static volatile int condition;
 static volatile uint64_t interrupts;
 
 // Every LSR read can acknowledge BREAK, including transmitter polling.
 // Only enable interrupts in the idle wait. No concurrent queue consumer.
 static uint8_t status(void) {
     uint8_t sample = in8(LSR);
-    errors |= sample & 0x1e;
+    condition = uart_condition(condition, sample);
     return sample;
 }
 
@@ -37,6 +37,7 @@ void serial_init(void) {
     out8(LCR, 3);
     out8(IIR, 7);
     out8(MCR, 0x0b);
+    out8(SCR, 0);
     status();
 }
 
@@ -83,11 +84,11 @@ uint64_t serial_interrupts(void) {
 struct input console_read(void) {
     for (;;) {
         uint8_t sample = status();
-        if (errors) {
+        if (condition) {
             // A real BREAK can leave a synthetic zero in the receive FIFO.
             // Test the saved line condition before fetching a data byte.
-            int event = errors & 0x10 ? SERIAL_BREAK : SERIAL_ERROR;
-            errors = 0;
+            int event = condition;
+            condition = 0;
             out8(IIR, 3); // discard uncertain receiver contents
             return (struct input){COM1, event};
         }
@@ -99,6 +100,38 @@ struct input console_read(void) {
         // just before we go to sleep. CLI restores exclusive polling on return.
         __asm__ volatile("sti; hlt; cli" ::: "memory");
     }
+}
+
+int serial_read(void) {
+    // Drain key events too. A local Return must never end a frame or
+    // submit a half-typed command when the prompt comes back.
+    for (;;) {
+        struct input event = console_read();
+        if (event.source == COM1) return event.byte;
+    }
+}
+
+int serial_after_reset(void) {
+    // Q35 fixture only. Offset 7 is the UART's scratch register. Neither
+    // incoming bytes nor BREAK can change it. The trusted QMP adapter
+    // observes Q (quarantined), replaces both ends of the COM1 stream,
+    // writes C (changed), then sends BREAK to wake the sleeping CPU.
+    // The old connection can still deliver an entire, plausible dialogue
+    // while we wait. Discard everything, even ENQ or another BREAK.
+    out8(SCR, 'Q');
+    while (serial_read() != SERIAL_BREAK || in8(SCR) != 'C') {}
+
+    // Only now can we discard the last on-device bytes without more old
+    // traffic arriving. FIFO control bits 0, 1 and 2 enable the queues
+    // and clear receive and transmit respectively. Clear saved errors
+    // before inviting the host to send its first new byte.
+    out8(IIR, 7);
+    status();
+    condition = 0;
+    out8(SCR, 'E');
+    int first = serial_read();
+    out8(SCR, 0);
+    return first;
 }
 
 static void route(unsigned line, unsigned vector) {

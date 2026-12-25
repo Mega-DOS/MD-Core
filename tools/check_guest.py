@@ -13,7 +13,8 @@ from uuid import UUID
 HELP = ("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
-        "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n*")
+        "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+        "LOAD name  (binary COM1)\r\n*")
 
 
 def require(ok, message):
@@ -160,7 +161,7 @@ def check(port, output):
     exchange(" " * 80 + "HELP", "Invalid command line\r\n*")
     exchange("helx\bp", HELP)
     print("host    BREAK during a partial line")
-    port.proc.stdin.write(b"TE")
+    port.write(b"TE")
     time.sleep(0.02)
     require(port.send_break() == b"BREAK\r\n*", "No guest BREAK")
     exchange("ST FAIL", "Unknown command or arguments. Try HELP\r\n*")

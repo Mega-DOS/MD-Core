@@ -122,6 +122,38 @@ claims success after a failed append. The [guest checks](../../tools/check_buffe
 use QEMU to confirm that physical `POKE` cannot reach the buffer and
 that dropping it clears its pages before another reservation uses them.
 
+## Interrupt an upload
+
+Run [the experiment](../README.md#try-break-during-an-upload) with
+`make recovery`. One `LOAD CUT` crosses three boundaries.
+
+1. **From text to binary.** [`load`](../monitor.c) resolves the name
+   and claims the empty buffer. Only then does [`receive_upload`](../transfer.c)
+   send `READY LOAD`. The editor submitted the command on CR, so the next
+   byte may be its LF. After that, the very next byte must be SOH (`01`).
+2. **From wire length to RAM.** The characters `1` and `0` count ten
+   payload bytes in decimal. At STX (`02`), the receiver switches to a
+   counting loop. Even a second STX or an entire line like `DROP CUT`
+   is ordinary data here. The receiver updates the checksum over the
+   original digits, STX and payload as it goes. It checks the remaining
+   [frame fields](../serial-protocol.md#binary-frame) before publishing.
+3. **From failure to inspection.** After five bytes the HAL reports BREAK.
+   The receiver keeps this event in an `int`. Converting `-1` to a byte
+   too soon would append `FF`. Instead, `frame` returns false and its
+   local length and checksum disappear. `buffer_finish` keeps five bytes
+   marked `INCOMPLETE` before the host even sees NAK.
+
+There is no path back to the editor inside this loop. The [HAL waits for
+a new connection](../../hal/docs/README.md#why-a-fifo-flush-isnt-enough).
+The first new byte must be ENQ. The ACK now confirms only that the
+link is usable. Try `PEEK CUT 4` and `PEEK CUT 5` to find the last
+produced byte and the first unavailable one.
+
+The screen shows `COMPLETE` or `INCOMPLETE` beside the command history.
+Only the host receives the wire replies. Binary data never goes through
+the text renderer. The [live test](../../tools/check_recovery.py) compares
+the guest's pixels with this exact history.
+
 ## How a physical address becomes an array index
 
 Use the address in your own `STATUS` output. If scratch begins at
@@ -136,4 +168,4 @@ index. This also prevents incidental access to device registers.
 against QEMU's view of physical RAM.
 
 Return to the [context map](../../CONTEXT-MAP.md) or read the
-[proposed binary protocol](../serial-protocol.md).
+[binary protocol](../serial-protocol.md).

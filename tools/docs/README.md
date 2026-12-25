@@ -95,7 +95,7 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk seven times. The serial boot still takes
+`make test` boots the same disk eight times. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
 unsupported 8 MiB window. For these two boots the
@@ -132,7 +132,7 @@ without opening a window. Look at `.build/typo.png` and `.build/edited.png`
 to see the change before Return. The test waits for the expected pixels
 because an unfinished line produces no serial reply. It also tries to
 assemble a scratch write from two different devices and reads guest
-memory directly to check the result. The [buffer checks](#how-to-check-buffer-storage) use the final two boots.
+memory directly to check the result. The [buffer checks](#how-to-check-buffer-storage) use boots six and seven.
 
 Run `make test-keys` for the [scan-code checks](../../hal/tests/test_keys.c)
 alone. These exercise modifier releases, extended keys, Pause and errors
@@ -152,6 +152,39 @@ the buffer and reads the released pages back as zeroes. It leaves another
 buffer live when QEMU exits. The seventh boot starts a fresh guest
 without the i8042 controller and verifies an empty inventory, the full
 2 MiB pool, serial control and VGA output.
+
+## How to replace a broken connection
+
+Run `make recovery` for just the eighth boot. The [test](../check_recovery.py)
+cuts an upload after five bytes, damages a frame delimiter, sends a wrong
+checksum and attempts ten bytes into nine. It also submits a bad first
+byte on a replacement link. Every failed upload must remain incomplete.
+Compare `.build/interrupted.png` with `.build/recovery.png`. The host
+checks scratch memory before and after the same `POKE` on either side of
+recovery. It also checks a payload containing all 256 values in RAM.
+
+Follow [`Console.reset_link`](../q35.py). The sender stops and the
+[UART scratch register](../../hal/docs/README.md#why-a-fifo-flush-isnt-enough)
+shows that the guest is discarding traffic. The host creates a new
+private pair of connected sockets. QEMU runs in a separate process.
+Passing the number of our file descriptor would tell QEMU to look up an
+unrelated entry in its own table. Instead, Unix `SCM_RIGHTS` transfers
+the open socket through the existing QMP connection. QEMU names its end
+`fresh` with [`getfd`](https://github.com/qemu/qemu/blob/v10.0.0/qapi/misc.json#L237-L256).
+
+[`chardev-change`](https://github.com/qemu/qemu/blob/v10.0.0/chardev/char.c#L1058-L1141)
+attaches that socket to COM1. The host closes its old endpoints, clears
+its read buffer, signals the guest and waits for the UART flush. Only
+then does `recover` send ENQ and require precisely ACK and a star.
+No VM reboot, network listener or shared socket file is involved.
+A failed switch or handshake stops the runner. Never resume sending
+command text over an uncertain link.
+
+Run `make test-transfer` for the [host checks](../../monitor/tests/test_transfer.c).
+They inject BREAK and the UART framing-error bit at each cut in the
+24-byte example. The live QEMU test sends a real line BREAK through QMP
+and corrupts ETX on the wire. A bad frame delimiter tests the protocol
+parser. The bit injection separately tests the UART status decoder.
 
 [The documentation test](../test_docs.py) follows local links and checks
 heading fragments as part of `make test`. Run it alone with

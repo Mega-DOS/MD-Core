@@ -35,10 +35,11 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and seven guest boots
+make test     # Run host checks and eight guest boots
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
 make keyboard # Open the guest display and type directly into it (requires Tk)
+make recovery # Break a COM1 upload, replay stale commands and check guest RAM
 ```
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
@@ -60,6 +61,10 @@ Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
 `CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it
 five bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
 `BUFFERS` and `DROP SOURCE`.
+
+To [try BREAK during an upload](monitor/README.md#try-break-during-an-upload),
+run `make recovery`. The host replaces COM1 without restarting QEMU.
+Compare the incomplete and verified results in `.build/recovery.png`.
 
 ## License
 

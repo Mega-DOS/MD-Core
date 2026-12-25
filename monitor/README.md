@@ -26,6 +26,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `CREATE name size` | Reserve an empty buffer. Use decimal bytes, `K` for KiB or `M` for MiB. |
 | `BUFFERS` | List names, readable lengths, capacities and states, then show free space in the pool. |
 | `PUT name hexbytes` | Finish an empty buffer with a single string of hex pairs. Use `-` for a complete zero-byte result. |
+| `LOAD name` | Receive one [binary frame](serial-protocol.md#binary-frame) from COM1 into an empty buffer. Wait for `READY LOAD` before sending it. |
 | `PEEK name offset` | Read one byte at a hexadecimal offset from the start of the buffer. |
 | `DROP name` | Erase and release a buffer with no active user. |
 | `POKE address byte`, `PEEK address` | Change or read one byte in the monitor's 4 KiB scratch page. Both arguments are hexadecimal. All other addresses are refused before access. |
@@ -34,7 +35,7 @@ For example, if `STATUS` reports `Physical scratch 12F000-12FFFF`, enter
 `POKE 12F000 2A` and then `PEEK 12F000`. The address can change between builds.
 Scratch is volatile. BREAK at the prompt discards a partial command.
 `RUN` reports the missing process isolation and preemption. Supervised execution,
-general memory access and artifact transfers remain future work.
+general memory access, a host file client, `SAVE` and `DUMP` remain future work.
 
 With `make display`, look at `.build/live.png` after each prompt. The
 [framebuffer console](../display/docs/README.md) shows the accepted command
@@ -81,6 +82,32 @@ limit includes the verb, name and spaces. A malformed or oversized
 value leaves the buffer empty. To replace completed data, choose a new
 name or explicitly drop and recreate the old one. Reset loses the entire
 inventory. [Follow the reservation in C](docs/README.md#follow-a-named-buffer).
+
+## Try BREAK during an upload
+
+Run `make recovery` for the full [Q35 demonstration](../tools/check_recovery.py).
+The host starts a ten-byte upload, sees `BILLY` in guest RAM, then sends
+BREAK. It tries to drop the buffer and write to scratch before allowing
+the guest back to the prompt. Inspect `.build/interrupted.png` and
+`.build/recovery.png`. The surviving five bytes belong to `CUT`.
+All ten bytes of `CHECKSUM` arrived, but its checksum failed.
+
+Use `make recovery Q35_ARGS=--keyboard` to open the keyboard window on
+that same guest after the checks. All seven reservations remain available.
+Try `PEEK CUT 4`, `PEEK CUT 5` and `PEEK ALL FF`.
+
+To interrupt a transfer yourself in `make run` or `make display`, enter
+`CREATE CUT 10` and `LOAD CUT`. At `READY LOAD` press Return when the
+host asks. The text runner sends BREAK before sending any payload.
+Try `BUFFERS`. Expect length 0 and state `INCOMPLETE`. Use a new
+reservation for a retry, or explicitly drop and recreate this one.
+
+In `make keyboard`, enter both commands in the **terminal**, then type
+`:break` there after `READY LOAD`. Keyboard-only `LOAD` is refused.
+During a transfer the receiver owns COM1, cancels the keyboard draft
+and ignores typing in the guest window. The [receiver](docs/README.md#interrupt-an-upload)
+returns control to the editors after verification or a fresh connection.
+A pause alone never restores the prompt.
 
 ## Use the keyboard
 
