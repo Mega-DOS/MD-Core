@@ -1,0 +1,13 @@
+# MD-Core glossary map
+
+*Co-authored by Mega-DOS contributors and OpenAI Codex.*
+
+| Context | Read this for |
+| --- | --- |
+| [HAL](hal/GLOSSARY.md) | Hardware takeover, serial line conditions and display memory |
+| [Microkernel](microkernel/GLOSSARY.md) | Execution, grants and private object kinds |
+| [Monitor](monitor/GLOSSARY.md) | Developer control, test commands and monitor buffers |
+
+For example, a serial BREAK spans all three. The HAL reports the line condition, the microkernel preserves execution state and the monitor lets the operator resume or terminate the test.
+
+See the [domain guide](docs/agents/domain.md) for decision records and the [Mega-DOS glossary](https://github.com/Mega-DOS/MD-Design/blob/main/GLOSSARY.md) for system-wide terms.

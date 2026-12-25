@@ -1,9 +1,13 @@
 # Domain docs
 
-MD-Core uses a single glossary at `GLOSSARY.md` and keeps architecture decision records (ADRs) in `docs/adr/`.
+*Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-Before exploring the code, read the glossary and the ADRs relevant to the work. If either is absent, continue silently. The `domain-modeling` skill records terms and decisions as they are settled.
+Before exploring code, read the [glossary map](../../GLOSSARY-MAP.md) and the glossary for each affected context. Check relevant architecture decision records (ADRs) in both `docs/adr/` at the repository root and `<context>/docs/adr/` in the affected components. If a file or directory is absent, continue silently.
 
-Use glossary terms consistently in code, tests, issues and proposals. Check for an existing term before suggesting a new one. Flag gaps for `domain-modeling`.
+## Where to record decisions
 
-If a proposal conflicts with an ADR, cite the record by number and title, explain the conflict and say why the decision merits another look.
+- Keep definitions in the owning component’s `GLOSSARY.md`. Link to that definition from other contexts. Use these terms consistently in code, tests, issues and proposals.
+- Record implementation decisions shared by multiple contexts in the root `docs/adr/`. Keep decisions confined to one component in its own `docs/adr/`. Create a directory with its first record.
+- Use `domain-modeling` to capture settled terms and decisions. Add a context to the map when it acquires its own vocabulary. A new source directory alone does not require a new glossary.
+
+The [Mega-DOS design repository](https://github.com/Mega-DOS/MD-Design) holds the shared OS vocabulary, specifications and architecture decisions. Link to those contracts when a change crosses repositories. If a proposal conflicts with an ADR, identify the repository, context, number and title, then explain the conflict and why the decision merits another look.

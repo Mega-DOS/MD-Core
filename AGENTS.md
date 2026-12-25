@@ -18,4 +18,4 @@ Use the five default triage labels to indicate issue status. See [the label defi
 
 ### Domain docs
 
-MD-Core has a single domain context with one root glossary and one directory for architecture decisions. See [the domain guide](docs/agents/domain.md).
+MD-Core is a multi-context monorepo. Start with the [glossary map](GLOSSARY-MAP.md) and follow [the domain guide](docs/agents/domain.md) for shared and component decisions.
