@@ -1,0 +1,139 @@
+"""tools/check_dma.py  |  Cross-check the guest's DMA evidence on Q35.
+
+Use separate observations from the COM1 transcript, physical memory and
+the pinned QEMU trace. All boots use a private snapshot. See docs/README.md.
+
+Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+"""
+
+import re
+
+from check_guest import banner, check_status, physical, require
+from check_screen import compare
+
+PAGE = 4096
+EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update", "vtd_reg_write",
+          "pci_nvme_identify_ctrl", "pci_nvme_enqueue_req_completion", "pci_nvme_mmio_stopped")
+
+
+def check_memory(port, status):
+    # Require two valid write faults (reason 05) for requester 00:01.0.
+    # The PASID field is unused on this legacy path, so ignore its value.
+    match = re.search(
+        r"VT-d root ([0-9A-F]+)  requester 8  RAM mappings cleared\r\n"
+        r"Identify MD0001  allowed write ([0-9A-F]+)\r\n"
+        r"Outside buffer ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n"
+        r"After revoke   ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n", status)
+    require(match, "Missing DMA records")
+    root, answer, guard, first, revoked, last = (int(v, 16) for v in match.groups())
+    require(answer == revoked and guard == answer + PAGE, "Wrong protected page")
+    for record in first, last:
+        require(record & 0xc00000ff8000ffff == 0x8000000500000008, "Wrong write fault")
+    base = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
+    end = base + PAGE * int(re.search(r"image (\d+)  retained", status)[1])
+    require(all(base <= p < end and not p % PAGE for p in (root, answer - 2*PAGE, guard)),
+            "DMA pages outside the image")
+
+    # Observe hardware after teardown. An enabled unit with an empty
+    # root admits no RAM transfers. Both invalidations must have completed.
+    unit = 0xfed90000
+    require(physical(port, unit + 0x1c, "w") == [0xc0000000]
+            and physical(port, unit + 0x20) == [root]
+            and physical(port, root, count=512) == [0]*512, "VT-d root still grants access")
+    for offset, shift in ((0x28, 59), (0xf8, 57)):
+        value, = physical(port, unit + offset)
+        require(not value >> 63 and (value >> shift) & 3 == 1, "Unfinished invalidation")
+    require(physical(port, unit + 0x34, "w") == [0], "VT-d still has a pending fault")
+    # Read the retired admin queues. Each submission must request
+    # Identify Controller and point at exactly the page under test.
+    submissions = physical(port, answer - 2*PAGE, "w", 3*16)
+    completions = physical(port, answer - PAGE, "w", 3*4)
+    for slot, destination in enumerate((answer, guard, answer)):
+        cid = slot + 1
+        expected = [0]*16
+        expected[0], expected[6], expected[10] = cid << 16 | 6, destination, 1
+        require(submissions[16*slot:16*cid] == expected, f"Bad Identify command {cid}")
+        head, result = completions[4*slot+2:4*cid]
+        require(head == cid and result & 0x1ffff == 0x10000 | cid, f"Bad completion {cid}")
+        if not slot:
+            require(result >> 17 == 0, "Authorized Identify failed")
+
+    # Independently inspect all 8192 protected bytes, including the end
+    # of each page. A matching first word alone would miss partial DMA.
+    for page, marker in ((guard, 0xa5), (answer, 0x5a)):
+        word = int.from_bytes(bytes([marker])*8, "little")
+        require(physical(port, page, count=512) == [word]*512, f"DMA changed {page:X}")
+    print("QMP    VT-d on, root empty, invalidations complete, 8192 marker bytes intact")
+    return answer
+
+
+def check_trace(log, answer):
+    # OVMF also issues Identify. Start where native code enables VT-d.
+    before, enabled, native = log.partition("vtd_dmar_enable enable 1")
+    require(enabled and "pci_nvme_mmio_stopped" in before
+            and "vtd_dmar_enable" not in native, "Missing takeover or translation disabled")
+    # Observe which translations the remapper actually used. In this
+    # fixture the two preceding pages hold the admin queues, in order.
+    translations = set()
+    for sid, addr, entry, domain in re.findall(
+            r"page update sid (\w+) iova (\w+) slpte (\w+) domain (\w+)", native):
+        require(int(sid, 16) == 8 and int(domain, 16) == 1, "Unexpected requester or domain")
+        translations.add((int(addr, 16) & -PAGE, int(entry, 16)))
+    sq, cq = answer - 2*PAGE, answer - PAGE
+    require(translations == {(sq, sq | 1), (cq, cq | 2), (answer, answer | 2)},
+            f"Unexpected device translations {translations}")
+
+    # A blocked page can generate many smaller faulting writes. Group
+    # them by command, checking every source, operation and destination.
+    commands = native.split("pci_nvme_identify_ctrl")
+    require(len(commands) == 4 and "vtd_dmar_fault" not in commands[0], "Expected three Identifies")
+    invalidate = "vtd_reg_write addr 0xf8 size 0x8 value 0x9003000000000000"
+    for cid, expected in enumerate((None, answer + PAGE, answer), 1):
+        command = commands[cid]
+        faults = [line for line in command.splitlines() if "vtd_dmar_fault" in line]
+        require(bool(faults) == (expected is not None), f"Unexpected fault count on command {cid}")
+        for line in faults:
+            event = re.search(r"sid 0x8 fault 5 addr (0x[0-9a-f]+) write 1$", line)
+            require(event and int(event[1], 16) & -PAGE == expected, f"Unexpected fault {line}")
+        completion = f"pci_nvme_enqueue_req_completion cid {cid} cqid 0 "
+        require(command.count(completion) == 1, f"Missing admin completion {cid}")
+        after = command.split(completion)[1]
+        if cid == 2:
+            require(invalidate in after, "No drain between denial and retry")
+        if cid == 3:
+            require(invalidate in after.partition("pci_nvme_mmio_stopped")[2],
+                    "No final invalidation after controller stop")
+    print("Trace  00:01.0 domain 1, SQ read, CQ write, Identify allowed / denied / revoked")
+
+
+def check_dma(guest, base, vga, directory, banner_prefix):
+    print("\nQ35 DMA isolation")
+    trace = directory / "dma.trace"
+    options = [*vga, "-D", str(trace)]
+    for event in EVENTS:
+        options.extend(["-trace", event])
+    with guest(*base, extra=options) as port:
+        ready = banner(port)
+        status = port.line(b"STATUS").decode()
+        print(status)
+        check_status(port, ready, status, 1280 * 800 * 4)
+        answer = check_memory(port, status)
+        compare(port, directory / "dma.png", ready + "STATUS\r\n" + status)
+        require(port.line(b"RUN DEMO") == b"RUN requires process isolation and preemption\r\n*",
+                "DMA alone must never authorize user execution")
+    check_trace(trace.read_text(), answer)
+
+    # Boot the exact same disk. The last case goes past VT-d setup,
+    # then fails the first command's identity check. None may prompt.
+    for options, reason in (
+        (dict(iommu=None), "VT-d missing or unsupported"),
+        (dict(iommu="intel-iommu,dma-drain=off"), "VT-d capabilities"),
+        (dict(iommu="intel-iommu,dma-translation=off"), "VT-d capabilities"),
+        (dict(nvme_serial="MD0002"), "DMA allowed write"),
+    ):
+        with guest(*base, **options) as port:
+            output, _ = port.proc.communicate(timeout=30)
+            require(port.proc.returncode == 0 and banner_prefix not in output and b"\r\n*" not in output
+                    and output.endswith(f"\r\nSTOP  {reason}\r\n".encode()),
+                    f"Expected refusal for {options}, got {output[-128:]!r}")
+        print(f"STOP   {options} -> {reason}, reset before prompt")

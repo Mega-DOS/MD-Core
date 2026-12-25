@@ -10,6 +10,18 @@ The machine-specific part of the bootstrap core that controls privileged process
 
 The transfer of control from firmware and the boot program to the native system. The system assumes responsibility for resources and device activity inherited at handoff.
 
+**DMA requester**
+
+The hardware identity attached to a direct memory access (DMA) request. The remapping unit uses it to select the device's permissions.
+
+**DMA mapping**
+
+A translation from a device address to physical memory with read or write permission for a **DMA requester**. It is distinct from a [process grant](../microkernel/GLOSSARY.md).
+
+**DMA isolation**
+
+Hardware enforcement of the **DMA mappings** that limit which memory each **DMA requester** may read or write.
+
 **BREAK**
 
 A serial line condition distinct from all byte values. On an armed [developer console](../monitor/GLOSSARY.md), it requests entry to the machine monitor.

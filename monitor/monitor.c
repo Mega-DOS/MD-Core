@@ -81,6 +81,12 @@ static void pool_status(void) {
     text(" bytes free in image (4 KiB pages)\r\n");
 }
 
+static void denied(const char *label, const struct dma_fault *fault) {
+    text(label); number(fault->address, 16);
+    text("  fault "); number(fault->info, 16);
+    text("  4 KiB intact\r\n");
+}
+
 static void report(const struct handoff *boot, const struct machine *state) {
     text("Q35  RAM pages "); number(RAM_BYTES / PAGE, 10);
     text("  conventional "); number(state->free_pages, 10);
@@ -94,7 +100,16 @@ static void report(const struct handoff *boot, const struct machine *state) {
     text("  CC "); number(state->nvme_cc, 16);
     text(" -> 0  PCI "); number(state->pci_before, 16);
     text(" -> "); number(state->pci_after, 16);
-    text("\r\nUEFI BootCurrent ");
+    // The HAL checked these records before we got control. Display the
+    // evidence without mapping device registers or repeating a transfer.
+    const struct dma_proof *dma = &state->dma;
+    text("\r\nVT-d root "); number(dma->root, 16);
+    text("  requester "); number(dma->requester, 16);
+    text("  RAM mappings cleared\r\nIdentify "); text(dma->serial);
+    text("  allowed write "); number(dma->answer, 16); text("\r\n");
+    denied("Outside buffer ", &dma->outside);
+    denied("After revoke   ", &dma->revoked);
+    text("UEFI BootCurrent ");
     if (boot->have_current) number(boot->boot_current, 16);
     else text("absent");
     text("  image "); number(boot->image, 16);

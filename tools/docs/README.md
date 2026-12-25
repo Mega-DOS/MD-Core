@@ -86,6 +86,40 @@ example, `:break` travels over QMP and the guest's reply comes back on
 COM1. The [guest tests](../check_guest.py) use the same separation to
 compare a reported memory edit with a direct read of guest RAM.
 
+## How to check DMA isolation
+
+Run `make dma` from MD-Core. These are the last five boots of `make test`.
+Use the [normal firmware and toolchain](../../README.md#run-the-monitor).
+The reference run used QEMU 10.0.12 with its text trace backend,
+`pc-q35-10.0`, TCG, one Nehalem CPU, 128 MiB RAM, Intel IOMMU and NVMe
+at `00:01.0`. The runner prints the version and hashes of the image,
+disk and firmware. Every boot uses a private disk snapshot.
+
+QEMU may print a permission error and a message about fault compression.
+Each denied 4 KiB write can produce many smaller faults. Expect two
+denied commands. Check the [saved records](../../hal/docs/dma.md) for
+their pages and requester. An emulator warning alone cannot pass the test.
+
+The [host check](../check_dma.py) compares three observations.
+
+1. Read `STATUS` over COM1 and compare the framebuffer with that transcript.
+   See `.build/dma.png`.
+2. Through QMP, inspect the retired queue entries, both marker pages,
+   the controller, the root table and invalidation results. The device
+   must be offline with bus mastering off and translation still enabled.
+3. Open `.build/dma.trace` at `vtd_dmar_enable enable 1`. Earlier Identify
+   commands belong to OVMF. Check which translations QEMU used, the
+   three Identify commands, each reported write fault and the invalidation
+   between the second and third commands. The parser expects the pinned
+   QEMU event names and text format.
+
+Then boot without the IOMMU, with `dma-drain=off`, with
+`dma-translation=off` and with the controller serial changed to `MD0002`.
+The last boot exercises a failure after the permitted transfer. Each must
+report its specific `STOP` over COM1 and reset without a monitor banner or
+prompt. The runner treats a timeout or emulator startup failure as a failed
+test.
+
 ## How to check the display
 
 Run `make display` to attach the standard VGA device in slot 2.
@@ -95,7 +129,7 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk nine times. The serial boot still takes
+`make test` boots the same disk fourteen times. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
 unsupported 8 MiB window. For these two boots the

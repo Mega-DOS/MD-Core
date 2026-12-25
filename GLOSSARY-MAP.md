@@ -6,7 +6,7 @@ For execution order and source locations, start with the [context map](CONTEXT-M
 
 | Context | Read this for |
 | --- | --- |
-| [HAL](hal/GLOSSARY.md) | Hardware takeover, serial line conditions and display memory |
+| [HAL](hal/GLOSSARY.md) | Hardware takeover, DMA isolation, serial line conditions and display memory |
 | [Microkernel](microkernel/GLOSSARY.md) | Execution, grants and private object kinds |
 | [Monitor](monitor/GLOSSARY.md) | Developer control, test commands and monitor buffers |
 

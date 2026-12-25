@@ -58,9 +58,10 @@ static void account(const struct handoff *boot, struct machine *state) {
 }
 
 [[noreturn]] void kernel_entry(const struct handoff *boot, size_t bytes) {
-    // enter in boot/efi.S has already switched stacks. This local stays
-    // live for the entire session because monitor never returns.
-    struct machine state = {};
+    // enter in boot/efi.S has already switched stacks. Keep this one
+    // boot's growing evidence in the image's zero-filled data. Clearing
+    // a large local here can make Clang call a C library memset.
+    static struct machine state;
 
     // Set up a polled error path before changing processor state. The HAL
     // can now print STOP even if interrupt-driven input never comes up.
@@ -73,6 +74,11 @@ static void account(const struct handoff *boot, struct machine *state) {
     // The controller registers are reachable through the inherited map.
     // Stop the device before we replace that map and lose those addresses.
     contain_devices(&state);
+
+    // No process or operator runs until the device has demonstrated
+    // both a permitted write and the loss of that permission. The HAL
+    // resets on failure, keeping all possibly reachable pages reserved.
+    prove_dma(&state);
     protect_image(boot, &state);
 
     // Only the new map and IDT together make console interrupts safe.

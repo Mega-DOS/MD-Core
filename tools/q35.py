@@ -232,7 +232,8 @@ class Console:
 
 
 @contextmanager
-def guest(qemu, resources, code, variables, disk, extra=()):
+def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iommu",
+          nvme_serial="MD0001"):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / "disk.raw").write_bytes(disk)
@@ -248,11 +249,12 @@ def guest(qemu, resources, code, variables, disk, extra=()):
             # A guest reset ends QEMU so a reboot cannot look like recovery.
             args = [qemu, "-machine", "pc-q35-10.0", "-accel", "tcg", "-cpu", "Nehalem",
                     "-m", "128", "-smp", "1", "-nodefaults", "-no-reboot", "-display", "none",
-                    "-nic", "none", "-monitor", "none", "-device", "intel-iommu",
+                    "-nic", "none", "-monitor", "none",
+                    *(("-device", iommu) if iommu else ()),
                     "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
                     "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
-                    "-device", "nvme,serial=MD0001,bus=pcie.0,addr=0x1,drive=d,bootindex=1",
+                    "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr=0x1,drive=d,bootindex=1",
                     "-chardev", "stdio,id=com1,mux=off,signal=off", "-serial", "chardev:com1",
                     "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
                     *extra]
@@ -314,6 +316,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
+    mode.add_argument("--dma", action="store_true", help="trace Q35 DMA and test failure paths")
     demo = parser.add_mutually_exclusive_group()
     demo.add_argument("--artifacts", action="store_true", help="round-trip files on a live Q35")
     demo.add_argument("--recovery", action="store_true", help="interrupt uploads on a live Q35")
@@ -325,7 +328,7 @@ def main():
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
     demonstration = args.recovery or args.artifacts
-    if demonstration and (args.test or args.display):
+    if demonstration and (args.test or args.display or args.dma):
         parser.error("A demonstration can run alone or with --serial or --keyboard")
     qemu = emulator()
     resources = args.resources
@@ -341,6 +344,11 @@ def main():
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
+    print("Q35   Expect VT-d permission faults during the NVMe startup check.")
+    if args.dma or args.test:
+        from check_dma import check_dma
+        if args.dma:
+            return check_dma(guest, base, vga, BUILD, BANNER)
     video = args.display or args.keyboard or demonstration
     with guest(*base, extra=vga if video else ()) as port:
         if demonstration:
@@ -398,7 +406,8 @@ def main():
     print("\nCOM1 artifact files")
     with guest(*base, extra=vga) as port:
         check_artifacts(port, BUILD)
-    print("Stage 0 serial, framebuffer, keyboard, buffer, recovery and artifact checks passed")
+    check_dma(guest, base, vga, BUILD, BANNER)
+    print("Stage 0 console, buffer, recovery, artifact and DMA checks passed")
 
 
 if __name__ == "__main__":

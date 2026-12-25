@@ -35,7 +35,8 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and nine guest boots
+make test     # Run host checks and fourteen guest boots
+make dma      # Trace NVMe DMA and check four startup refusals
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
 make keyboard # Open the guest display with AppKit on macOS or Tk elsewhere
@@ -48,6 +49,11 @@ for a real serial line BREAK or `:quit` to exit. These two commands belong
 to the host. The host terminal edits serial input. Each launch uses a fresh
 variables copy and disposable GPT disk. The tests need no network, host drive
 or window. Never boot this temporary image on physical hardware.
+
+During startup, expect QEMU to report a VT-d write permission error.
+The HAL deliberately checks two denied writes before the prompt. Type
+`STATUS` to see the controller identity, addresses and saved faults.
+[Follow the three attempts](hal/docs/dma.md) or [check the emulator trace](tools/docs/README.md#how-to-check-dma-isolation).
 
 To [see the framebuffer](display/docs/README.md), open `.build/live.png`
 after `make display` reaches the prompt. Try `HELP`, `STATUS` and `MAP`.

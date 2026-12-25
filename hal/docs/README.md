@@ -36,6 +36,10 @@ its old work queues. [q35.c](../q35.c) finds the controller through PCI
 configuration ports, reads its register address and asks it to disable
 itself. It checks the result and clears permission to initiate bus transfers.
 
+Before switching page tables, the HAL [tests device memory permissions](dma.md)
+with three NVMe admin commands. Follow the same page from a permitted
+write to a denied retry, then see why the controller stops a second time.
+
 The [measured register values](../../boot/README.md#first-serial-run) come
 from this particular emulated device. The monitor retains those values so
 `STATUS` can report them after the controller's registers disappear from

@@ -20,7 +20,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | --- | --- |
 | `HELP` | List available operations. |
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
-| `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, boot source and physical scratch range and free buffer RAM. |
+| `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |
 | `REGS` | Sample CS, RSP and control registers in the running monitor. |
 | `MAP` | Print the GPT disk GUID in disk byte order, device and file paths, and the final EFI region map. |
 | `CREATE name size` | Reserve an empty buffer. Use decimal bytes, `K` for KiB or `M` for MiB. |

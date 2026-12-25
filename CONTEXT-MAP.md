@@ -19,6 +19,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit and enter](boot/efi.S) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |
 | Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
+| Can NVMe still write a page after we revoke access? | [Three DMA attempts](hal/docs/dma.md) | [Takeover](hal/q35.c) → [VT-d tables](hal/vtd.c) → [Identify](hal/nvme_probe.c) → [QEMU evidence](tools/check_dma.py) |
 | How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |
 | How does a key become text? | [PS/2 input](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) | [Controller](hal/keyboard.c) → [scan codes](hal/keys.c) → [separate lines](monitor/docs/README.md#two-inputs-at-one-prompt) → [preview](display/text.c) |
 | Where does `CREATE SOURCE 64K` get its RAM? | [Buffer walkthrough](monitor/docs/README.md#follow-a-named-buffer) | [Commands](monitor/monitor.c) → [reservations and byte bounds](monitor/buffers.c) → [lifetime tests](monitor/tests/test_buffers.c) |
@@ -37,6 +38,7 @@ open beside the HAL source so you can always get back to the next step.
 | No EFI file | [Build and stack checks](tools/docs/README.md#why-a-build-can-stop-before-linking) |
 | Firmware output, no native banner | [The last two firmware calls](boot/docs/README.md#the-last-two-firmware-calls) |
 | A native `STOP` message | [Startup checks](microkernel/docs/README.md#where-startup-can-stop) |
+| QEMU reports a device write fault | [Expected faults and startup refusals](tools/docs/README.md#how-to-check-dma-isolation) |
 | COM1 works but the screen is blank | [Display fixture](tools/docs/README.md#how-to-check-the-display) and [video mapping](hal/docs/README.md#which-video-pages-are-safe) |
 | A framebuffer capture has text but the window is blank | [Window drawing](tools/docs/README.md#how-the-framebuffer-reaches-the-mac) → [Python viewer](tools/window.py) → [Mac window](tools/mac_view.m) |
 | The window shows the prompt but keys do nothing | [Keyboard window](tools/docs/README.md#how-to-try-the-keyboard) and [IRQ1](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) |

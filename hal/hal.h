@@ -9,6 +9,19 @@
 #include "../boot/stage0.h"
 #include "../display/surface.h"
 
+// One record per denied device write. Save both halves of the VT-d
+// fault before acknowledging it. The monitor cannot read device registers.
+struct dma_fault {
+    uint64_t address, info;
+};
+
+struct dma_proof {
+    uint64_t root, answer;
+    struct dma_fault outside, revoked;
+    uint16_t requester;
+    char serial[7]; // The six significant bytes of the pinned serial and a NUL.
+};
+
 // Startup writes this evidence in stages. CR3 identifies our page-table
 // root. nvme_bar is a historical register address, no longer mapped when
 // STATUS runs. The monitor reads the saved numbers without touching NVMe.
@@ -16,6 +29,7 @@ struct machine {
     uint64_t cr3, nvme_bar;
     uint32_t free_pages, image_pages, tables, nvme_cc;
     uint16_t pci_before, pci_after;
+    struct dma_proof dma;
     uint32_t video_bar;
     struct surface screen; // Null pixels keep the monitor on serial alone.
 };
@@ -40,6 +54,7 @@ uint64_t serial_interrupts(void);
 [[noreturn]] void stop(const char *reason);
 void install_exceptions(void);
 void contain_devices(struct machine *state);
+void prove_dma(struct machine *state);
 // Only the standard 16 MiB QEMU VGA window is eligible on this fixture.
 enum { VGA_BYTES = 16 * 1024 * 1024 };
 size_t video_span(const struct video_mode *mode, const struct machine *state);
