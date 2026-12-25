@@ -91,6 +91,9 @@ const char *program_load(buffer_id id, uint8_t *code, unsigned *entry) {
         !read_u32(id, length, sh + 16, &raw_size) ||
         !read_u32(id, length, sh + 20, &raw_offset) ||
         !read_u32(id, length, sh + 36, &section_flags)) return "Invalid .text section";
+    // File ranges alone cannot catch a header that crosses into
+    // the section once both are placed at their in-memory RVAs.
+    if (headers_size > section_rva) return "PE headers overlap code";
     if (!bytes_equal(id, length, sh, ".text\0\0\0", 8) ||
         !virtual_size || virtual_size > 4096 || section_rva != 4096 ||
         !raw_size || raw_size > 4096 || raw_size < virtual_size ||

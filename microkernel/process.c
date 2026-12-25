@@ -58,10 +58,20 @@ static void prepare(unsigned entry) {
 
 bool process_stopped(void) { return stopped; }
 
+static bool user_selector(uint16_t selector) {
+    // These are the only GDT slots a user can load into DS/ES/FS/GS.
+    // The low two bits are the requested privilege level. Never allow
+    // an LDT selector or a system descriptor into the kernel restore.
+    unsigned slot = selector & ~3u;
+    return !slot || slot == (USER_SS & ~3u) || slot == (USER_CS & ~3u);
+}
+
 static bool safe_frame(void) {
     // A user can move RSP anywhere. Do not feed an untrusted stack or
     // control frame to IRETQ in ring zero. Require IF, forbid NT and IOPL.
     return user_cpu.cs == USER_CS && user_cpu.ss == USER_SS
+        && user_selector(user_cpu.ds) && user_selector(user_cpu.es)
+        && user_selector(user_cpu.fs) && user_selector(user_cpu.gs)
         && user_cpu.rip >= USER_TEXT && user_cpu.rip < USER_TEXT + PAGE
         && user_cpu.rsp >= USER_STACK && user_cpu.rsp <= USER_TOP
         && (user_cpu.flags & 0x7200) == 0x200;
@@ -91,7 +101,7 @@ static enum outcome execute(const struct machine *state, bool spinner) {
             }
             continue;
         }
-        if (!progressed(last) || ++process_ticks > 4) break;
+        if (!safe_frame() || !progressed(last) || ++process_ticks > 4) break;
         last = user_cpu.rax;
         // Ask the loop to take its fault path after the fourth resume.
         // Do not edit any saved register, flags or instruction pointer.

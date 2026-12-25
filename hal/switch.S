@@ -26,6 +26,12 @@ user_enter:
     mov %rsp, parked(%rip)
     // Use the trusted register image as a pop sequence. IF stays clear
     // until IRETQ loads user RFLAGS, CS, SS and the user RSP.
+    // IRETQ restores CS and SS only. Load the other four selectors
+    // before returning. The kernel has checked the saved GDT slots.
+    movw user_cpu+176(%rip), %ds
+    movw user_cpu+178(%rip), %es
+    movw user_cpu+180(%rip), %fs
+    movw user_cpu+182(%rip), %gs
     lea user_cpu(%rip), %rsp
     pop %rax
     pop %rbx
@@ -165,6 +171,16 @@ exit_entry:
     lea user_cpu(%rip), %rdi
     mov $22, %ecx
     rep movsq
+    // RDI now points past the copied frame, at byte 176. Save the
+    // selectors before reinstating kernel segments. The pinned CPU
+    // has no user FSGSBASE and our user segments all have base zero.
+    movw %ds, 0(%rdi)
+    movw %es, 2(%rdi)
+    movw %fs, 4(%rdi)
+    movw %gs, 6(%rdi)
+    xor %eax, %eax
+    mov %ax, %fs
+    mov %ax, %gs
     mov $16, %eax
     mov %ax, %ss
     mov %ax, %ds

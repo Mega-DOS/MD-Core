@@ -31,6 +31,18 @@ def check_program_image(port):
         upload(port, "BADIMAGE", bytes(broken))
         require(port.line(b"RUN BADIMAGE").startswith(b"RUN refused "), "Malformed PE accepted")
 
+    # Keep the file extents consistent while extending the in-memory
+    # header into the first page of executable code (RVA 0x1000).
+    from struct import pack_into
+    overlapping = bytearray(executable(EXIT))
+    overlapping[512:512] = bytes(4096)
+    for offset in (0x98 + 60, 0x188 + 20):
+        pack_into("<I", overlapping, offset, 4608)
+    port.line(b"DROP BADIMAGE")
+    port.line(b"CREATE BADIMAGE 8K")
+    upload(port, "BADIMAGE", bytes(overlapping))
+    require(port.line(b"RUN BADIMAGE").startswith(b"RUN refused "), "Headers overlap code")
+
 
 def check_exit(port):
     from program import EXIT, executable
@@ -52,6 +64,8 @@ def check_control(port):
     def interrupt(line):
         port.write(line + b"\r\n")
         port.expect(b"Running\r\n")
+        # Let several timer slices pass before sampling the selectors.
+        time.sleep(0.06)
         # QMP samples the actual processor. Verify real user execution
         # before sending BREAK and inspect the read-only A5 launch page.
         deadline = time.monotonic() + 2
@@ -60,6 +74,8 @@ def check_control(port):
             if "CPL=3" in registers:
                 break
             require(time.monotonic() < deadline, "Never observed a live ring 3 spin")
+        for segment in ("DS", "ES", "FS", "GS"):
+            require(f"{segment} =002b " in registers, f"Lost {segment} across {line!r}")
         root = int(re.search(r"CR3=([0-9a-f]+)", registers)[1], 16)
         for index in (0, 1, 0):
             slot, = physical(port, root + 8*index)
@@ -75,12 +91,15 @@ def check_control(port):
         time.sleep(0.025)
         require(port.send_break() == b"BREAK  suspended\r\n*", "BREAK did not suspend")
         saved = port.line(b"REGS")
-        match = re.search(rb"User CS 33  RIP 4000100[03]  RSP 40006000  RAX ([0-9A-F]+)", saved)
+        match = re.search(rb"User CS 33  RIP 400010(?:0D|10)  RSP 40006000  RAX ([0-9A-F]+)", saved)
         require(match, f"Missing stopped context: {saved!r}")
         return int(match[1], 16)
 
     require(port.line(b"CREATE LOOP 4K") == b"OK\r\n*", "Create program")
-    upload(port, "LOOP", executable(SPIN))
+    # MOV ECX,2Bh then load DS, ES, FS and GS once, before INC/JMP.
+    # None of the four selectors is in the five-word IRETQ frame.
+    setup = bytes.fromhex("b92b000000 8ed9 8ec1 8ee1 8ee9")
+    upload(port, "LOOP", executable(setup + SPIN))
     saved = port.line(b"BUFFERS")
     first = interrupt(b"RUN LOOP")
     require(b"IN USE" in port.line(b"BUFFERS"), "Lost image pin")

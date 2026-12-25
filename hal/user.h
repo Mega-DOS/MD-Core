@@ -13,8 +13,11 @@ enum { USER_TEXT = 0x40001000, USER_RECORD = 0x40003000,
 struct cpu_frame {
     uint64_t rax, rbx, rcx, rdx, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15;
     uint64_t vector, error, rip, cs, flags, rsp, ss;
+    // These selectors are outside the frame pushed by the CPU.
+    uint16_t ds, es, fs, gs;
 };
-static_assert(sizeof(struct cpu_frame) == 22 * 8 && offsetof(struct cpu_frame, rip) == 136);
+static_assert(sizeof(struct cpu_frame) == 23 * 8 && offsetof(struct cpu_frame, rip) == 136);
+static_assert(offsetof(struct cpu_frame, ds) == 176 && offsetof(struct cpu_frame, gs) == 182);
 extern struct cpu_frame user_cpu;
 extern uint8_t user_code[PAGE];
 bool user_ready(const struct machine *state);

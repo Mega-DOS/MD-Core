@@ -11,7 +11,8 @@ private pages and saved state. [The HAL](../../hal/docs/user.md) controls entry.
 The validator accepts a native AMD64 PE32+ image with one `.text`
 section at RVA `0x1000`, image base `0x40000000`, image size 8192 bytes,
 section alignment 4096, file alignment 512 or 4096, and a 4096 byte initial
-stack reserve and commit. The optional header has zero data directories. The
+stack reserve and commit. The aligned headers must fit below `.text` in memory.
+The optional header has zero data directories. The
 section is initialized, readable and executable, but not writable. Its raw
 extent is at most one page and can include file-alignment padding. The entry
 must fall inside the initialized virtual size, never in padding or zero-fill.

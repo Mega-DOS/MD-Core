@@ -43,6 +43,13 @@ from ring 3. The processor changes stacks and saves the five words.
 The stub adds the error and vector words and saves 15 registers. This
 gives 22 eight-byte words, or 176 bytes on the entry stack. The common
 path checks the saved CS before returning to the parked kernel caller.
+The processor leaves DS, ES, FS and GS out of its interrupt frame. The
+stub saves their four 16-bit selectors in eight more bytes of the private
+record. The kernel checks them against the flat user segments or the null
+slot before restoring them. On the pinned Nehalem CPU a user cannot set
+a separate FS or GS base. [The uploaded loop test](../../tools/check_program_image.py)
+marks all four selectors once, then reads them through QMP across ticks
+and a BREAK followed by CONT.
 [The build](../../tools/build.py) checks the pushes and pops in both directions.
 
 Now type `TEST FAULT`. It asks the CPU to write a byte in the monitor's

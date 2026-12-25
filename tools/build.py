@@ -60,14 +60,18 @@ def check_switch(path):
         traps.extend([f"pushq ${vector}", "jmp .Lcapture"])
     expected = [
         "parked:", "user_enter:", *("push %" + r for r in saved),
-        "mov %rsp, parked(%rip)", "lea user_cpu(%rip), %rsp",
+        "mov %rsp, parked(%rip)",
+        *(f"movw user_cpu+{176+2*i}(%rip), %{s}" for i, s in enumerate(("ds", "es", "fs", "gs"))),
+        "lea user_cpu(%rip), %rsp",
         *("pop %" + r for r in user), "add $16, %rsp", "iretq",
         *traps, "timer_entry:", "testb $3, 8(%rsp)", "jnz .Luser_tick",
         "push %rax", "mov $0xfee000b0, %eax", "movl $0, (%rax)", "pop %rax",
         "iretq", "pushq $0", "pushq $80", "jmp .Lcapture", "exit_entry:", "pushq $0", "pushq $128",
         "testb $3, 24(%rsp)", "jz fault_entry",
         *("push %" + r for r in reversed(user)), "cld", "mov %rsp, %rsi",
-        "lea user_cpu(%rip), %rdi", "mov $22, %ecx", "rep movsq", "mov $16, %eax",
+        "lea user_cpu(%rip), %rdi", "mov $22, %ecx", "rep movsq",
+        *(f"movw %{s}, {2*i}(%rdi)" for i, s in enumerate(("ds", "es", "fs", "gs"))),
+        "xor %eax, %eax", "mov %ax, %fs", "mov %ax, %gs", "mov $16, %eax",
         "mov %ax, %ss", "mov %ax, %ds", "mov %ax, %es", "mov parked(%rip), %rsp",
         *("pop %" + r for r in reversed(saved)), "ret",
     ]
