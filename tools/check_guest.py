@@ -1,0 +1,139 @@
+"""Acceptance tests at COM1 and independent readback over a private QMP socket.
+
+Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+"""
+
+import re
+import time
+from uuid import UUID
+
+HELP = ("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
+        "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n*")
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def physical(port, address, kind="g", count=1):
+    reply = port.hmp(f"xp /{count}{kind}x {address:#x}")
+    values = [int(v, 16) for v in re.findall(r"0x[0-9a-f]+", reply)]
+    require(len(values) == count, f"Unexpected memory read at {address:#x}: {reply[:100]}")
+    return values
+
+
+def inspect(port, base, pages, scratch):
+    # Walk the live page tables from the actual CPU state. No guest helper.
+    regs = port.hmp("info registers")
+    require("CPL=0" in regs, "monitor must be privileged")
+    reg = {k: int(v, 16) for k, v in re.findall(r"(CR0|CR3|EFER|RIP|RSP)=([0-9a-f]+)", regs)}
+    require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
+    ram = set(range(base, base + pages * 4096, 4096))
+    mmio = {0xfec00000, 0xfee00000}
+    pending = [(reg["CR3"], 39, 0)]
+    tables, writable, executable, mapped = set(), set(), set(), set()
+    while pending:
+        table, shift, prefix = pending.pop()
+        require(table in ram and table not in tables, f"Invalid table at {table:X}")
+        tables.add(table)
+        for i, entry in enumerate(physical(port, table, count=512)):
+            if not entry & 1:
+                continue
+            address = prefix | (i << shift)
+            frame = entry & 0xffffffffff000
+            require(not entry & 0x84, f"Large or user page at {address:X}")
+            if shift > 12:
+                pending.append((frame, shift - 9, address))
+                continue
+            require(address == frame and (frame in ram or frame in mmio), "Unexpected mapping")
+            mapped.add(frame)
+            if entry & 2:
+                writable.add(frame)
+            if not entry & (1 << 63):
+                executable.add(frame)
+    guards = ram - mapped
+    require(len(guards) == 4 and (reg["RSP"] & ~4095) - 4 * 4096 in guards,
+            "Missing stack guard")
+    require(tables | mmio | {scratch} <= writable and (reg["RIP"] & ~4095) in executable
+            and not writable & executable, "Incorrect mapping rights")
+    print(f"QMP    ring 0, WP, NX, {len(tables)} tables, {len(guards)} guards, no W+X")
+
+    tree = port.hmp("info mtree")
+
+    def region(name):
+        hits = set(re.findall(r"^\s*([0-9a-f]+)-[0-9a-f]+ .*: " + name + r"\s*$", tree, re.M))
+        require(len(hits) == 1, f"Ambiguous or missing {name}")
+        return int(hits.pop(), 16)
+
+    nvme = region("nvme-bar0")
+    pci = region("pcie-mmcfg-mmio") + (1 << 15)
+    command, = physical(port, pci + 4, "h")
+    cc, _, csts = physical(port, nvme + 0x14, "w", 3)
+    require(not (command & 4 or cc & 1 or csts & 3), "Controller still active")
+    print(f"QMP    NVMe CC={cc:X} CSTS={csts:X} PCI command={command:X}, bus mastering off")
+
+
+def check(port, output):
+    ready = port.ready().decode()
+    require(re.fullmatch(r"\r\nMEGA-DOS MACHINE MONITOR 0\.1  x86-64  [1-9]\d* KiB conventional"
+                         r"\r\n4 KiB scratch  COM1  BREAK armed\r\n\*", ready), repr(ready))
+    print(ready, f"  ({time.monotonic()-port.started:.3f} s from QEMU launch)")
+
+    def exchange(command, expected=None):
+        print("host   ", repr(command))
+        before = time.monotonic()
+        result = port.line(command.encode()).decode()
+        elapsed = (time.monotonic() - before) * 1000
+        print(result if len(result) < 512 else f"{len(result)} bytes, saved to {output}",
+              f"  ({elapsed:.2f} ms)")
+        if expected is not None:
+            require(result == expected, f"{command!r} expected {expected!r}, got {result!r}")
+        return result
+
+    exchange("HELP", HELP)
+    exchange("TEST FAIL", "FAIL  expected test failure\r\n*")
+    exchange("HELP", HELP)
+    status = exchange("STATUS")
+    require(re.search(r"COM1 IRQs [1-9]\d*", status), "No serial IRQ")
+    free, pages, retained = map(int, re.search(
+        r"RAM pages 32768  conventional (\d+)  image (\d+)  retained (\d+)", status).groups())
+    require(free + pages + retained == 32768 and f"  {free*4} KiB" in ready, "RAM ledger")
+    base = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
+    lo, hi = (int(v, 16) for v in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
+    require(hi - lo == 4095, "Unexpected scratch size")
+    inspect(port, base, pages, lo)
+    require(exchange("regs").startswith("Monitor  CS 8  RSP "), "Register access")
+    boot = exchange("MAP")
+    disk, device, file, header, *regions = boot[:-3].split("\r\n")
+    require(disk.endswith(UUID("220ca03b-e151-46ab-9a6b-9a2f752d2d99").bytes_le.hex().upper())
+            and UUID("621face0-e982-46fa-8695-06b32c278c5d").bytes_le.hex().upper() in device
+            and r"\EFI\BOOT\BOOTX64.EFI".encode("utf-16le").hex().upper() in file, "Boot path")
+    require(f"map entries {len(regions)}\r\n" in status and header.startswith("UEFI type"),
+            "Truncated memory map")
+    output.write_bytes((status + "\r\n" + boot).encode())
+    for address in (lo, hi):
+        exchange(f"peek {address:x}", f"Physical {address:X}  00\r\n*")
+        exchange(f"poke {address:x} a5", f"Physical {address:X}  A5\r\n*")
+        exchange(f"peek {address:x}", f"Physical {address:X}  A5\r\n*")
+        require(physical(port, address, "b") == [0xa5], "RAM write missing")
+    for address in (lo - 1, hi + 1, 0xfee00000):
+        exchange(f"POKE {address:X} 20", "Outside physical scratch. See STATUS\r\n*")
+    exchange(f"POKE {lo:X} 100", "Expected hexadecimal address and byte\r\n*")
+    exchange(f"PEEK 10000000000{lo:06X}", "Expected hexadecimal address and byte\r\n*")
+    exchange("run demo", "RUN requires process isolation and preemption\r\n*")
+    exchange("H\0ELP", "Invalid command line\r\n*")
+    exchange(" " * 80 + "HELP", "Invalid command line\r\n*")
+    exchange("helx\bp", HELP)
+    print("host    BREAK during a partial line")
+    port.proc.stdin.write(b"TE")
+    time.sleep(0.02)
+    require(port.send_break() == b"BREAK\r\n*", "No guest BREAK")
+    exchange("ST FAIL", "Unknown command or arguments. Try HELP\r\n*")
+    exchange("help", HELP)
+    # A hardware entry on an independent emergency stack must actually
+    # reach the stop path, even after the firmware mapping has gone away.
+    port.execute("inject-nmi")
+    stop = b"\r\nSTOP  processor exception\r\n"
+    require(port.until(stop) == stop and port.proc.wait(timeout=5) == 0, "Emergency stop failed")
+    print("QMP    injected NMI, guest reported processor exception and reset")

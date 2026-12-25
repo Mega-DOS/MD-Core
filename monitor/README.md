@@ -6,9 +6,28 @@ This is the [microkernel’s](../microkernel/README.md) privileged developer int
 
 Read the [serial protocol](serial-protocol.md) for command mode, transfer framing, diagnostic extraction and recovery after BREAK. The [glossary](GLOSSARY.md) defines the operating terms. The [monitor design](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/07-microkernel-and-hal.md#machine-monitor) covers entry, isolation and resource ownership.
 
-## First working build
+## At the prompt
 
-The first test starts after firmware I/O ends. Use the [HAL](../hal/README.md) to print the native banner and `*` over COM1, answer `HELP`, report a failed test and accept the next command. No disk or shell is required.
+[Boot the disposable disk](../README.md#run-the-monitor). After firmware I/O
+ends, the [HAL](../hal/README.md) prints the monitor's output over COM1.
+Commands accept up to 79 printable ASCII characters. Letter case does not
+matter. Backspace and DEL remove a character. CR LF, CR and LF end a line.
+An overlong line or an invalid byte invalidates the entire command.
+
+| Command | What to expect |
+| --- | --- |
+| `HELP` | List available operations. |
+| `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
+| `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, boot source and physical scratch range. |
+| `REGS` | Sample CS, RSP and control registers in the running monitor. |
+| `MAP` | Print the GPT disk GUID in disk byte order, device and file paths, and the final EFI region map. |
+| `POKE address byte`, `PEEK address` | Change or read one byte in the monitor's 4 KiB scratch page. Both arguments are hexadecimal. All other addresses are refused before access. |
+
+For example, if `STATUS` reports `Physical scratch 12F000-12FFFF`, enter
+`POKE 12F000 2A` and then `PEEK 12F000`. The address can change between builds.
+Scratch is volatile. BREAK at the prompt discards a partial command.
+`RUN` reports the missing process isolation and preemption. Supervised execution,
+general memory access and artifact transfers remain future work.
 
 Next, send monitor text to both serial and a local display. Keep binary artifact transfers on the serial stream alone. Reuse the same freestanding text renderer in the later console service. Local keyboard input follows separately.
 

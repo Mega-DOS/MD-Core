@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-**Stage 0 design.** Use COM1 to operate the [machine monitor](README.md), move a complete artifact in either direction or recover incomplete output for diagnosis. This is the wire reference for the monitor and its host tools. The native implementation is pending. The command line spellings and reply lines marked **proposed** below give the first pair of implementations a common test.
+**Stage 0 design.** Use COM1 to operate the [machine monitor](README.md), move a complete artifact in either direction or recover incomplete output for diagnosis. The native guest supports the [initial text commands](README.md#at-the-prompt) and BREAK at the prompt. Named buffers and binary transfers below are still design targets with host frame tests. The command line spellings and reply lines marked **proposed** give the first pair of implementations a common test.
 
 ## Connect to the monitor
 

@@ -1,0 +1,173 @@
+"""Cross-build one disposable Q35 image with Clang and lld-link.
+
+Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+"""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / ".build"
+CLANG = [os.getenv("CLANG", "clang"), "--target=x86_64-pc-windows-msvc"]
+STACK = 16384
+FLAGS = ["-std=c23", f"-DMD_STACK_BYTES={STACK}", "-ffreestanding", "-mno-red-zone", "-mgeneral-regs-only",
+         "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+         "-fno-jump-tables", "-fno-optimize-sibling-calls", "-Wall", "-Wextra", "-Werror"]
+# Maximum extra bytes on entry, exclusive of the caller's return address.
+# enter switches stacks before using any slots. Hardware pushes up to six
+# qwords after aligning the stack. Exception entries use independent ISTs.
+ASM = {
+    "firmware_locate": (0, set()), "firmware_read": (0, set()),
+    "firmware_exit": (0, set()), "firmware_map": (0, set()),
+    "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
+    "enter": (32, {"kernel_entry"}), "load_descriptors": (16, set()),
+    "irq_entry": (7 * 8 + 32, {"serial_interrupt"}),
+    "fault_entry": (15 + 32, {"stop"}), "spurious_entry": (0, set()),
+}
+
+
+def check_assembly(sources):
+    """Only these straight-line x64 stubs may supply manual frame data."""
+    seen = {}
+    adapters = {"firmware_protocol": "152(%rax)", "firmware_variable": "72(%rax)",
+                "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
+                "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
+    for path in sources:
+        for line in path.read_text().splitlines():
+            line = line.partition("//")[0].strip()
+            if not line or line.startswith("."):
+                continue
+            if line.endswith(":"):
+                name = line[:-1]
+                seen[name] = [0, set()]
+                continue
+            if line.startswith("push"):
+                seen[name][0] += 8
+            elif line.startswith("call "):
+                seen[name][1].add(line.split()[1])
+            elif line.startswith("sub $") and line.endswith(", %rsp"):
+                seen[name][0] += int(line.split("$")[1].split(",")[0])
+            elif line == "and $-16, %rsp":
+                seen[name][0] += 15
+            elif line.startswith("j") and line == f"jmp *{adapters.pop(name, '')}":
+                continue
+            elif line == "mov %r8, %rsp" and name == "enter":
+                continue
+            elif (line.startswith(("mov ", "lea ")) and "%rsp" not in line
+                  or line.startswith(("pop %", "lgdt ", "lidt ", "ltr "))
+                  or line in ("cli", "cld", "ret", "lretq", "iretq", "ud2", "add $32, %rsp")):
+                continue
+            else:
+                raise ValueError(f"Unaccounted assembly in {path}: {line}")
+    if adapters or {k: tuple(v) for k, v in seen.items()} != ASM:
+        raise ValueError(f"Assembly contract changed: {seen}")
+
+
+def calls(code, ir):
+    """Read direct edges before inlining and from the assembler's actual input."""
+    edges = {}
+    for line in code.splitlines():
+        entry = re.match(r"define .*?@(\w+)\(" if ir else r"^(\w+):\s+#", line)
+        if entry:
+            name = entry[1]
+            edges[name] = set()
+        if ir:
+            if not re.search(r"\bcall\b", line) or " asm " in line:
+                continue
+            target = re.search(r"\bcall [^(@]*@([\w.]+)\(", line)
+            if target and target[1].startswith("llvm."):
+                continue
+        else:
+            if re.match(r"\s+j\w+\s+(?!\.L)\S", line):
+                raise ValueError(f"Unexpected tail transfer: {line}")
+            if not re.match(r"\s+call", line):
+                continue
+            target = re.match(r"\s+callq?\s+(\w+)\s*(?:#.*)?$", line)
+        if not target:
+            raise ValueError(f"Unresolved call: {line}")
+        edges[name].add(target[1])
+    return edges
+
+
+def bounds(graph, frames):
+    pending = set(graph)
+    done = {}
+    while pending:
+        ready = {name for name in pending if graph[name] <= done.keys()}
+        if not ready:
+            raise ValueError(f"Cycle or unresolved call: {[(n, graph[n]-done.keys()) for n in pending]}")
+        for name in sorted(ready):
+            size, path = max(((8 + done[n][0], " -> " + done[n][1]) for n in graph[name]),
+                             default=(0, ""))
+            done[name] = size + frames[name], name + path
+        pending -= ready
+    return done
+
+
+def compile_image(work):
+    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor")
+                     for p in Path(folder).glob("*.[cS]"))
+    check_assembly([p for p in sources if p.suffix == ".S"])
+    early = {n: targets.copy() for n, (_, targets) in ASM.items()}
+    final = early.copy()
+    frames = {n: size for n, (size, _) in ASM.items()}
+    objects = []
+    for src in sources:
+        obj = work / (src.stem + ".obj")
+        if obj in objects:
+            raise ValueError(f"Duplicate object {obj}")
+        objects.append(obj)
+        if src.suffix == ".S":
+            subprocess.run(CLANG + ["-c", src, "-o", obj], check=True)
+            continue
+        ir = subprocess.check_output(CLANG + FLAGS + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
+                                     text=True)
+        for name, targets in calls(ir, True).items():
+            early.setdefault(name, set()).update(targets)
+        asm = obj.with_suffix(".s")
+        subprocess.run(CLANG + FLAGS + ["-Os", "-S", "-fstack-usage", src, "-o", asm], check=True)
+        compiled = calls(asm.read_text(), False)
+        for line in asm.with_suffix(".su").read_text().splitlines():
+            location, size, kind = line.split("\t")
+            name = location.split(":")[-1]
+            if kind != "static" or name in frames:
+                raise ValueError(f"Unverified frame {line}")
+            frames[name] = int(size)
+        final.update(compiled)
+        subprocess.run(CLANG + ["-c", asm, "-o", obj], check=True)
+
+    if frames.keys() != final.keys():
+        raise ValueError(f"Missing stack records or functions: {frames.keys() ^ final.keys()}")
+    bounds(early, dict.fromkeys(early, 0))
+    # The one-way switch starts a new stack. Reserve for one non-nesting IRQ
+    # even though this image only enables interrupts during the console wait.
+    final["efi_main"].remove("enter")
+    sizes = bounds(final, frames)
+    irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
+    for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, STACK),
+                                 ("irq_entry", 55, STACK), ("fault_entry", 48, STACK)):
+        count, chain = sizes[entry]
+        print(f"{count+extra:5d} / {budget:5d} bytes  {chain}")
+        if count + extra > budget:
+            raise ValueError(f"Stack budget exceeded for {entry}")
+
+    zig = BUILD / "tools/ziglang/zig"
+    linker = os.getenv("LLD_LINK") or shutil.which("lld-link")
+    command = [linker] if linker else [zig if zig.exists() else "zig", "lld-link"]
+    image = work / "monitor.efi"
+    subprocess.run(command + ["/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib",
+                              "/base:0x100000", "/timestamp:0", "/out:" + str(image), *objects],
+                   check=True)
+    image.replace(BUILD / image.name)
+    print("Built .build/monitor.efi")
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    BUILD.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        compile_image(Path(directory))

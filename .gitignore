@@ -35,3 +35,6 @@ $RECYCLE.BIN/
 
 # Keep skills-lock.json tracked and install skills locally.
 /.agents/skills/
+
+# Local Stage 0 images, toolchain and transcripts
+/.build/

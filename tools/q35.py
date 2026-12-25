@@ -1,0 +1,182 @@
+"""Run the temporary developer disk on one headless Q35, with private COM1.
+
+Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+"""
+
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+from disk import disk_image
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / ".build"
+UTM = Path("/Applications/UTM.app/Contents")
+BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
+
+
+def emulator():
+    executable = shutil.which(os.getenv("QEMU", "qemu-system-x86_64"))
+    if not executable and UTM.is_dir() and "QEMU" not in os.environ:
+        executable = BUILD / "utm-qemu"
+        frameworks = UTM / "Frameworks"
+        subprocess.run(["clang", ROOT / "tools/utm.c", "-F", frameworks,
+                        "-framework", "qemu-x86_64-softmmu", "-Wl,-rpath," + str(frameworks),
+                        "-o", executable], check=True)
+    if not executable:
+        raise SystemExit("Set QEMU to qemu-system-x86_64")
+    return Path(executable).resolve()
+
+
+class Console:
+    def __init__(self, proc, control, started):
+        self.proc, self.control = proc, control
+        self.started = started
+        self.buffer = bytearray()
+        if "QMP" not in json.loads(control.readline()):
+            raise RuntimeError("Missing QMP greeting")
+        self.execute("qmp_capabilities")
+
+    def execute(self, command, **args):
+        packet = {"execute": command, "arguments": args}
+        self.control.write(json.dumps(packet).encode() + b"\n")
+        while True:
+            reply = json.loads(self.control.readline())
+            if "event" in reply:
+                continue
+            if "error" in reply:
+                raise RuntimeError(reply["error"])
+            return reply["return"]
+
+    def hmp(self, command):
+        return self.execute("human-monitor-command", **{"command-line": command})
+
+    def until(self, marker, timeout=3):
+        deadline = time.monotonic() + timeout
+        while marker not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.proc.stdout], [], [], left)[0]:
+                raise RuntimeError(f"Timed out waiting for {marker!r}, got {self.buffer[-512:]!r}")
+            chunk = self.proc.stdout.read(4096)
+            if not chunk or len(self.buffer) > 65536:
+                raise RuntimeError(f"Closed or excessive serial output: {self.buffer[-512:]!r}")
+            self.buffer.extend(chunk)
+        end = self.buffer.index(marker) + len(marker)
+        result = bytes(self.buffer[:end])
+        del self.buffer[:end]
+        return result
+
+    def ready(self):
+        self.until(BANNER, 30)
+        return BANNER + self.until(b"\r\n*")
+
+    def line(self, data):
+        self.proc.stdin.write(data + b"\r\n")
+        return self.until(b"*")
+
+    def send_break(self):
+        self.execute("chardev-send-break", id="com1")
+        return self.until(b"*")
+
+
+@contextmanager
+def guest(qemu, resources, code, variables, disk, extra=()):
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp)
+        (work / "disk.raw").write_bytes(disk)
+        shutil.copyfile(code, work / "code.fd")
+        shutil.copyfile(variables, work / "vars.fd")
+        host, child = socket.socketpair()
+        with host, child:
+            host.settimeout(5)
+            args = [qemu, "-machine", "pc-q35-10.0", "-accel", "tcg", "-cpu", "Nehalem",
+                    "-m", "128", "-smp", "1", "-nodefaults", "-no-reboot", "-display", "none",
+                    "-nic", "none", "-monitor", "none", "-device", "intel-iommu",
+                    "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
+                    "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
+                    "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
+                    "-device", "nvme,serial=MD0001,bus=pcie.0,addr=0x1,drive=d,bootindex=1",
+                    "-chardev", "stdio,id=com1,mux=off,signal=off", "-serial", "chardev:com1",
+                    "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
+                    *extra]
+            if resources:
+                args.extend(["-L", resources.resolve()])
+            started = time.monotonic()
+            with subprocess.Popen(args, cwd=work, pass_fds=(child.fileno(),), bufsize=0,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                child.close()
+                try:
+                    with host.makefile("rwb", buffering=0) as control:
+                        yield Console(proc, control, started)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+
+
+def interactive(port):
+    print("Host controls  :break sends serial BREAK, :quit exits QEMU")
+    print(port.ready().decode(), end="", flush=True)
+    try:
+        while True:
+            line = input()
+            if line == ":quit":
+                break
+            if not line.isascii() or len(line) > 79:
+                print("Host expects up to 79 ASCII characters\n*", end="", flush=True)
+                continue
+            reply = port.send_break() if line == ":break" else port.line(line.encode())
+            print(reply.decode(), end="", flush=True)
+    except (EOFError, KeyboardInterrupt):
+        print()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
+    parser.add_argument("--code", type=Path)
+    parser.add_argument("--vars", type=Path)
+    args = parser.parse_args()
+    qemu = emulator()
+    resources = args.resources
+    code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
+    variables = args.vars or BUILD / "firmware/edk2-i386-vars.fd"
+    if not code.is_file() or not variables.is_file():
+        parser.error("Specify OVMF --code and --vars")
+    image = (BUILD / "monitor.efi").read_bytes()
+    disk = disk_image(image)
+    print(subprocess.check_output([qemu, "--version"], text=True).splitlines()[0])
+    for label, data in (("EFI", image), ("disk", disk), ("OVMF", code.read_bytes()),
+                        ("vars", variables.read_bytes())):
+        print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
+    base = qemu, resources, code, variables, disk
+    with guest(*base) as port:
+        if not args.test:
+            return interactive(port)
+        from check_guest import check
+        check(port, BUILD / "handoff.txt")
+    print("\nExtra PCI device, same disk")
+    with guest(*base, extra=("-device", "qemu-xhci,addr=0x3")) as port:
+        transcript, _ = port.proc.communicate(timeout=30)
+        if (port.proc.returncode or BANNER in transcript or b"\r\n*" in transcript
+                or not transcript.endswith(b"\r\nSTOP  unsupported PCI device\r\n")):
+            raise RuntimeError(f"Expected safe refusal, got {transcript[-256:]!r}")
+        print("STOP  unsupported PCI device, guest reset")
+    print("Stage 0 serial checks passed")
+
+
+if __name__ == "__main__":
+    main()
