@@ -403,24 +403,32 @@ static void result(struct process_result event) {
     text("\r\n");
 }
 
-static buffer_id borrowed, destination;
+static buffer_id borrowed;
+static struct program_outputs destinations;
+
+static void finish_writer(buffer_id id, const struct process_result *event, const char *message) {
+    if (!id) return;
+    if (event->outcome == REFUSED) {
+        // No instruction ran. Return even the second reservation to EMPTY.
+        if (!buffer_cancel_begin(id)) stop("program output rollback");
+        return;
+    }
+    bool success = event->outcome == EXITED && !event->rax && !event->output_failed;
+    if (!buffer_finish(id, success)) text(message);
+}
 
 static void release_program(struct process_result event) {
-    // Process has stopped using the stream. A refused launch never
-    // started a producer, so the destination must still be EMPTY.
-    if (destination) {
-        if (event.outcome == REFUSED) {
-            if (!buffer_cancel_begin(destination)) stop("program output rollback");
-        } else if (!buffer_finish(destination, event.outcome == EXITED && !event.rax && !event.output_failed)) {
-            text("Output incomplete\r\n");
-        }
-        destination = 0;
-    }
+    // Process has retired both grants. All writes must have succeeded
+    // before the operator can pass either result to another tool.
+    finish_writer(destinations.output, &event, "Output incomplete\r\n");
+    finish_writer(destinations.diagnostics, &event, "Diagnostics incomplete\r\n");
+    destinations = (struct program_outputs){};
     if (!buffer_pin(borrowed, false)) stop("program buffer lifetime");
     borrowed = 0;
 }
 
-static void run(const struct machine *state, const char *name, const char *output) {
+static void run(const struct machine *state, const char *name,
+                const char *output, const char *diagnostics) {
     struct program_image image = {0};
     struct process_result saved;
     if (name) {
@@ -435,13 +443,16 @@ static void run(const struct machine *state, const char *name, const char *outpu
         }
         if (output) {
             buffer_id target = buffer_find(output);
-            error = buffer_begin(target, 0);
+            buffer_id log = diagnostics ? buffer_find(diagnostics) : 0;
+            // A supplied but unknown log is an error, never an implicit
+            // downgrade to output alone. Both names resolve before use.
+            error = diagnostics ? buffer_begin_pair(target, log) : buffer_begin(target, 0);
             if (error) {
                 if (!buffer_pin(id, false)) stop("program pin rollback");
                 text("RUN refused "); text(error); text("\r\n");
                 return;
             }
-            destination = target;
+            destinations = (struct program_outputs){target, log};
         }
         borrowed = id;
     } else {
@@ -454,7 +465,7 @@ static void run(const struct machine *state, const char *name, const char *outpu
     text("Running\r\n");
     terminal_present(&display, "", 0);
     struct process_result event = name
-        ? process_run(state, image.code, image.length, image.entry, destination)
+        ? process_run(state, image.code, image.length, image.entry, destinations)
         : process_continue(state);
     if (event.outcome == SUSPENDED) {
         // BREAK is global, even when a local command initiated the run.
@@ -510,13 +521,16 @@ static void storage(const struct machine *state, const struct handoff *boot,
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
     char *line = editor->data;
-    // Split the private line in place. Only RUN accepts a fourth token.
+    // Split the private line in place. Only RUN accepts stream arguments.
     // Reject extra input before dispatch so a malformed write has no effect.
-    char *word[4];
+    char *word[5];
     unsigned count = 0;
     while (*line) {
         if (*line == ' ') { ++line; continue; }
-        if (count == 4 || (count == 3 && !equal(word[0], "RUN"))) { text("Too many arguments\r\n"); return; }
+        if (count == 5 || (count == 3 && !equal(word[0], "RUN"))) {
+            text("Too many arguments\r\n");
+            return;
+        }
         word[count++] = line;
         while (*line && *line != ' ') ++line;
         if (*line) *line++ = 0;
@@ -530,7 +544,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
-             "RUN name [- output]  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
+             "RUN name [- output [log]]  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "USER"))
@@ -568,10 +582,10 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);
-    else if (count == 2 && equal(op, "RUN")) run(state, word[1], NULL);
-    else if (count == 4 && equal(op, "RUN") && equal(word[2], "-"))
-        run(state, word[1], word[3]);
-    else if (count == 1 && equal(op, "CONT")) run(state, NULL, NULL);
+    else if (count == 2 && equal(op, "RUN")) run(state, word[1], NULL, NULL);
+    else if ((count == 4 || count == 5) && equal(op, "RUN") && equal(word[2], "-"))
+        run(state, word[1], word[3], count == 5 ? word[4] : NULL);
+    else if (count == 1 && equal(op, "CONT")) run(state, NULL, NULL, NULL);
     else if (count == 1 && equal(op, "ABORT")) {
         if (!process_abort()) { text("No suspended process\r\n"); return; }
         release_program((struct process_result){.outcome = FAULTED});

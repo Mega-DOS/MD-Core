@@ -177,13 +177,35 @@ const char *buffer_export(buffer_id id, bool diagnostic, size_t *length) {
     return NULL;
 }
 
-const char *buffer_begin(buffer_id id, size_t required) {
-    struct slot *s = resolve(id);
+static const char *can_begin(const struct slot *s, size_t required) {
     if (!s) return "No such buffer";
     if (s->info.state != EMPTY) return "Buffer is not empty";
     if (required > s->info.capacity) return "Exceeds buffer capacity";
+    return NULL;
+}
+
+static void begin(struct slot *s, size_t required) {
     s->required = required;
     s->info.state = IN_USE;
+}
+
+const char *buffer_begin(buffer_id id, size_t required) {
+    struct slot *s = resolve(id);
+    const char *error = can_begin(s, required);
+    if (!error) begin(s, required);
+    return error;
+}
+
+const char *buffer_begin_pair(buffer_id output, buffer_id diagnostics) {
+    // The Monitor is the sole owner. No other command can change a
+    // validated slot between this check and starting the two producers.
+    struct slot *data = resolve(output), *log = resolve(diagnostics);
+    const char *error = can_begin(data, 0);
+    if (!error) error = can_begin(log, 0);
+    if (error) return error;
+    if (data == log) return "Output and diagnostics must differ";
+    begin(data, 0);
+    begin(log, 0);
     return NULL;
 }
 

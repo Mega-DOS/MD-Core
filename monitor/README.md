@@ -28,6 +28,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
 | `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |
 | `REGS` | Inspect the suspended program or sample the running monitor. |
+| `RUN name - output log` | Give the program separate [output and diagnostic buffers](docs/program.md#keeping-diagnostics-separate). Both must be empty. |
 | `RUN name - output` | Grant the uploaded program write access to an empty [output buffer](docs/program.md#writing-a-byte). |
 | `RUN name` | [Launch an uploaded executable](#run-an-uploaded-program) in ring 3. |
 | `CONT`, `ABORT` | Resume a safe suspended program or terminate it and release its resources. |

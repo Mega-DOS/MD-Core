@@ -123,6 +123,19 @@ admin mapping during the fault fixture. After each launch,
 [QMP](../check_driver_dma.py) checks the registers and VT-d root. A
 successful relaunch alone would miss stale permissions.
 
+## How to check program diagnostics
+
+`make native` runs the [MIX walkthrough](../../monitor/docs/program.md#keeping-diagnostics-separate)
+on the disposable guest. The [program checks](../check_program_image.py)
+compare the two exported files byte for byte and save the verified console
+in `.build/diagnostics.png`. A short writer in either position exercises
+`DUMP`. A separate producer ignores a failed diagnostic write and exits zero.
+
+To inspect the grants while the program is still running, the checks
+use a loop with the same launch arguments. QMP reads RDX and the launch
+page through the active page tables, including unused slots after reuse.
+The checks interrupt that loop with BREAK and release it with ABORT.
+
 ## How to check native reads
 
 `make native` runs a negative boot without NX and a VGA boot with process

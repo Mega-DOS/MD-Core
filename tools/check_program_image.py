@@ -89,13 +89,97 @@ def check_output(port):
     print("Output HELLO wrote exactly 16 bytes through its grant")
 
 
+def check_diagnostics(port, directory):
+    """Use the same uploaded producer for complete, short and absent streams."""
+    from artifacts import export
+    from check_buffers import examination
+    from check_guest import require
+    from check_screen import compare
+    from program import executable, mix
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    def command(line, expected="OK"):
+        reply = port.line(line.encode()).decode()
+        require(reply == expected + "\r\n*", f"{line} returned {reply!r}")
+        return line + "\r\n" + reply
+
+    def check_file(name, expected, incomplete=False):
+        with TemporaryDirectory() as tmp:
+            path, size = export(port, name, Path(tmp) / name, diagnostic=incomplete)
+            require(size == len(expected) and path.read_bytes() == expected,
+                    f"Wrong bytes in {name}")
+
+    command("CREATE MIX 4K")
+    upload(port, "MIX", executable(mix()))
+    command("CREATE BIN 3")
+    command("CREATE LOG 5")
+    before = port.line(b"BUFFERS")
+    for args in ("BIN bin", "BIN MISSING", "BIN MIX", "MIX LOG"):
+        reply = port.line(f"RUN MIX - {args}".encode())
+        require(reply.startswith(b"RUN refused "), f"Bad pair {args}: {reply!r}")
+        require(port.line(b"BUFFERS") == before, "Refusal consumed a reservation")
+
+    binary, log = b"\x00\x80\xff", b"Run\r\n"
+    # The last refusal left this inventory on screen. Check the new
+    # lengths and compare the pixels, including the entire RUN reply.
+    transcript = "*BUFFERS\r\n" + before.decode()
+    transcript += command("RUN MIX - BIN LOG", "Running\r\nUser CS 33  exit 0")
+    after = port.line(b"BUFFERS").decode()
+    for name, size in (("BIN", 3), ("LOG", 5)):
+        require(f"{name:16}{size:10}{size:10}  COMPLETE\r\n" in after, f"Wrong {name} size")
+    transcript += "BUFFERS\r\n" + after
+    transcript += command("EXAM BIN 0", examination(0, binary))
+    transcript += command("EXAM LOG 0", examination(0, log))
+    compare(port, directory / "diagnostics.png", transcript)
+    check_file("BIN", binary)
+    check_file("LOG", log)
+
+    # The producer attempts every write. A full destination must not
+    # swallow the explanation, nor can a short log spill into the file.
+    for capacity, log_capacity in ((3, 1), (1, 5)):
+        command("DROP BIN")
+        command("DROP LOG")
+        command(f"CREATE BIN {capacity}")
+        command(f"CREATE LOG {log_capacity}")
+        command("RUN MIX - BIN LOG", "Running\r\nOutput incomplete\r\n"
+                "Diagnostics incomplete\r\nUser CS 33  exit 1")
+        for name in ("BIN", "LOG"):
+            command("SAVE " + name, "Incomplete output. Use DUMP")
+        check_file("BIN", binary[:capacity], True)
+        check_file("LOG", log[:log_capacity], True)
+
+    command("DROP BIN")
+    command("DROP LOG")
+    command("CREATE BIN 3")
+    command("RUN MIX - BIN", "Running\r\nOutput incomplete\r\nUser CS 33  exit 1")
+    check_file("BIN", b"", True)
+    command("DROP BIN")
+    command("DROP MIX")
+
+    # A producer may ignore a short write. Load the diagnostics handle
+    # from MDLP+68, attempt 'A' and 'B', then XOR EAX,EAX before exit.
+    command("CREATE IGNORE 4K")
+    upload(port, "IGNORE", executable(bytes.fromhex(
+        "8b4944 b801000000 ba41000000 cd81 b801000000 ba42000000 cd81 31c0 cd80")))
+    command("CREATE BIN 3")
+    command("CREATE LOG 1")
+    command("RUN IGNORE - BIN LOG", "Running\r\nOutput incomplete\r\n"
+            "Diagnostics incomplete\r\nUser CS 33  exit 0")
+    check_file("LOG", b"A", True)
+    check_file("BIN", b"", True)
+    for name in ("BIN", "LOG", "IGNORE"):
+        command("DROP " + name)
+    print("Streams separate binary output and diagnostics, exact fits and both short writes")
+
+
 def check_control(port):
     import re
     import time
     from program import SPIN, executable
     from check_guest import physical, require
 
-    def interrupt(line, output=False):
+    def interrupt(line, writers=0):
         port.write(line + b"\r\n")
         port.expect(b"Running\r\n")
         # Let several timer slices pass before sampling the selectors.
@@ -119,10 +203,15 @@ def check_control(port):
         require([i for i, v in enumerate(entries) if v] == [1, 3, 5], "Stray user page")
         require([v & ((1 << 63) | 7) for v in (entries[1], entries[3], entries[5])]
                 == [5, (1 << 63) | 5, (1 << 63) | 7], "User permissions")
-        expected = [0x00300001504c444d, 64 if output else 48, 12288, 12288, int(output), 0]
-        if output:
+        length = 48 + 16 * writers
+        require(int(re.search(r"RDX=([0-9a-f]+)", registers)[1], 16) == length, "Bad MDLP length")
+        expected = [0x00300001504c444d, length, 12288, 12288, writers, 0]
+        for role, handle in ((2, 11), (3, 12))[:writers]:
             # Two little-endian pairs of u32 values: role/handle and rights/view.
-            expected += [(11 << 32) | 2, (0x00080100 << 32) | 2]
+            expected += [(handle << 32) | role, (0x00080100 << 32) | 2]
+        # Also inspect the unused slots. A new run must not inherit
+        # the previous writer's handle in the readable page padding.
+        expected.extend([0] * (10 - len(expected)))
         launch = physical(port, entries[3] & 0xffffffffff000, count=len(expected))
         require(launch == expected, f"Bad launch page: {launch!r}")
         port.write(b"\x00")  # ordinary data cannot request a stop
@@ -156,10 +245,18 @@ def check_control(port):
     require(port.line(b"BUFFERS") == saved, "Process lifetime changed inventory")
     require(port.line(b"RUN DONE").endswith(b"exit 42\r\n*"), "Relaunch failed")
     require(port.line(b"CREATE PARKED 4K") == b"OK\r\n*", "Create parked destination")
-    interrupt(b"RUN LOOP - PARKED", output=True)
+    interrupt(b"RUN LOOP - PARKED", writers=1)
     require(port.line(b"DROP PARKED") == b"Buffer in use\r\n*", "Dropped live output")
     require(port.line(b"ABORT") == b"Output incomplete\r\nAborted\r\n*", "Abort output")
     require(port.line(b"DROP PARKED") == b"OK\r\n*", "Output still pinned")
+    require(port.line(b"CREATE PAIR 4K") == b"OK\r\n*", "Create output")
+    require(port.line(b"CREATE NOTES 4K") == b"OK\r\n*", "Create diagnostics")
+    interrupt(b"RUN LOOP - PAIR NOTES", writers=2)
+    require(port.line(b"DROP NOTES") == b"Buffer in use\r\n*", "Dropped live diagnostics")
+    require(port.line(b"ABORT") == b"Output incomplete\r\nDiagnostics incomplete\r\nAborted\r\n*",
+            "Abort two streams")
+    for name in (b"PAIR", b"NOTES"):
+        require(port.line(b"DROP " + name) == b"OK\r\n*", "Writer still pinned")
     print(f"RUN    observed ring 3, BREAK / CONT counter {first} -> {second}, ABORT and relaunch")
 
 

@@ -20,8 +20,12 @@ alignas(PAGE) static union {
     uint8_t bytes[PAGE];
 } report;
 static_assert(sizeof report == PAGE);
-// A5 MDLP launch header. The reserved fields, grant and argument
-// counts and the rest of the page start at zero. Three user pages.
+// A5 places a 16-byte entry for each live grant after its 48-byte
+// header. Keep the rest of this user-readable page free of kernel data.
+struct stream_grant {
+    uint32_t role, handle, rights, flags;
+};
+static_assert(sizeof(struct stream_grant) == 16);
 struct launch {
     uint32_t magic;
     uint16_t version, header;
@@ -29,20 +33,13 @@ struct launch {
     uint64_t minimum, maximum;
     uint32_t grants, arguments;
     uint64_t reserved;
-    struct { uint32_t role, handle, rights, flags; } stream;
-    uint8_t padding[PAGE - 64];
+    struct stream_grant stream[2];
+    uint8_t padding[PAGE - 80];
 };
 static_assert(offsetof(struct launch, stream) == 48);
-// The record describes authority. Only this private binding identifies
-// the Monitor reservation. No buffer ID or address crosses into ring 3.
-static buffer_id output_buffer;
-static bool output_failed;
-enum { OUTPUT_HANDLE = 11 };
-alignas(PAGE) static const struct launch output_record = {
-    0x504c444d, 1, 48, 64, 0, 3 * PAGE, 3 * PAGE, 1, 0, 0,
-    {2, OUTPUT_HANDLE, 2, 0x00080100}, {}
-};
-alignas(PAGE) static const struct launch record =
+// The kernel fills this page before launch. HAL maps it read-only to
+// ring 3. Reuse the same page across BREAK and CONT, including its length.
+alignas(PAGE) static struct launch record =
     {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}, {}};
 // Both driver modes own the private report page. Identify adds three
 // DMA pages. Only READ adds a submission and completion queue for I/O.
@@ -55,6 +52,36 @@ static_assert(sizeof record == PAGE);
 static void clear(void *p, size_t size) {
     volatile uint8_t *bytes = p;
     while (size--) *bytes++ = 0;
+}
+
+// Only these private bindings identify the reservations. The program
+// selects a handle on every call and cannot redirect it by naming a role.
+static struct program_outputs writers;
+static bool output_failed;
+enum { OUTPUT_HANDLE = 11, DIAGNOSTIC_HANDLE = 12, WRITABLE_VIEW = 0x00080100 };
+
+static void bind_outputs(struct program_outputs outputs) {
+    writers = outputs;
+    if (outputs.output)
+        record.stream[record.grants++] = (struct stream_grant){2, OUTPUT_HANDLE, 2, WRITABLE_VIEW};
+    if (outputs.diagnostics)
+        record.stream[record.grants++] = (struct stream_grant){3, DIAGNOSTIC_HANDLE, 2, WRITABLE_VIEW};
+    record.length = record.header + record.grants * sizeof(struct stream_grant);
+    user_cpu.rdx = record.length;
+}
+
+static bool write_byte(void) {
+    // Compare the whole register before narrowing any value. A failed
+    // writer stays closed, but the other can still report what happened.
+    buffer_id *target;
+    if (user_cpu.rcx == OUTPUT_HANDLE) target = &writers.output;
+    else if (user_cpu.rcx == DIAGNOSTIC_HANDLE) target = &writers.diagnostics;
+    else return false;
+    if (!*target) return false;
+    if (user_cpu.rax == 1 && user_cpu.rdx <= 255 && buffer_append(*target, user_cpu.rdx))
+        return true;
+    *target = 0;
+    return false;
 }
 
 static bool progressed(uint64_t last) {
@@ -125,7 +152,11 @@ static void reclaim(void) {
     // A returned result already contains its own register values. Erase
     // the retained control frame before this slot can be reused.
     stopped = false;
-    output_buffer = 0;
+    writers = (struct program_outputs){};
+    // Even a bare RUN can read all 4096 mapped bytes, including padding.
+    clear(record.stream, sizeof record.stream);
+    record.grants = 0;
+    record.length = record.header;
     output_failed = false;
     clear(user_code, PAGE);
     clear(stack, PAGE);
@@ -145,7 +176,7 @@ bool process_abort(void) {
 // Built-in tests are bounded and return a terminal result to the prompt.
 enum run_kind { UPLOADED, BUILTIN, TIMER_TEST };
 static struct process_result execute(const struct machine *state, enum run_kind kind) {
-    user_map(state, output_buffer ? &output_record : &record, (uintptr_t)stack);
+    user_map(state, &record, (uintptr_t)stack);
     uint64_t last = 0;
     for (;;) {
         user_slice();
@@ -153,10 +184,9 @@ static struct process_result execute(const struct machine *state, enum run_kind 
             // INT 81h passes one byte in a register. No user pointer is
             // followed. Complete the operation once before parking at
             // the next instruction, even when BREAK arrived mid-call.
-            bool allowed = output_buffer && user_cpu.rcx == OUTPUT_HANDLE
-                && user_cpu.rax == 1 && user_cpu.rdx <= 255;
-            if (output_failed || !allowed || !buffer_append(output_buffer, user_cpu.rdx)) output_failed = true;
-            user_cpu.rax = output_failed ? 1 : 0;
+            bool written = write_byte();
+            if (!written) output_failed = true;
+            user_cpu.rax = written ? 0 : 1;
             // Each entry restarts the one-shot timer. Poll BREAK here
             // too, or a tight loop of calls could postpone it forever.
         } else if (user_cpu.vector != USER_TIMER) break;
@@ -189,8 +219,9 @@ static struct process_result execute(const struct machine *state, enum run_kind 
 }
 
 struct process_result process_run(const struct machine *state, const uint8_t *code,
-                                  size_t length, unsigned entry, uint64_t output) {
-    if (stopped || !user_ready(state) || !code || !length || length > PAGE || entry >= length)
+                                  size_t length, unsigned entry, struct program_outputs outputs) {
+    if (stopped || !user_ready(state) || !code || !length || length > PAGE || entry >= length
+        || (outputs.diagnostics && (!outputs.output || outputs.output == outputs.diagnostics)))
         return (struct process_result){.outcome = REFUSED};
     // Only a validated image reaches this point. The Monitor's staging
     // page remains its own, while Process owns the executable copy.
@@ -198,8 +229,7 @@ struct process_result process_run(const struct machine *state, const uint8_t *co
     volatile uint8_t *page = user_code;
     for (size_t i = 0; i < length; ++i) page[i] = code[i];
     prepare(entry);
-    output_buffer = output;
-    if (output) user_cpu.rdx = output_record.length;
+    bind_outputs(outputs);
     return execute(state, UPLOADED);
 }
 

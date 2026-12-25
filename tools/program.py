@@ -25,6 +25,27 @@ def hello():
     return bytes(code) + bytes.fromhex("cd80")
 
 
+def mix():
+    """Interleave binary output and a short diagnostic in a two-grant launch."""
+    # This example expects the Stage 0 output, diagnostics pair. Start
+    # with EAX=1 and exit before reading either handle if RDX is short.
+    # CMP EDX,80 / JAE past INT 80h. Preserve each handle in its own
+    # register (ESI and EDI) before the first write reuses RCX and RDX.
+    code = bytearray.fromhex("b801000000 83fa50 7302 cd80 8b7134 8b7944 31db")
+    output = bytes.fromhex("8bce")       # MOV ECX,ESI
+    diagnostics = bytes.fromhex("8bcf")  # MOV ECX,EDI
+    for handle, byte in ((output, 0), (diagnostics, ord("R")),
+                         (output, 0x80), (diagnostics, ord("u")),
+                         (output, 0xff), (diagnostics, ord("n")),
+                         (diagnostics, 13), (diagnostics, 10)):
+        # Select the handle, MOV EAX,1 (write), MOV EDX,byte, INT 81h.
+        # OR EBX,EAX remembers any failure while the other stream can
+        # still make progress. Return the combined status via INT 80h.
+        code.extend(handle + bytes.fromhex("b801000000 ba") + struct.pack("<I", byte))
+        code.extend(bytes.fromhex("cd81 09c3"))
+    return bytes(code) + bytes.fromhex("89d8 cd80")
+
+
 def executable(code):
     """Wrap x86-64 code bytes in the exact one-section monitor PE subset."""
     if not code or len(code) > 4096:
@@ -59,7 +80,8 @@ def main():
     parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
-    for name, payload in (("SPIN.EXE", SPIN), ("EXIT.EXE", EXIT), ("HELLO.EXE", hello())):
+    for name, payload in (("SPIN.EXE", SPIN), ("EXIT.EXE", EXIT), ("HELLO.EXE", hello()),
+                          ("MIX.EXE", mix())):
         path = args.directory / name
         path.write_bytes(executable(payload))
         print(f"Wrote {path} ({len(payload)} code bytes, 1024 image bytes)")

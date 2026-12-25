@@ -441,7 +441,8 @@ def main():
 
 def check_native(base, vga):
     from check_process import check_process, check_no_nx, check_timer
-    from check_program_image import check_program_image, check_exit, check_control, check_unsafe, check_output
+    from check_program_image import (check_program_image, check_exit, check_control,
+                                     check_unsafe, check_output, check_diagnostics)
     from check_storage import check_driver, check_read, check_mismatch
     with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
         check_no_nx(port)
@@ -451,6 +452,7 @@ def check_native(base, vga):
         check_program_image(port)
         check_exit(port)
         check_output(port)
+        check_diagnostics(port, BUILD)
         check_control(port)
         check_unsafe(port)
         check_driver(port)

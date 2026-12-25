@@ -21,7 +21,8 @@ struct process_result {
     uint64_t vector, error;
     uintptr_t fault_address;
     unsigned ticks;
-    bool resumable, output_failed;
+    bool resumable;
+    bool output_failed; // Any rejected write, even when a later call succeeded.
     const struct nvme_report *data;
 };
 
@@ -29,8 +30,14 @@ struct process_result {
 bool process_snapshot(const struct machine *state, struct process_result *out);
 bool process_abort(void);
 struct process_result process_continue(const struct machine *state);
-// Zero means no output. The Monitor holds the reservation through suspension.
+
+// The Monitor holds these reservations through suspension. Zero means
+// absent. These IDs stay in the kernel. MDLP carries local handles only.
+struct program_outputs {
+    uint64_t output, diagnostics;
+};
+
 struct process_result process_run(const struct machine *state, const uint8_t *code,
-                                  size_t length, unsigned entry, uint64_t output);
+                                  size_t length, unsigned entry, struct program_outputs outputs);
 struct process_result process_test(const struct machine *state, enum fixture test, uintptr_t scratch);
 struct process_result process_driver(const struct machine *state, enum nvme_operation mode, uint64_t lba);

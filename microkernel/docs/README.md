@@ -33,11 +33,18 @@ its own code page. The [HAL](../../hal/docs/user.md) maps the page read-only
 and executable before entering ring 3. The live CPU frame and code page are
 private to HAL and Process.
 
-A stream call also returns here. For [an output launch](../../monitor/docs/program.md#writing-a-byte),
-Process checks the live handle before appending a byte to the Monitor's
-reservation. The user sees the handle alone. Process keeps the binding and
-any write failure across BREAK, then retires both before the Monitor finishes
-the output. A failed write remains visible even if the program exits zero.
+For [a launch with diagnostics](../../monitor/docs/program.md#keeping-diagnostics-separate),
+`bind_outputs` adds two write grants to the read-only launch record.
+The private `writers` structure relates each handle to a Monitor buffer.
+When `int 81h` returns control to Process, `write_byte` selects the matching
+live writer. The program cannot choose a reservation by name or address.
+
+Two facts matter after a write. RAX reports this call's result, so a
+diagnostic can still succeed after an output failure. The Process result
+remembers whether **any** write failed, so a later successful call cannot
+publish a partial artifact. BREAK preserves both bindings and that failure
+state. On exit or ABORT, Process clears the bindings and grant slots before
+the Monitor finishes either buffer.
 
 A timer, exit or fault returns to Process first. Process copies selected
 registers and fault facts into a value result, then clears the private frame
