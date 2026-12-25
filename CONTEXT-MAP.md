@@ -19,6 +19,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit and enter](boot/efi.S) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |
 | Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
+| How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |
 | What happens when I type `HELP`? | [Monitor](monitor/docs/README.md) | [monitor and command](monitor/monitor.c) → [put_byte](monitor/stream.c) → [serial_write](hal/serial.c) |
 
 The kernel calls the HAL several times. Keep [start.c](microkernel/start.c)
@@ -31,6 +32,7 @@ open beside the HAL source so you can always get back to the next step.
 | No EFI file | [Build and stack checks](tools/docs/README.md#why-a-build-can-stop-before-linking) |
 | Firmware output, no native banner | [The last two firmware calls](boot/docs/README.md#the-last-two-firmware-calls) |
 | A native `STOP` message | [Startup checks](microkernel/docs/README.md#where-startup-can-stop) |
+| COM1 works but the screen is blank | [Display fixture](tools/docs/README.md#how-to-check-the-display) and [video mapping](hal/docs/README.md#which-video-pages-are-safe) |
 | Banner appears, input stalls | [The sleeping CPU](hal/docs/README.md#how-a-byte-wakes-the-cpu) |
 | A command reaches the prompt but produces the wrong answer | [Command processing](monitor/docs/README.md) and [guest checks](tools/check_guest.py) |
 

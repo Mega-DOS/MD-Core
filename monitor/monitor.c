@@ -7,15 +7,32 @@
 
 #include "monitor.h"
 #include "stream.h"
+#include "font.h"
 
 // Static storage starts zeroed. A null data pointer selects COM1.
 // The separate scratch page is the only RAM that PEEK and POKE expose.
 static struct stream console;
+static struct terminal display;
 alignas(PAGE) static uint8_t scratch[PAGE];
 static const char hex[] = "0123456789ABCDEF";
 
+// Fan out only human-readable output. Raw streams (including future
+// artifact frames) know nothing about this terminal or its cursor.
+static void character(uint8_t byte) {
+    terminal_put(&display, byte, false);
+    put_byte(&console, byte);
+}
+
 static void text(const char *s) {
-    while (*s) put_byte(&console, *s++);
+    while (*s) character(*s++);
+}
+
+static void prompt(void) {
+    terminal_put(&display, '*', true);
+    // Publish the screen before COM1 signals readiness. A host that sees
+    // the star can capture the completed reply without a timing guess.
+    terminal_present(&display);
+    put_byte(&console, '*');
 }
 
 static void number(uint64_t value, unsigned base) {
@@ -27,13 +44,13 @@ static void number(uint64_t value, unsigned base) {
         digits[n++] = hex[value % base];
         value /= base;
     } while (value);
-    while (n) put_byte(&console, digits[--n]);
+    while (n) character(digits[--n]);
 }
 
 static void bytes(const uint8_t *p, size_t count) {
     for (size_t i = 0; i < count; ++i) {
-        put_byte(&console, hex[p[i] >> 4]);
-        put_byte(&console, hex[p[i] & 15]);
+        character(hex[p[i] >> 4]);
+        character(hex[p[i] & 15]);
     }
     text("\r\n");
 }
@@ -168,9 +185,11 @@ static void command(char *line, const struct handoff *boot, const struct machine
 }
 
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state) {
+    terminal_init(&display, &state->screen, &monitor_font, 0xe0efff, 0x52f7cb, 0x000000);
     text("\r\nMEGA-DOS MACHINE MONITOR 0.1  x86-64  ");
     number(state->free_pages * 4, 10);
-    text(" KiB conventional\r\n4 KiB scratch  COM1  BREAK armed\r\n*");
+    text(" KiB conventional\r\n4 KiB scratch  COM1  BREAK armed\r\n");
+    prompt();
     char line[80];
     unsigned used = 0;
     bool invalid = false, cr = false;
@@ -184,12 +203,18 @@ static void command(char *line, const struct handoff *boot, const struct machine
         // Negative events cancel a partial line. A literal NUL follows
         // the invalid byte path and cannot terminate a C string early.
         if (byte < 0) {
-            text(byte == SERIAL_BREAK ? "BREAK\r\n*" : "Serial error\r\n*");
+            text(byte == SERIAL_BREAK ? "BREAK\r\n" : "Serial error\r\n");
         } else if (cr || byte == '\n') {
             line[used] = 0;
             if (invalid) text("Invalid command line\r\n");
-            else command(line, boot, state);
-            text("*");
+            else {
+                // The host already echoes typing. Show only the finished,
+                // edited command locally before command splits it in place.
+                for (unsigned i = 0; i < used; ++i) terminal_put(&display, line[i], true);
+                terminal_put(&display, '\r', false);
+                terminal_put(&display, '\n', false);
+                command(line, boot, state);
+            }
         } else {
             if (byte == 8 || byte == 127) {
                 if (used) --used;
@@ -202,6 +227,7 @@ static void command(char *line, const struct handoff *boot, const struct machine
             }
             continue;
         }
+        prompt();
         used = 0;
         invalid = false;
     }

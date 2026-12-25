@@ -31,7 +31,11 @@ Scratch is volatile. BREAK at the prompt discards a partial command.
 `RUN` reports the missing process isolation and preemption. Supervised execution,
 general memory access and artifact transfers remain future work.
 
-Next, send monitor text to both serial and a local display. Keep binary artifact transfers on the serial stream alone. Reuse the same freestanding text renderer in the later console service. Local keyboard input follows separately.
+With `make display`, look at `.build/live.png` after each prompt. The
+[framebuffer console](../display/docs/README.md) shows the accepted command
+line in mint and the reply in white. It draws the edited line on submission.
+Raw stream writes bypass the display. Input still comes from COM1.
+[Local keyboard input](https://github.com/Mega-DOS/MD-Core/issues/2) follows separately.
 
 ## Who can enter
 

@@ -67,7 +67,7 @@ static void account(const struct handoff *boot, struct machine *state) {
     serial_init();
     install_exceptions();
     if (bytes != sizeof *boot || boot->length != bytes || boot->magic != STAGE0
-        || boot->version != 1 || boot->armed != ARMED) stop("unarmed or invalid handoff");
+        || boot->version != HANDOFF_VERSION || boot->armed != ARMED) stop("unarmed or invalid handoff");
     account(boot, &state);
 
     // The controller registers are reachable through the inherited map.

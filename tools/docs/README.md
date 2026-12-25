@@ -86,6 +86,31 @@ example, `:break` travels over QMP and the guest's reply comes back on
 COM1. The [guest tests](../check_guest.py) use the same separation to
 compare a reported memory edit with a direct read of guest RAM.
 
+## How to check the display
+
+Run `make display` to attach the standard VGA device in slot 2.
+[The runner](../q35.py) reads COM1 until the native prompt, then
+[`capture`](../screen.py) asks QEMU for a screen dump on the private
+socket. It saves the RGB pixels as `.build/live.png` at every prompt.
+Reopen the image after a command if your viewer caches it. The emulator
+stays headless. `make run` keeps the original serial-only fixture.
+
+`make test` boots the same disk four ways. The serial boot still takes
+a deliberate NMI. An unexpected USB controller still stops startup.
+The third boot adds 16 MiB VGA. The fourth gives the same adapter an
+unsupported 8 MiB window. In both VGA boots the
+[page-table walk](../check_guest.py) gets the device address from QEMU
+and checks exactly which pages the CPU can reach.
+
+On the supported boot, [check_screen.py](../check_screen.py) reconstructs
+the text from the serial replies plus the submitted commands. It uses
+the same glyph definitions and independently computes positions, colors,
+scrolling and the cursor. Every RGB pixel must match at the initial prompt,
+before `MAP`, after it scrolls and after another `HELP`. The test saves all
+four captures in `.build/` and checks the [first lit dot](../../display/docs/README.md#how-do-you-draw-a-star)
+directly in video memory. These checks target the pinned firmware's
+1280 × 800 mode.
+
 [The documentation test](../test_docs.py) follows local links and checks
 heading fragments as part of `make test`. Run it alone with
 `python3 -B tools/test_docs.py` when editing the reading guides.

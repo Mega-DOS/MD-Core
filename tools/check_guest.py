@@ -26,7 +26,7 @@ def physical(port, address, kind="g", count=1):
     return values
 
 
-def inspect(port, base, pages, scratch):
+def inspect(port, base, pages, scratch, video_bytes=None):
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
     require("CPL=0" in regs, "monitor must be privileged")
@@ -34,6 +34,22 @@ def inspect(port, base, pages, scratch):
     require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
     ram = set(range(base, base + pages * 4096, 4096))
     mmio = {0xfec00000, 0xfee00000}
+    tree = port.hmp("info mtree")
+
+    def region(name):
+        hits = set(re.findall(r"^\s*([0-9a-f]+)-[0-9a-f]+ .*: " + re.escape(name) + r"\s*$",
+                              tree, re.M))
+        require(len(hits) == 1, f"Ambiguous or missing {name}")
+        return int(hits.pop(), 16)
+
+    # None means there is no card. Zero means a real card that the HAL
+    # must leave unmapped. Get its address from QEMU independently of EFI.
+    if video_bytes is not None:
+        video = region("vga.vram")
+        vga_command, = physical(port, region("pcie-mmcfg-mmio") + (2 << 15) + 4, "h")
+        require(vga_command & 6 == 2, "VGA decoding or bus mastering")
+        mmio.update(range(video, video + video_bytes, 4096))
+        print(f"QMP    VGA at {video:X}, expected {video_bytes} mapped bytes, bus mastering off")
     # Start with the CPU's root, not the address reported by STATUS.
     # Each pending tuple carries a table frame, the next group of nine
     # address bits and the virtual prefix reconstructed so far.
@@ -55,6 +71,8 @@ def inspect(port, base, pages, scratch):
                 pending.append((frame, shift - 9, address))
                 continue
             require(address == frame and (frame in ram or frame in mmio), "Unexpected mapping")
+            if frame in mmio:
+                require(entry & 0x18 == 0x18, f"Device cache flags at {address:X}")
             mapped.add(frame)
             if entry & 2:
                 writable.add(frame)
@@ -67,13 +85,6 @@ def inspect(port, base, pages, scratch):
             and not writable & executable, "Incorrect mapping rights")
     print(f"QMP    ring 0, WP, NX, {len(tables)} tables, {len(guards)} guards, no W+X")
 
-    tree = port.hmp("info mtree")
-
-    def region(name):
-        hits = set(re.findall(r"^\s*([0-9a-f]+)-[0-9a-f]+ .*: " + name + r"\s*$", tree, re.M))
-        require(len(hits) == 1, f"Ambiguous or missing {name}")
-        return int(hits.pop(), 16)
-
     nvme = region("nvme-bar0")
     # Read the PCI command register through QEMU's configuration window.
     # The fixture puts NVMe at device 1, function 0. Eight functions per
@@ -85,11 +96,28 @@ def inspect(port, base, pages, scratch):
     print(f"QMP    NVMe CC={cc:X} CSTS={csts:X} PCI command={command:X}, bus mastering off")
 
 
-def check(port, output):
+def check_status(port, ready, status, video_bytes=None):
+    require(re.search(r"COM1 IRQs [1-9]\d*", status), "No serial IRQ")
+    free, pages, retained = map(int, re.search(
+        r"RAM pages 32768  conventional (\d+)  image (\d+)  retained (\d+)", status).groups())
+    require(free + pages + retained == 32768 and f"  {free*4} KiB" in ready, "RAM ledger")
+    base = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
+    lo, hi = (int(v, 16) for v in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
+    require(hi - lo == 4095, "Unexpected scratch size")
+    inspect(port, base, pages, lo, video_bytes)
+    return lo, hi
+
+
+def banner(port):
     ready = port.ready().decode()
     require(re.fullmatch(r"\r\nMEGA-DOS MACHINE MONITOR 0\.1  x86-64  [1-9]\d* KiB conventional"
                          r"\r\n4 KiB scratch  COM1  BREAK armed\r\n\*", ready), repr(ready))
     print(ready, f"  ({time.monotonic()-port.started:.3f} s from QEMU launch)")
+    return ready
+
+
+def check(port, output):
+    ready = banner(port)
 
     def exchange(command, expected=None):
         print("host   ", repr(command))
@@ -106,14 +134,7 @@ def check(port, output):
     exchange("TEST FAIL", "FAIL  expected test failure\r\n*")
     exchange("HELP", HELP)
     status = exchange("STATUS")
-    require(re.search(r"COM1 IRQs [1-9]\d*", status), "No serial IRQ")
-    free, pages, retained = map(int, re.search(
-        r"RAM pages 32768  conventional (\d+)  image (\d+)  retained (\d+)", status).groups())
-    require(free + pages + retained == 32768 and f"  {free*4} KiB" in ready, "RAM ledger")
-    base = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
-    lo, hi = (int(v, 16) for v in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
-    require(hi - lo == 4095, "Unexpected scratch size")
-    inspect(port, base, pages, lo)
+    lo, hi = check_status(port, ready, status)
     require(exchange("regs").startswith("Monitor  CS 8  RSP "), "Register access")
     boot = exchange("MAP")
     disk, device, file, header, *regions = boot[:-3].split("\r\n")

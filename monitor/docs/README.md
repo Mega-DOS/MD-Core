@@ -18,9 +18,20 @@ receives six bytes. You get one response. Here's where the extra byte goes.
    line feed without issuing a second prompt.
 3. `command` splits the line in place and checks the word count before
    acting. `HELP` is one word. `HELP EXTRA` cannot match that branch.
-4. `text` passes the reply one byte at a time to [`put_byte`](../stream.c).
-   The console stream has no memory store, so the HAL sends each byte
-   through COM1. The command loop prints the next `*`.
+4. `text` passes each reply byte to `character`. That function records
+   text for the optional [display](../../display/docs/README.md) and calls
+   [`put_byte`](../stream.c). The console stream has no memory store, so
+   the HAL sends the byte through COM1.
+5. `prompt` paints the changed cells and cursor before sending `*` on
+   COM1. The screen also shows the edited command, saved before the
+   parser split it. Sending that echo back over COM1 would duplicate
+   the host's own line editing.
+
+A raw byte stream can contain a carriage return, a star or an entire
+command by chance. Only the human-readable functions above call the
+renderer. `put_byte` itself can send any value without moving the cursor.
+The [host check](../../display/tests/test_display.c) exercises all 256
+values between two prompts in the real monitor loop.
 
 The [command list](../README.md#at-the-prompt) describes the operations you
 can try now. The host handles `:break` separately over the emulator's control

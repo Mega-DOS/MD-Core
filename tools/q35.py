@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from disk import disk_image
+from screen import capture, save_screen
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build"
@@ -143,9 +144,16 @@ def guest(qemu, resources, code, variables, disk, extra=()):
                             proc.kill()
 
 
-def interactive(port):
+def interactive(port, display=False):
+    def show(data):
+        if display:
+            save_screen(BUILD / "live.png", *capture(port))
+        print(data.decode(), end="", flush=True)
+
+    if display:
+        print(f"Guest screen at each prompt  {BUILD / 'live.png'}")
     print("Host controls  :break sends serial BREAK, :quit exits QEMU")
-    print(port.ready().decode(), end="", flush=True)
+    show(port.ready())
     try:
         while True:
             line = input()
@@ -155,14 +163,16 @@ def interactive(port):
                 print("Host expects up to 79 ASCII characters\n*", end="", flush=True)
                 continue
             reply = port.send_break() if line == ":break" else port.line(line.encode())
-            print(reply.decode(), end="", flush=True)
+            show(reply)
     except (EOFError, KeyboardInterrupt):
         print()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--test", action="store_true")
+    mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
     parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
@@ -180,9 +190,10 @@ def main():
                         ("vars", variables.read_bytes())):
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
     base = qemu, resources, code, variables, disk
-    with guest(*base) as port:
+    vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
+    with guest(*base, extra=vga if args.display else ()) as port:
         if not args.test:
-            return interactive(port)
+            return interactive(port, args.display)
         from check_guest import check
         check(port, BUILD / "handoff.txt")
     print("\nExtra PCI device, same disk")
@@ -192,7 +203,14 @@ def main():
                 or not transcript.endswith(b"\r\nSTOP  unsupported PCI device\r\n")):
             raise RuntimeError(f"Expected safe refusal, got {transcript[-256:]!r}")
         print("STOP  unsupported PCI device, guest reset")
-    print("Stage 0 serial checks passed")
+    from check_screen import check_screen
+    print("\nStandard VGA, same disk")
+    with guest(*base, extra=vga) as port:
+        check_screen(port, BUILD, supported=True)
+    print("\nUnsupported VGA window, same disk")
+    with guest(*base, extra=("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=8")) as port:
+        check_screen(port, BUILD, supported=False)
+    print("Stage 0 serial and framebuffer checks passed")
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ struct block_io { uint64_t revision; struct media *media; };
 // For EFI_STATUS, zero is success. This loader rejects other results
 // except where it explicitly handles an optional field or a retry.
 uint64_t firmware_locate(const struct guid *, uint8_t **, void **);
+uint64_t firmware_locate_protocol(const struct guid *, void *, void **);
 uint64_t firmware_read(struct block_io *, uint32_t, uint64_t, size_t, void *);
 uint64_t firmware_protocol(void *, const struct guid *, void **);
 uint64_t firmware_variable(const uint16_t *, const struct guid *, uint32_t *, uint64_t *, void *);
@@ -136,6 +137,43 @@ static bool boot_source(void *image, const struct system_table *system) {
     return info.file_bytes && info.rsdp && disk_source();
 }
 
+// GOP exposes three callable functions followed by a pointer to the
+// current mode. We need the mode already driving the screen. No mode
+// switches, firmware drawing calls or retained firmware pointers.
+struct graphics_info {
+    uint32_t version, width, height, format;
+    uint32_t masks[4];  // Even direct RGB and BGR modes reserve these slots.
+    uint32_t stride;    // Pixels per scan line, including any row padding.
+};
+struct graphics_mode {
+    uint32_t count, index;
+    const struct graphics_info *info;
+    size_t info_bytes;
+    uint64_t base, bytes;
+};
+struct graphics { uint64_t query, set, blt; const struct graphics_mode *mode; };
+static_assert(offsetof(struct graphics_info, stride) == 32);
+static_assert(offsetof(struct graphics_mode, base) == 24);
+static_assert(offsetof(struct graphics, mode) == 24);
+
+static void display_source(void) {
+    // The EFI_GRAPHICS_OUTPUT_PROTOCOL GUID selects the one optional
+    // display on this board. On failure leave the zero-initialized record
+    // alone. The serial console does not depend on a graphics driver.
+    static const struct guid gop = {0x4a3823dc9042a9de, 0x6a5180d0de7afb96};
+    void *interface = NULL;
+    if (firmware_locate_protocol(&gop, NULL, &interface) || !interface) return;
+    const struct graphics_mode *mode = ((const struct graphics *)interface)->mode;
+    if (!mode || mode->index >= mode->count || !mode->info
+        || mode->info_bytes < sizeof *mode->info || mode->info->version != 0) return;
+    info.video.base = mode->base;
+    info.video.bytes = mode->bytes;
+    info.video.width = mode->info->width;
+    info.video.height = mode->info->height;
+    info.video.stride = mode->info->stride;
+    info.video.format = mode->info->format;
+}
+
 // Start here. The PE entry point is selected by /entry:efi_main in
 // tools/build.py. OVMF supplies the image handle and EFI system table.
 // Until the first exit attempt we can return an ordinary EFI load error.
@@ -143,8 +181,9 @@ uint64_t efi_main(void *image, const struct system_table *system) {
     boot_services = system->boot;
     runtime_services = system->runtime;
     if (!boot_source(image, system)) return 0x8000000000000001; // EFI_LOAD_ERROR
+    display_source(); // Finish discovering devices before the final map.
     info.magic = STAGE0;
-    info.version = 1;
+    info.version = HANDOFF_VERSION;
     info.length = sizeof info;
     info.armed = ARMED;
     // GetMemoryMap returns a snapshot and a key identifying that snapshot.

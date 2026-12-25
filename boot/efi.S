@@ -33,6 +33,14 @@ firmware_protocol:
     mov boot_services(%rip), %rax
     jmp *152(%rax)                    // HandleProtocol
 
+.globl firmware_locate_protocol
+firmware_locate_protocol:
+    // This EFI call asks for the first matching protocol on any handle.
+    // RCX = protocol GUID, RDX = null search key, R8 = output pointer.
+    // LocateProtocol follows the 24-byte header and 37 eight-byte slots.
+    mov boot_services(%rip), %rax
+    jmp *320(%rax)                    // LocateProtocol
+
 .globl firmware_variable
 firmware_variable:
     // GetVariable lives in a different table. We only use it for BootCurrent

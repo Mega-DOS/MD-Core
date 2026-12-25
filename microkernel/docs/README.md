@@ -19,8 +19,8 @@ operations. A failure such as an unknown device prevents the later calls.
 | `serial_init` | Report a fatal error by polling the serial port before interrupts work. |
 | `install_exceptions` | Give the CPU a known place to go if an instruction faults. |
 | Check the handoff and call `account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
-| `contain_devices` | Stop the inherited disk controller while its registers are still reachable. |
-| `protect_image` | Leave only the pages needed by this guest accessible. |
+| `contain_devices` | Stop the inherited disk controller and check the optional VGA window while the firmware map is active. |
+| `protect_image` | Map the image, interrupt controllers and any [validated framebuffer](../../hal/docs/README.md#which-video-pages-are-safe). |
 | `route_serial` | Allow the serial port to wake a waiting CPU. |
 | `monitor` | Hand the developer the console. The local `state` object remains live because this call never returns. |
 

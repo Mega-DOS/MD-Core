@@ -12,9 +12,17 @@
 enum {
     PAGE = 4096, RAM_BYTES = 128 * 1024 * 1024,
     STACK_BYTES = MD_STACK_BYTES, MAP_BYTES = 8 * PAGE,
-    STAGE0 = 0x30444d51, ARMED = 1
+    STAGE0 = 0x30444d51, HANDOFF_VERSION = 2, ARMED = 1
 };
 static_assert(STACK_BYTES >= PAGE && STACK_BYTES % PAGE == 0);
+
+// Only numeric values survive from the Graphics Output Protocol (GOP).
+// A zero extent means no mode. The HAL must still check every field
+// against the device before it can turn a physical address into a pointer.
+struct video_mode {
+    uint64_t base, bytes;
+    uint32_t width, height, stride, format;
+};
 
 // This is a private in-memory agreement between loader.c and start.c.
 // Magic, version and length identify its shape. Only this temporary loader
@@ -26,6 +34,7 @@ struct handoff {
     uint32_t map_version, device_bytes, file_bytes;
     uint16_t boot_current, have_current;
     uint8_t device[256], file[256], disk_guid[16];
+    struct video_mode video;
     alignas(8) uint8_t map[MAP_BYTES];
 };
 

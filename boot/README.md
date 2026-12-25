@@ -26,7 +26,8 @@ fixed-width fields. No arguments live in vector registers. No return.
 Keep the firmware identity mappings until the HAL owns the exception tables
 and switches CR3. Use 4 KiB supervisor pages for the image with write
 protection and NX, omitting guards below the bootstrap and emergency
-stacks. Keep two interrupt-controller pages mapped for the HAL. Preserve the final
+stacks. Map two interrupt-controller pages and, when validated, the pages
+covering the [visible screen](../hal/docs/README.md#which-video-pages-are-safe). Preserve the final
 firmware map, including firmware I/O storage. No page reclamation, native DMA
 or user code in this image.
 
@@ -42,7 +43,9 @@ or user code in this image.
   memory outside the native mapping. The RAM count assumes one 128 MiB bank
   with the Q35 legacy holes charged to retained memory. No allocator runs.
 - While still on the firmware identity map, enumerate the single root bus.
-  Allow only the Q35 chipset, its empty SATA controller and one QEMU NVMe.
+  Allow the Q35 chipset, its empty SATA controller, one QEMU NVMe and
+  optional QEMU standard VGA in slot 2. Check the [copied graphics mode](docs/README.md#where-the-screen-description-comes-from)
+  against the VGA memory window. Leave an unsuitable display unmapped.
   On this [QEMU model](https://github.com/qemu/qemu/blob/v10.0.12/hw/nvme/ctrl.c#L7149-L7210)
   disabling the controller drains namespaces and retires queues. Require CC
   clear, RDY and CFS clear, and read back the cleared PCI bus-master bit.

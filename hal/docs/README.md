@@ -60,6 +60,39 @@ translations and install the new root in register CR3. The next instruction,
 current stack, tables and fault handlers must all remain reachable.
 `make test` reads CR3 and walks these tables independently from the host.
 
+## Which video pages are safe?
+
+The firmware record claims that a display starts at a physical address.
+Before allowing writes, [`display_bar`](../q35.c) checks the QEMU standard
+VGA device in PCI slot 2. It disables bus mastering, then temporarily
+turns off the device's response to memory addresses. That lets the HAL
+measure the first base address register (BAR0) without moving a live
+window over another device.
+
+Write all ones, read back the address bits, then restore and verify the
+old base before turning memory decoding back on. The pinned 16 MiB
+window returns `0xFF000000` after dropping the four attribute bits.
+The 24 low zero bits mean 2²⁴ bytes per aligned window. The guest never
+needs the adapter to initiate transfers.
+
+[`video_span`](../video.c) requires the firmware base to match that
+window and accepts direct RGB or BGR pixels. A row can have padding.
+With a width of 14 and stride of 16, three visible rows need
+`(2 × 16 + 14) × 4 = 184` bytes. The validator subtracts the final row
+and divides the remaining space by the stride before multiplying.
+Even very large input values cannot wrap a large request into a small one.
+
+On our 1280 × 800 guest the last pixel ends at byte 4,096,000.
+[`protect_image`](../protection.c) maps 1,000 writable, supervisor-only,
+non-executable 4 KiB pages at `0x80000000`. Video memory lies outside the
+128 MiB RAM ledger. The extra page tables live inside the guest image.
+The display boot used ten tables and the serial boot seven, both from
+seventeen reserved slots.
+
+An absent or unsuitable mode leaves the surface empty. The same monitor
+then operates over COM1 alone. To follow a pixel store, continue to the
+[bitmap renderer](../../display/docs/README.md).
+
 ## How a byte wakes the CPU
 
 COM1 is the first serial port. Its UART chip sends and receives bytes.

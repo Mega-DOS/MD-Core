@@ -2,7 +2,7 @@
 
 MD-Core is the implementation monorepo for Mega-DOS. The [design repository](https://github.com/Mega-DOS/MD-Design) holds the specifications and architecture decisions.
 
-Stage 0 boots an interactive serial monitor on the disposable Q35 reference machine. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
+Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1 and optionally mirror the session on the guest display. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
 
 [Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
 The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
@@ -13,6 +13,7 @@ The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
 | [boot/](boot/README.md) | Read the temporary image's boot source, finish UEFI I/O and enter the native kernel. |
 | [hal/](hal/README.md) | Take control of the hardware and expose the platform operations the microkernel needs. |
 | [microkernel/](microkernel/README.md) | Enforce isolation, manage execution and control grants. |
+| [display/](display/docs/README.md) | Draw a caller's bitmap font directly into a checked pixel surface. |
 | [monitor/](monitor/README.md) | Give the developer a privileged interface to the machine before DOS exists. See the [serial protocol](monitor/serial-protocol.md). |
 
 ## Run the monitor
@@ -33,9 +34,10 @@ to Make. Include `--resources /path/to/qemu` there if the emulator needs
 an explicit QEMU data directory.
 
 ```sh
-make build  # Cross-build .build/monitor.efi
-make test   # Run host checks, boot the guest and exercise refusal
-make run    # Operate COM1 interactively
+make build    # Cross-build .build/monitor.efi
+make test     # Run host checks and four guest boots
+make run      # Operate COM1 interactively
+make display  # Add VGA and refresh .build/live.png at each prompt
 ```
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
@@ -43,6 +45,11 @@ for a real serial line BREAK or `:quit` to exit. These two commands belong
 to the host. The host provides local line editing. Each launch uses a fresh
 variables copy and disposable GPT disk. No network, host drive or window
 is needed. Never boot this temporary image on physical hardware.
+
+To [see the framebuffer](display/docs/README.md), open `.build/live.png`
+after `make display` reaches the prompt. Try `HELP`, `STATUS` and `MAP`.
+The guest draws the text. The host captures it without opening a window.
+Keyboard input still travels through COM1.
 
 ## License
 
@@ -53,4 +60,4 @@ Third-party components retain their own licenses and attribution notices.
 ## Credits
 
 OpenAI Codex co-authored the repository layout, [agent instructions](AGENTS.md) and [GitHub issue workflow](docs/agents/issue-tracker.md).
-Mega-DOS contributors and OpenAI Codex co-authored the Stage 0 monitor, temporary loader, HAL, microkernel entry and host tools.
+Mega-DOS contributors and OpenAI Codex co-authored the Stage 0 monitor, temporary loader, HAL, microkernel entry, bitmap renderer and host tools.

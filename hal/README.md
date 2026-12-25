@@ -8,4 +8,4 @@ The [microkernel](../microkernel/README.md) calls the HAL to take control of the
 
 Stage 0 brings up polled COM1 first. While the [monitor](../monitor/README.md) is armed, the HAL owns the UART and its interrupt. It saves BREAK even when checking transmitter readiness.
 
-For local text, validate the framebuffer description copied before firmware exit and supply a bounded mapping to the shared renderer. Keep the serial path usable if the display is absent or unusable. The renderer needs no access to firmware or device control registers.
+The HAL [checks the framebuffer](docs/README.md#which-video-pages-are-safe) against the optional QEMU VGA device and supplies a bounded pixel surface to the [shared renderer](../display/docs/README.md). The serial path stays usable when the display is absent or unsuitable.

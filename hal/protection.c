@@ -72,9 +72,12 @@ void install_exceptions(void) {
 }
 
 // One table fits a page (512 eight-byte slots). DEVICE combines the
-// write-through and cache-disable bits for interrupt-controller registers.
+// write-through and cache-disable bits for device memory.
 // No entry sets the user bit. NX means data cannot be executed.
-enum { PRESENT = 1, WRITE = 2, DEVICE = 24, TABLES = 8 };
+// The optional VGA window fits inside one 1 GiB directory. Each leaf
+// table maps 512 * 4 KiB = 2 MiB. Reserve the worst case before boot.
+enum { PRESENT = 1, WRITE = 2, DEVICE = 24,
+       TABLES = 8 + 1 + VGA_BYTES / (512 * PAGE) };
 static const uint64_t NX = 1ULL << 63;
 alignas(PAGE) static uint64_t tables[TABLES][512];
 static unsigned used = 1;
@@ -143,10 +146,22 @@ void protect_image(const struct handoff *boot, struct machine *state) {
         }
     }
 
-    // Apart from the image we need just two pages to deliver interrupts.
+    // Two pages deliver interrupts. The optional screen gets only the
+    // pages through its last visible pixel, even if the BAR is larger.
     // NVMe has already stopped. Its register page disappears at MOV CR3.
     map(IO_APIC, NX | WRITE | DEVICE);
     map(LOCAL_APIC, NX | WRITE | DEVICE);
+    size_t span = video_span(&boot->video, state);
+    if (span) {
+        const struct video_mode *v = &boot->video;
+        for (size_t i = 0; i < span; i += PAGE)
+            map(v->base + i, NX | WRITE | DEVICE);
+        state->screen.pixels = (volatile uint32_t *)v->base;
+        state->screen.width = v->width;
+        state->screen.height = v->height;
+        state->screen.stride = v->stride;
+        state->screen.red_first = v->format == 0;
+    }
     state->tables = used;
     state->cr3 = (uintptr_t)tables;
 

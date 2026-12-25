@@ -10,23 +10,37 @@
 
 enum { COMMAND = 4, BUS_MASTER = 4, MEMORY = 2 };
 
-static uint32_t config(uint32_t function, unsigned offset) {
+static void select_register(uint32_t function, unsigned offset) {
     // PCI configuration uses two ports. Write the selector to CF8 and read
     // a 32-bit value from CFC. Bit 31 enables the access. On bus zero the
     // packed device and function number for slot 1, function 0 is 1 << 3.
     uint32_t address = 0x80000000 | (function << 8) | offset;
     __asm__ volatile("outl %0,%w1" :: "a"(address), "d"(0xcf8));
+}
+
+static uint32_t config(uint32_t function, unsigned offset) {
+    select_register(function, offset);
     uint32_t value;
     __asm__ volatile("inl %w1,%0" : "=a"(value) : "d"(0xcfc));
     return value;
+}
+
+static void write_command(uint32_t fn, uint16_t command) {
+    // Write only Command. A dword write could acknowledge PCI status bits.
+    select_register(fn, COMMAND);
+    __asm__ volatile("outw %0,%w1" :: "a"(command), "d"(0xcfc));
+}
+
+static void write_bar0(uint32_t fn, uint32_t bar) {
+    select_register(fn, 0x10);
+    __asm__ volatile("outl %0,%w1" :: "a"(bar), "d"(0xcfc));
 }
 
 static uint16_t block_master(uint32_t function) {
     // A bus master can initiate memory transfers independently of the CPU.
     // Clear its permission, then read back what the device actually accepted.
     uint16_t command = config(function, COMMAND) & ~BUS_MASTER;
-    // Write only Command. A dword write could acknowledge PCI status bits.
-    __asm__ volatile("outw %0,%w1" :: "a"(command), "d"(0xcfc));
+    write_command(function, command);
     uint16_t actual = config(function, COMMAND);
     if (actual & BUS_MASTER) stop("PCI bus mastering");
     return actual;
@@ -67,6 +81,29 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
     stop("NVMe reset");
 }
 
+static uint32_t display_bar(uint32_t fn) {
+    // CPU writes to video memory need memory decoding, never bus mastering.
+    // BAR0 on QEMU standard VGA is a 32-bit prefetchable memory BAR (8).
+    uint16_t command = block_master(fn);
+    uint32_t bar = config(fn, 0x10);
+    if (!(command & MEMORY) || (bar & 15) != 8) return 0;
+
+    // Size the BAR while its decoder is OFF. PCI leaves the low address
+    // bits hardwired to zero. Writing all ones reveals which bits stick.
+    // No other CPU or interrupt can change the selector during startup.
+    write_command(fn, command & ~MEMORY);
+    if (config(fn, COMMAND) & MEMORY) return 0;
+    write_bar0(fn, UINT32_MAX);
+    uint32_t mask = config(fn, 0x10) & ~15u;
+    // Restore the original base before allowing memory accesses again.
+    // The expected 16 MiB window has 24 low zero bits (0xff000000).
+    write_bar0(fn, bar);
+    if (config(fn, 0x10) != bar) return 0;
+    write_command(fn, command);
+    if (!(block_master(fn) & MEMORY) || mask != ~(VGA_BYTES - 1u)) return 0;
+    return bar & ~15u;
+}
+
 void contain_devices(struct machine *state) {
     // Single root bus, no bridges or hotplug in the supported fixture.
     if (config(0, 0) != 0x29c08086) stop("expected Q35");
@@ -78,6 +115,9 @@ void contain_devices(struct machine *state) {
         uint32_t type = config(fn, 8) >> 8;
         if (type == 0x010802 && id == 0x00101b36 && !state->nvme_bar) {
             retire_nvme(fn, state);
+        } else if (fn == (2 << 3) && type == 0x030000 && id == 0x11111234) {
+            // Only QEMU standard VGA in slot 2, function 0 is optional.
+            state->video_bar = display_bar(fn);
         } else if (fn == 0 || (fn == 0xf8 && id == 0x29188086)
                    || (fn == 0xfa && id == 0x29228086)
                    || (fn == 0xfb && id == 0x29308086)) {

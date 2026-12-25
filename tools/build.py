@@ -32,6 +32,7 @@ FLAGS = ["-std=c23", f"-DMD_STACK_BYTES={STACK}", "-ffreestanding", "-mno-red-zo
 # enter switches stacks before using any slots. Hardware pushes up to six
 # qwords after aligning the stack. Exception entries use independent ISTs.
 ASM = {
+    "firmware_locate_protocol": (0, set()),
     "firmware_locate": (0, set()), "firmware_read": (0, set()),
     "firmware_exit": (0, set()), "firmware_map": (0, set()),
     "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
@@ -47,7 +48,8 @@ def check_assembly(sources):
     # Only these UEFI table slots may supply indirect destinations. efi.S
     # tail-jumps through a pointer, so the firmware uses the original return
     # address. We only account for code on our side of that boundary.
-    adapters = {"firmware_protocol": "152(%rax)", "firmware_variable": "72(%rax)",
+    adapters = {"firmware_locate_protocol": "320(%rax)",
+                "firmware_protocol": "152(%rax)", "firmware_variable": "72(%rax)",
                 "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
                 "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
     for path in sources:
@@ -84,9 +86,15 @@ def check_assembly(sources):
 def calls(code, ir):
     """Read direct edges before inlining and from the assembler's actual input."""
     edges = {}
+    in_text = True
     for line in code.splitlines():
+        # Clang annotates both functions and read-only objects with
+        # "# @name". Only labels in the code section can start a frame.
+        # Keep checking every call and matching against the .su records.
+        if not ir and line.strip().startswith((".text", ".data", ".bss", ".section")):
+            in_text = line.strip().startswith(".text")
         entry = re.match(r"define .*?@(\w+)\(" if ir else r"^(\w+):\s+#", line)
-        if entry:
+        if entry and in_text:
             name = entry[1]
             edges[name] = set()
         if ir:
@@ -126,7 +134,7 @@ def bounds(graph, frames):
 
 
 def compile_image(work):
-    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor")
+    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor", "display")
                      for p in Path(folder).glob("*.[cS]"))
     check_assembly([p for p in sources if p.suffix == ".S"])
     early = {n: targets.copy() for n, (_, targets) in ASM.items()}

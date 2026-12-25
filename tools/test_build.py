@@ -23,6 +23,10 @@ class StackChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cycle"):
             bounds(graph, dict.fromkeys(graph, 0))
 
+    def test_font_label_has_no_stack_frame(self):
+        code = ".text\na: # @a\n\tcallq\tdraw\n.section\t.rdata,\"dr\"\nfont: # @font\n\t.zero 9"
+        self.assertEqual(calls(code, False), {"a": {"draw"}})
+
     def test_unknown_helper(self):
         graph = calls("a: # @a\n\tcallq\tmissing", False)
         with self.assertRaisesRegex(ValueError, "missing"):

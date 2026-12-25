@@ -36,6 +36,25 @@ firmware identifier, distinct from a [kernel handle](../../microkernel/GLOSSARY.
 Try `MAP` later. Its first three lines came from these reads. They survive
 because the loader copied bytes while the firmware interfaces were valid.
 
+## Where the screen description comes from
+
+Follow `display_source` in [loader.c](../loader.c). The optional
+[Graphics Output Protocol](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-graphics-output-protocol)
+describes the mode firmware is already using. On this board at most one
+display matters. The loader asks UEFI to locate the protocol by GUID.
+
+At `firmware_locate_protocol` in [efi.S](../efi.S), RCX points to that GUID.
+RDX is zero to start a fresh search. R8 points to the C variable where
+firmware will store the result. The assembly jumps through byte 320 of
+the boot services table. Firmware uses the return address Clang already
+put on the stack.
+
+Follow the result to `mode`, then `mode->info`. Copy the physical base,
+byte extent, width, height, pixels per scan line and format. A missing
+interface leaves a zero extent. This is version 2 of the private Stage 0
+record. The [HAL](../../hal/docs/README.md#which-video-pages-are-safe)
+checks those numbers after exit. No firmware pointer goes with them.
+
 ## The last two firmware calls
 
 Look for `firmware_map` followed by `firmware_exit(image, key)`.
