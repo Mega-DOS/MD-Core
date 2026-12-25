@@ -25,7 +25,11 @@ void serial_write(uint8_t byte);
 // Widen input to int so every byte (including 00 and FF) remains data.
 // Negative values are out-of-band line conditions from the UART.
 enum { SERIAL_BREAK = -1, SERIAL_ERROR = -2 };
-int serial_read(void);
+// A keyboard Enter and a serial CR have the same byte value but belong
+// to separate command lines. Keep the source attached through dispatch.
+enum source { COM1, KEYBOARD };
+struct input { enum source source; int byte; };
+struct input console_read(void);
 uint64_t serial_interrupts(void);
 [[noreturn]] void stop(const char *reason);
 void install_exceptions(void);
@@ -34,7 +38,7 @@ void contain_devices(struct machine *state);
 enum { VGA_BYTES = 16 * 1024 * 1024 };
 size_t video_span(const struct video_mode *mode, const struct machine *state);
 void protect_image(const struct handoff *boot, struct machine *state);
-void route_serial(void);
+void route_console(bool have_screen);
 
 // REGS samples the running monitor. There is no interrupted user process.
 struct registers {

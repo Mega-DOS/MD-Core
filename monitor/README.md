@@ -34,8 +34,24 @@ general memory access and artifact transfers remain future work.
 With `make display`, look at `.build/live.png` after each prompt. The
 [framebuffer console](../display/docs/README.md) shows the accepted command
 line in mint and the reply in white. It draws the edited line on submission.
-Raw stream writes bypass the display. Input still comes from COM1.
-[Local keyboard input](https://github.com/Mega-DOS/MD-Core/issues/2) follows separately.
+Raw stream writes bypass the display.
+
+## Use the keyboard
+
+Run `make keyboard` for a live [guest window](../tools/docs/README.md#how-to-try-the-keyboard).
+The Stage 0 guest listens on the first PS/2 port of the emulated Q35
+i8042 when a display is mapped. Use the US layout, letters, number row,
+punctuation, Shift, Space, Backspace, Delete and Return or keypad Enter.
+Backspace and Delete both remove the last character. The cursor stays at
+the end. Arrow navigation, history, shortcuts and USB keyboards are outside
+this implementation.
+
+Try typing `TES` in the window. Leave it there and run `STATUS` in the
+terminal. Your three letters reappear at the new prompt. Finish with
+`T FAIL` and Return in the window. The expected short-write error proves
+the original draft survived. Each input has its own 79-character limit.
+Sending `:break` in the terminal cancels both drafts. Neither `:break`
+nor `:quit` is a guest command.
 
 ## Who can enter
 

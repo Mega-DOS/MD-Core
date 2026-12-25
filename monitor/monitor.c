@@ -1,4 +1,4 @@
-// monitor/monitor.c  |  Turn COM1 input into commands at the native prompt.
+// monitor/monitor.c  |  Turn serial and keyboard input into monitor commands.
 //
 // The monitor runs with kernel privileges. Keep raw input separate from
 // dispatch and limit byte edits to scratch RAM. See docs/README.md.
@@ -27,11 +27,25 @@ static void text(const char *s) {
     while (*s) character(*s++);
 }
 
+// Keep the two editors separate all the way down to CR/LF handling.
+// Otherwise a Return or a Backspace from one console could submit or
+// change a privileged command that somebody started on the other.
+struct line {
+    char data[80];
+    unsigned used;
+    bool invalid, cr;
+};
+static struct line lines[2];
+
+static void preview(void) {
+    terminal_present(&display, lines[KEYBOARD].data, lines[KEYBOARD].used);
+}
+
 static void prompt(void) {
     terminal_put(&display, '*', true);
     // Publish the screen before COM1 signals readiness. A host that sees
     // the star can capture the completed reply without a timing guess.
-    terminal_present(&display);
+    preview();
     put_byte(&console, '*');
 }
 
@@ -184,51 +198,63 @@ static void command(char *line, const struct handoff *boot, const struct machine
     else text("Unknown command or arguments. Try HELP\r\n");
 }
 
+static void edit(struct line *line, int byte) {
+    if (byte == 8 || byte == 127) {
+        if (line->used) --line->used;
+    } else if (byte < 32 || byte > 126 || line->used == sizeof line->data - 1) {
+        // A lost scan byte, invalid character or overflow spoils the entire
+        // command. Backspace must never make a plausible suffix runnable.
+        line->invalid = true;
+    } else {
+        line->data[line->used++] = byte >= 'a' && byte <= 'z' ? byte - 32 : byte;
+    }
+}
+
+static void submit(struct line *line, const struct handoff *boot, const struct machine *state) {
+    if (line->invalid) {
+        text("Invalid command line\r\n");
+        return;
+    }
+    // Commit the edited command to the screen before command splits it
+    // in place. Neither input path adds typing to the serial reply.
+    line->data[line->used] = 0;
+    for (unsigned i = 0; i < line->used; ++i) terminal_put(&display, line->data[i], true);
+    terminal_put(&display, '\r', false);
+    terminal_put(&display, '\n', false);
+    command(line->data, boot, state);
+}
+
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state) {
     terminal_init(&display, &state->screen, &monitor_font, 0xe0efff, 0x52f7cb, 0x000000);
     text("\r\nMEGA-DOS MACHINE MONITOR 0.1  x86-64  ");
     number(state->free_pages * 4, 10);
     text(" KiB conventional\r\n4 KiB scratch  COM1  BREAK armed\r\n");
     prompt();
-    char line[80];
-    unsigned used = 0;
-    bool invalid = false, cr = false;
     for (;;) {
-        int byte = serial_read();
-        // A terminal may send CR, LF or both. Dispatch at the first
-        // terminator and swallow only the LF immediately following CR.
-        bool skip = cr && byte == '\n';
-        cr = byte == '\r';
+        struct input input = console_read();
+        struct line *line = &lines[input.source];
+        int byte = input.byte;
+        // Only the next byte from THIS device can complete a CR LF pair.
+        bool skip = line->cr && byte == '\n';
+        line->cr = byte == '\r';
         if (skip) continue;
-        // Negative events cancel a partial line. A literal NUL follows
-        // the invalid byte path and cannot terminate a C string early.
-        if (byte < 0) {
+        if (input.source == COM1 && byte < 0) {
+            // Physical BREAK is a global request for a fresh prompt.
+            // An ordinary UART error affects only the serial editor.
+            if (byte == SERIAL_BREAK) {
+                lines[KEYBOARD].used = 0;
+                lines[KEYBOARD].cr = lines[KEYBOARD].invalid = false;
+            }
             text(byte == SERIAL_BREAK ? "BREAK\r\n" : "Serial error\r\n");
-        } else if (cr || byte == '\n') {
-            line[used] = 0;
-            if (invalid) text("Invalid command line\r\n");
-            else {
-                // The host already echoes typing. Show only the finished,
-                // edited command locally before command splits it in place.
-                for (unsigned i = 0; i < used; ++i) terminal_put(&display, line[i], true);
-                terminal_put(&display, '\r', false);
-                terminal_put(&display, '\n', false);
-                command(line, boot, state);
-            }
+        } else if (line->cr || byte == '\n') {
+            submit(line, boot, state);
         } else {
-            if (byte == 8 || byte == 127) {
-                if (used) --used;
-            } else if (byte < 32 || byte > 126 || used == sizeof line - 1) {
-                // Stay invalid until the line ends, even after Backspace.
-                // A plausible suffix must never become a new command.
-                invalid = true;
-            } else {
-                line[used++] = byte >= 'a' && byte <= 'z' ? byte - 32 : byte;
-            }
+            edit(line, byte);
+            if (input.source == KEYBOARD) preview();
             continue;
         }
+        line->used = 0;
+        line->invalid = false;
         prompt();
-        used = 0;
-        invalid = false;
     }
 }

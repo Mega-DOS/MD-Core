@@ -25,4 +25,4 @@ static inline uint8_t in8(uint16_t port) {
 // Keep these physical addresses pointer-sized. A signed 32-bit value
 // would sign-extend 0xfee00000 to 0xfffffffffee00000 and miss the mapping.
 static const uintptr_t IO_APIC = 0xfec00000, LOCAL_APIC = 0xfee00000;
-enum { SERIAL_VECTOR = 0x44 };
+enum { KEYBOARD_VECTOR = 0x41, SERIAL_VECTOR = 0x44 };

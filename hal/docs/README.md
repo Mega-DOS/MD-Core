@@ -99,14 +99,14 @@ COM1 is the first serial port. Its UART chip sends and receives bytes.
 [serial.c](../serial.c) can poll the chip by reading a status register,
 but constantly polling an idle keyboard would keep the CPU busy.
 
-1. When there is no input, `serial_read` enables ordinary interrupts and
+1. When there is no input, `console_read` enables ordinary interrupts and
    halts. The exact instruction pair matters. See the comment beside `sti`.
 2. The UART signals interrupt line 4. The I/O Advanced Programmable Interrupt
    Controller (APIC) routes the signal to the CPU's local APIC, which
    delivers vector `0x44`.
    The vector number and the physical line number serve different purposes.
 3. The CPU saves its return state. [`irq_entry`](../entry.S) saves the
-   registers a C call could overwrite and calls `serial_interrupt`.
+   registers a C call could overwrite and calls `console_interrupt`.
 4. The handler saves line errors, acknowledges the interrupt and returns.
    `iretq` restores the CPU's interrupted state. The waiting code now checks
    status again and reads the data byte.
@@ -114,6 +114,51 @@ but constantly polling an idle keyboard would keep the CPU busy.
 Why save line errors? Reading status can clear the BREAK indication. Even
 a check for transmitter space can consume it. The HAL preserves the flag
 so a [BREAK](../GLOSSARY.md) still differs from receiving a zero byte.
+
+## How the keyboard wakes the CPU
+
+At the native prompt, press **H** in the [guest window](../../tools/docs/README.md#how-to-try-the-keyboard).
+COM1 receives nothing from this key. The Q35 keyboard controller raises
+interrupt line 1. Follow [`route`](../serial.c). The redirection pair
+for line 1 starts at register `0x10 + 2 × 1 = 0x12`. The HAL writes
+the CPU destination first, then selects vector `0x41` and unmasks it.
+Line 4 still uses vector `0x44` for COM1.
+
+Both vectors enter the same [assembly stub](../entry.S). A wakeup tells
+us to check the devices. It does not tell us which data is still pending.
+The CPU saves its return state. The stub saves seven registers, reserves
+the 32 bytes expected by a C call and calls `console_interrupt`.
+That routine preserves any serial error, acknowledges the local APIC
+and leaves the actual bytes for `console_read`.
+
+### What comes out of the keyboard port?
+
+A **scan code** identifies a key position. At boot, [keyboard.c](../keyboard.c)
+disables both i8042 ports and discards queued bytes. It keeps the mouse
+disabled, selects keyboard scan set 2 and asks the controller to translate
+to [set 1](https://wiki.osdev.org/PS/2_Keyboard#Scan_Code_Set_1).
+It checks for the keyboard's `FA` acknowledgement after every command and
+argument. A missing controller or failed exchange leaves IRQ1 unused.
+The monitor still accepts COM1.
+
+The two port numbers each have a read and a write meaning.
+
+| Port | Read | Write |
+| --- | --- | --- |
+| `0x64` | Status, including whether a byte is ready | Controller command |
+| `0x60` | Next byte | Keyboard command or data for a pending controller command |
+
+Look at [`decode_key`](../keys.c). The press of **H** gives `0x23`.
+The entry at that index holds lowercase `h`. Releasing the key gives
+`0xA3`, the same number with bit 7 set. Ignoring the release keeps a
+single tap from printing twice. Shift releases matter because they change
+how the next press is interpreted. Delete starts with an extra `0xE0`.
+The decoder remembers that prefix even when the CPU sleeps between bytes.
+
+The [QEMU controller](https://github.com/qemu/qemu/blob/v10.0.0/hw/input/pckbd.c)
+and [keyboard model](https://github.com/qemu/qemu/blob/v10.0.0/hw/input/ps2.c)
+are the target of this Stage 0 path. It serves the armed developer monitor.
+A general console driver for ordinary applications remains separate.
 
 For instruction details see the [Intel manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html),
 volumes 2 and 3. The [serial experiment](https://github.com/Mega-DOS/MD-Design/blob/main/research/serial-break.md)

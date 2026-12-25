@@ -75,20 +75,20 @@ static void pixels(bool red_first) {
     uint32_t ink = red_first ? 0x563412 : 0x123456;
     uint32_t accent = red_first ? 0x00aaff : 0xffaa00;
     terminal_put(&t, 'A', false);
-    terminal_present(&t);
+    terminal_present(&t, NULL, 0);
     assert(p[STRIDE + 1] == ink && p[10*STRIDE + CELL_W] == accent);
 
     terminal_put(&t, 'B', true);
     terminal_put(&t, '\r', false);
     terminal_put(&t, '\n', false);
-    terminal_present(&t);
+    terminal_present(&t, NULL, 0);
     assert(p[STRIDE + 1] == ink && p[10*STRIDE + CELL_W] == 0x070707);
     assert(p[9*STRIDE + CELL_W + 5] == accent);
     // Fill the second line, then let the third letter force a scroll.
     terminal_put(&t, 'B', false);
     terminal_put(&t, 'A', true);
     terminal_put(&t, 'A', false);
-    terminal_present(&t);
+    terminal_present(&t, NULL, 0);
     assert(p[9*STRIDE + 5] == ink && p[STRIDE + CELL_W + 1] == accent);
     assert(p[(CELL_H+1)*STRIDE + 1] == ink && p[STRIDE + 1] == 0x070707);
     terminal_clear(&t);
@@ -101,7 +101,7 @@ static void pixels(bool red_first) {
     screen.width = CELL_W - 1;
     terminal_init(&t, &screen, &font, 1, 2, 3);
     terminal_put(&t, 'A', false);
-    terminal_present(&t);
+    terminal_present(&t, NULL, 0);
     assert(p[0] == 0x070707);
 }
 
@@ -122,7 +122,7 @@ void serial_write(uint8_t byte) {
 uint64_t serial_interrupts(void) { abort(); }
 void read_registers(struct registers *regs) { (void)regs; abort(); }
 
-int serial_read(void) {
+struct input console_read(void) {
     static uint32_t before[6 * LINE];
     static unsigned first;
     if (!first) {
@@ -134,7 +134,7 @@ int serial_read(void) {
         memcpy(before, screen, sizeof screen);
         struct stream serial = {};
         for (unsigned i = 0; i < 256; ++i) assert(put_byte(&serial, i));
-        return '\r';
+        return (struct input){COM1, '\r'};
     }
     assert(sent == first + 257 && wire[sent - 1] == '*');
     for (unsigned i = 0; i < 256; ++i) assert(wire[first + i] == i);

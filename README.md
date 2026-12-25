@@ -2,7 +2,7 @@
 
 MD-Core is the implementation monorepo for Mega-DOS. The [design repository](https://github.com/Mega-DOS/MD-Design) holds the specifications and architecture decisions.
 
-Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1 and optionally mirror the session on the guest display. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
+Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1, the emulated PS/2 keyboard or both. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
 
 [Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
 The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
@@ -35,21 +35,26 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and four guest boots
+make test     # Run host checks and six guest boots
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
+make keyboard # Open the guest display and type directly into it (requires Tk)
 ```
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
 for a real serial line BREAK or `:quit` to exit. These two commands belong
-to the host. The host provides local line editing. Each launch uses a fresh
-variables copy and disposable GPT disk. No network, host drive or window
-is needed. Never boot this temporary image on physical hardware.
+to the host. The host terminal edits serial input. Each launch uses a fresh
+variables copy and disposable GPT disk. The tests need no network, host drive
+or window. Never boot this temporary image on physical hardware.
 
 To [see the framebuffer](display/docs/README.md), open `.build/live.png`
 after `make display` reaches the prompt. Try `HELP`, `STATUS` and `MAP`.
 The guest draws the text. The host captures it without opening a window.
-Keyboard input still travels through COM1.
+
+For [keyboard input](monitor/README.md#use-the-keyboard), run `make keyboard`
+with a desktop Python that includes `tkinter`. Click the window, type
+`HELX`, press Backspace, type `P` and press Return. The terminal remains
+connected to COM1. Close the window or type `:quit` in the terminal to exit.
 
 ## License
 

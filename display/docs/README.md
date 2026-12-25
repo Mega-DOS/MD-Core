@@ -67,9 +67,11 @@ which stored line belongs at the top now. Two arrays of 88 × 32 bytes
 cost 5,632 bytes together. One records the current text and accent
 bit. The other remembers the last screen in display order.
 
-At each prompt `terminal_present` compares the arrays and paints changed
-cells. It marks the cursor cell for repaint so the underline can move
-without leaving a trail. The monitor then sends the final star over COM1.
+At each prompt and local keystroke `terminal_present` overlays any
+[unfinished line](../../monitor/docs/README.md#two-inputs-at-one-prompt)
+without changing the saved text. It compares this view with the previous
+screen and paints changed cells. It marks the cursor cell for repaint so the underline can move
+without leaving a trail. When a command completes, the monitor sends the final star over COM1.
 This ordering gives the [host tests](../../tools/check_screen.py) a
 reliable point to capture the display.
 

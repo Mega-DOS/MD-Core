@@ -53,7 +53,8 @@ or user code in this image.
   to the independent Q35 reset port. The runner exits on reset.
 - The HAL has its own GDT, IDT and TSS before replacing CR3. Separate stacks
   handle ordinary exceptions, double fault and NMI. A fault resets this guest.
-  The UART interrupt uses the bootstrap stack. Enable maskable interrupts
+  The UART and optional PS/2 keyboard interrupts use the bootstrap stack.
+  Enable maskable interrupts
   only in the idle wait. Preserve line errors even while polling for transmit
   space. The rest of the image has no direct COM1 register access.
 

@@ -11,7 +11,7 @@ sends the four letters followed by carriage return and line feed. The guest
 receives six bytes. You get one response. Here's where the extra byte goes.
 
 1. In [monitor.c](../monitor.c), start in `monitor` at the bottom.
-   `serial_read` supplies a byte or a negative line event. The loop converts
+   `console_read` supplies a source and a byte or error. The loop converts
    lowercase ASCII to uppercase while collecting the command.
 2. Carriage return ends the command. The loop adds a zero byte to make a
    C string. It remembers the carriage return so it can consume a following
@@ -37,6 +37,26 @@ The [command list](../README.md#at-the-prompt) describes the operations you
 can try now. The host handles `:break` separately over the emulator's control
 connection. The guest sees a line condition. It discards the partial command
 without treating a zero byte as BREAK.
+
+## Two inputs at one prompt
+
+Follow [a PS/2 key press](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu)
+back to `monitor`. The HAL returns a pair. The source is `KEYBOARD`
+and the byte is `h`. The source selects one of two line buffers.
+`edit` folds the letter to uppercase and `preview` shows **H** immediately.
+The [renderer](../../display/docs/README.md) draws the draft over the prompt
+without adding those letters to the permanent text yet.
+
+Each buffer has its own length, invalid flag and carriage-return flag.
+A serial line feed can complete a serial CR LF pair even if somebody
+presses a local key between the two bytes. Backspace affects only the
+selected buffer. Overflow stays invalid through the next Return, even
+if the operator deletes characters.
+
+On Return, `submit` commits just that one line to the display and runs
+the same parser for both devices. A serial reply can scroll while the
+local draft waits in RAM. The next `prompt` paints the draft again.
+Try the [two-input example](../README.md#use-the-keyboard).
 
 ## Why the failure is useful
 

@@ -55,7 +55,7 @@ irq_entry:
     push %r11
     sub $32, %rsp
     cld
-    call serial_interrupt
+    call console_interrupt            // IRQ1 or IRQ4 woke the idle loop
     add $32, %rsp
     pop %r11
     pop %r10

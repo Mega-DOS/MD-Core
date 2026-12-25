@@ -75,8 +75,8 @@ static void account(const struct handoff *boot, struct machine *state) {
     contain_devices(&state);
     protect_image(boot, &state);
 
-    // Only the new map and IDT together make it safe to accept COM1 IRQs.
-    // Any failure above stops the guest before the first prompt.
-    route_serial();
+    // Only the new map and IDT together make console interrupts safe.
+    // Accept local commands only where the operator can see the prompt.
+    route_console(state.screen.pixels != NULL);
     monitor(boot, &state);
 }

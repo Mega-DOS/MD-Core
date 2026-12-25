@@ -1,4 +1,4 @@
-// hal/serial.c  |  Run the monitor's COM1 byte stream and interrupt route.
+// hal/serial.c  |  Run COM1 and wake the monitor on either console input.
 //
 // One CPU polls the UART with ordinary interrupts masked. It opens a
 // brief interrupt window to sleep for input. See docs/README.md.
@@ -7,6 +7,7 @@
 
 #include "hal.h"
 #include "x86.h"
+#include "keyboard.h"
 
 // COM1 uses consecutive I/O ports. Offset 2 reads Interrupt Identification
 // (IIR) but writes FIFO Control. LSR is Line Status. Only status() reads it.
@@ -63,10 +64,11 @@ void serial_write(uint8_t byte) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
-void serial_interrupt(void) {
+void console_interrupt(void) {
     // A pending CPU vector can outlive the UART event. Bit 0 set means
     // nothing is pending. Either way, signal End Of Interrupt to the local
-    // APIC at offset B0. Leave the data byte for serial_read.
+    // APIC at offset B0. A keyboard IRQ uses the same entry and wakes the
+    // same loop. Leave both devices' data bytes for console_read.
     if (!(in8(IIR) & 1)) {
         status();
         ++interrupts;
@@ -78,7 +80,7 @@ uint64_t serial_interrupts(void) {
     return interrupts;
 }
 
-int serial_read(void) {
+struct input console_read(void) {
     for (;;) {
         uint8_t sample = status();
         if (errors) {
@@ -87,9 +89,11 @@ int serial_read(void) {
             int event = errors & 0x10 ? SERIAL_BREAK : SERIAL_ERROR;
             errors = 0;
             out8(IIR, 3); // discard uncertain receiver contents
-            return event;
+            return (struct input){COM1, event};
         }
-        if (sample & 1) return in8(DATA);
+        if (sample & 1) return (struct input){COM1, in8(DATA)};
+        int key = keyboard_poll();
+        if (key != NO_KEY) return (struct input){KEYBOARD, key};
         // Starting with interrupts masked, STI defers delivery until after
         // the next instruction. Keep HLT adjacent so a byte cannot wake us
         // just before we go to sleep. CLI restores exclusive polling on return.
@@ -97,25 +101,31 @@ int serial_read(void) {
     }
 }
 
-void route_serial(void) {
+static void route(unsigned line, unsigned vector) {
+    volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
+    volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
+    // Each input has two 32-bit redirection registers starting at 0x10.
+    // Select the high half and write our CPU ID through the window at
+    // byte 16. Only then does writing the low half unmask this vector.
+    *io = 0x11 + 2 * line;
+    io[4] = local[0x20/4];
+    *io = 0x10 + 2 * line;
+    io[4] = vector;
+}
+
+void route_console(bool have_screen) {
     // Mask both legacy interrupt controllers. Route the board's line
     // through the I/O APIC to the local APIC instead. Divide byte offsets
     // by four here because each array element is a 32-bit register.
     out8(0x21, 0xff);
     out8(0xa1, 0xff);
     volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
-    volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
     local[0x320/4] = local[0x350/4] = 1 << 16;
     local[0x360/4] = 4 << 8; // LINT1 delivers NMI to its dedicated IST
     local[0xf0/4] = 0x1ff;
     local[0x80/4] = 0;
-    // The I/O APIC has a selector at offset 0 and a window at offset 16.
-    // Write the high half of line 4's entry first to select the CPU.
-    // The low half unmasks the route to IDT vector 0x44.
-    *io = 0x19; // GSI 4, high then low
-    io[4] = local[0x20/4];
-    *io = 0x18;
-    io[4] = SERIAL_VECTOR;
+    if (have_screen && keyboard_init()) route(1, KEYBOARD_VECTOR);
+    route(4, SERIAL_VECTOR);
     // Enable received data (bit 0) and line status (bit 2, including BREAK).
     out8(IER, 5);
 }

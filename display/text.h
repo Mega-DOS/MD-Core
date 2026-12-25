@@ -29,4 +29,6 @@ void terminal_init(struct terminal *t, const struct surface *screen, const struc
                    uint32_t foreground, uint32_t accent, uint32_t background);
 void terminal_clear(struct terminal *t);
 void terminal_put(struct terminal *t, uint8_t byte, bool accent);
-void terminal_present(struct terminal *t);
+// A pending edit is visible only for this repaint. It never enters the
+// saved lines until the monitor commits it with terminal_put.
+void terminal_present(struct terminal *t, const char *pending, unsigned length);

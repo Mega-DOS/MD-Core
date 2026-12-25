@@ -97,13 +97,23 @@ static void draw(const struct terminal *t, unsigned x, unsigned y, uint8_t cell,
     }
 }
 
-void terminal_present(struct terminal *t) {
+void terminal_present(struct terminal *t, const char *pending, unsigned length) {
     if (!t->screen) return;
+    // Preview the local draft over the end of the prompt. A serial command
+    // can use the same row, scroll, and then restore the draft elsewhere.
+    // On a narrow surface show the most recent characters and the cursor.
+    unsigned room = t->x < t->columns ? t->columns - t->x - 1 : 0;
+    if (length > room) {
+        pending += length - room;
+        length = room;
+    }
     for (unsigned y = 0; y < t->rows; ++y) {
         unsigned row = (t->first + y) % t->rows;
         for (unsigned x = 0; x < t->columns; ++x) {
             uint8_t cell = t->cells[row][x];
-            bool cursor = x == t->x && y == t->y;
+            if (y == t->y && x >= t->x && x - t->x < length)
+                cell = pending[x - t->x] | 0x80;
+            bool cursor = x == t->x + length && y == t->y;
             if (!cursor && cell == t->painted[y][x]) continue;
             draw(t, x, y, cell, cursor);
             // Zero cannot encode a printable cell. Force a repaint under

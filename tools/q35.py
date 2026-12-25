@@ -1,7 +1,7 @@
 """tools/q35.py  |  Run the temporary developer disk on one headless Q35.
 
-Both interactive use and the guest tests go through the same serial path.
-Keep QEMU control traffic on a private socket. See docs/README.md.
+Both interactive use and the guest tests share COM1. Keep QEMU control
+and optional keyboard events on a private socket. See docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -173,6 +173,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
     mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
+    mode.add_argument("--keyboard", action="store_true", help="show guest pixels in a PS/2 window")
     parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
@@ -191,7 +192,10 @@ def main():
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
-    with guest(*base, extra=vga if args.display else ()) as port:
+    with guest(*base, extra=vga if args.display or args.keyboard else ()) as port:
+        if args.keyboard:
+            from window import operate
+            return operate(port)
         if not args.test:
             return interactive(port, args.display)
         from check_guest import check
@@ -210,7 +214,14 @@ def main():
     print("\nUnsupported VGA window, same disk")
     with guest(*base, extra=("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=8")) as port:
         check_screen(port, BUILD, supported=False)
-    print("Stage 0 serial and framebuffer checks passed")
+    from check_keyboard import check_absent, check_keyboard
+    print("\nPS/2 and COM1 together")
+    with guest(*base, extra=vga) as port:
+        check_keyboard(port, BUILD)
+    print("\nNo keyboard controller")
+    with guest(*base, extra=(*vga, "-machine", "i8042=off")) as port:
+        check_absent(port, BUILD)
+    print("Stage 0 serial, framebuffer and keyboard checks passed")
 
 
 if __name__ == "__main__":

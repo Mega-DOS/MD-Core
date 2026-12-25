@@ -25,7 +25,7 @@ format the firmware loads. Each object is a piece the linker can combine.
 The compiler target selects x86-64 instructions, the COFF object format
 and the calling convention that UEFI expects. The host can be an Arm Mac.
 The guest has no host libraries. The linker selects `efi_main` as the entry
-point. The output contains all four guest components.
+point. The output contains the loader, HAL, microkernel, monitor and bitmap renderer.
 
 ## See the assembly Clang wrote
 
@@ -95,10 +95,10 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk four ways. The serial boot still takes
+`make test` boots the same disk six ways. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
-unsupported 8 MiB window. In both VGA boots the
+unsupported 8 MiB window. For these two boots the
 [page-table walk](../check_guest.py) gets the device address from QEMU
 and checks exactly which pages the CPU can reach.
 
@@ -110,6 +110,34 @@ before `MAP`, after it scrolls and after another `HELP`. The test saves all
 four captures in `.build/` and checks the [first lit dot](../../display/docs/README.md#how-do-you-draw-a-star)
 directly in video memory. These checks target the pinned firmware's
 1280 × 800 mode.
+
+## How to try the keyboard
+
+`make keyboard` opens a [Tk window](../window.py). Only this target
+requires Python's `tkinter` and a graphical desktop. The emulator still
+uses `-display none`. The window sends [key events](../keyboard.py) to
+QEMU over the same private socket and reads the actual screen pixels
+back. It never draws a letter of its own. The terminal remains available
+for COM1 commands and the host controls `:break` and `:quit`.
+
+In the window, type `HELX`, Backspace, `P` and Return.
+The host maps each printable character to a US key and optional Shift.
+QEMU's [input-send-event](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-input-send-event)
+delivers presses and releases. The guest must handle the resulting
+[PS/2 interrupts](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu),
+select the right line buffer, erase the X and paint the P.
+
+The fifth boot in `make test` runs the [keyboard checks](../check_keyboard.py)
+without opening a window. Look at `.build/typo.png` and `.build/edited.png`
+to see the change before Return. The test waits for the expected pixels
+because an unfinished line produces no serial reply. It also tries to
+assemble a scratch write from two different devices and reads guest
+memory directly to check the result. The sixth boot removes the entire
+i8042 controller and checks that COM1 still works with VGA.
+
+Run `make test-keys` for the [scan-code checks](../../hal/tests/test_keys.c)
+alone. These exercise modifier releases, extended keys, Pause and errors
+using host arrays.
 
 [The documentation test](../test_docs.py) follows local links and checks
 heading fragments as part of `make test`. Run it alone with

@@ -21,7 +21,7 @@ operations. A failure such as an unknown device prevents the later calls.
 | Check the handoff and call `account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
 | `contain_devices` | Stop the inherited disk controller and check the optional VGA window while the firmware map is active. |
 | `protect_image` | Map the image, interrupt controllers and any [validated framebuffer](../../hal/docs/README.md#which-video-pages-are-safe). |
-| `route_serial` | Allow the serial port to wake a waiting CPU. |
+| `route_console` | Route COM1 and, with a mapped display and a responding keyboard, [PS/2 input](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu) to the waiting CPU. |
 | `monitor` | Hand the developer the console. The local `state` object remains live because this call never returns. |
 
 ## Read a line of MAP

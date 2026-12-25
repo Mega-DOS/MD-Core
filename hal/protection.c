@@ -64,6 +64,9 @@ void install_exceptions(void) {
     // separate stacks so either can arrive during a fault on stack 1.
     for (int i = 0; i < 256; ++i)
         vector(i, (uintptr_t)fault_entry, i == 8 ? 2 : i == 2 ? 3 : 1);
+    // Both console interrupts wake the same polling loop. The handler
+    // acknowledges the APIC, then the loop checks both device registers.
+    vector(KEYBOARD_VECTOR, (uintptr_t)irq_entry, 0);
     vector(SERIAL_VECTOR, (uintptr_t)irq_entry, 0);
     vector(255, (uintptr_t)spurious_entry, 0);
     const struct descriptor gdtr = {sizeof gdt - 1, (uintptr_t)gdt};

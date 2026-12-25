@@ -37,7 +37,7 @@ ASM = {
     "firmware_exit": (0, set()), "firmware_map": (0, set()),
     "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
     "enter": (32, {"kernel_entry"}), "load_descriptors": (16, set()),
-    "irq_entry": (7 * 8 + 32, {"serial_interrupt"}),
+    "irq_entry": (7 * 8 + 32, {"console_interrupt"}),
     "fault_entry": (15 + 32, {"stop"}), "spurious_entry": (0, set()),
 }
 

@@ -9,6 +9,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 from ast import literal_eval
 from pathlib import Path
 import re
+import time
 
 from check_guest import HELP, banner, check_status, physical, require
 from screen import capture, save_screen
@@ -28,11 +29,9 @@ def font_rows():
     return font
 
 
-def compare(port, path, transcript):
-    width, height, actual = capture(port)
-    save_screen(path, width, height, actual)
-    require((width, height) == (1280, 800), f"Unexpected OVMF mode {width} x {height}")
-    expected = bytearray(len(actual))
+def compare(port, path, transcript, draft=""):
+    width, height = 1280, 800
+    expected = bytearray(width * height * 3)
     font = font_rows()
     accent, foreground = bytes.fromhex("52f7cb"), bytes.fromhex("e0efff")
 
@@ -44,6 +43,7 @@ def compare(port, path, transcript):
         lines.extend(line[i:i+88] for i in range(0, max(1, len(line)), 88))
     visible = lines[-32:]
     require(visible[-1] == "*", "Missing final prompt")
+    visible[-1] += draft
     for y, line in enumerate(visible):
         ink = accent if line.startswith("*") else foreground
         for x, char in enumerate(line):
@@ -55,11 +55,22 @@ def compare(port, path, transcript):
                         for scan in (top, top + 1):
                             start = 3 * (width*scan + left)
                             expected[start:start+6] = ink * 2
-    # The prompt is one character long. Its cursor underlines the next cell.
+    # Underline the cell after the prompt and any pending local input.
     top = 16 + 24*(len(visible)-1) + 20
     for scan in (top, top + 1):
-        start = 3 * (width*scan + 24 + 14)
+        start = 3 * (width*scan + 24 + 14*len(visible[-1]))
         expected[start:start+42] = accent * 14
+
+    # A serial prompt acknowledges the preceding paint. A keyboard edit
+    # sends no bytes on COM1, so wait for the pixels themselves to agree.
+    deadline = time.monotonic() + 2
+    while True:
+        w, h, actual = capture(port)
+        require((w, h) == (width, height), f"Unexpected OVMF mode {w} x {h}")
+        if expected == actual or not draft or time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
+    save_screen(path, width, height, actual)
     if expected != actual:
         first = next(i for i, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])
         y, x = divmod(first // 3, width)
