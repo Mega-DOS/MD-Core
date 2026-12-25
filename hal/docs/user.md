@@ -38,8 +38,9 @@ start clear. `iretq` consumes RIP, CS, flags, RSP and SS, enabling interrupts
 as the processor changes privilege. The user stack holds no kernel return
 address. See the [Intel system programming manual, volume 3](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
-`int 80h` is this fixture's exit convention. It's the only gate callable
-from ring 3. The processor changes stacks and saves the five words.
+Ring 3 can call two interrupt gates. `int 80h` exits, while
+[`int 81h`](../../monitor/docs/program.md#writing-a-byte) requests a stream operation.
+For both, the processor changes stacks and saves the five words.
 The stub adds the error and vector words and saves 15 registers. This
 gives 22 eight-byte words, or 176 bytes on the entry stack. The common
 path checks the saved CS before returning to the parked kernel caller.

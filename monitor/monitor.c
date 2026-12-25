@@ -403,14 +403,24 @@ static void result(struct process_result event) {
     text("\r\n");
 }
 
-static buffer_id borrowed;
+static buffer_id borrowed, destination;
 
-static void release_image(void) {
+static void release_program(struct process_result event) {
+    // Process has stopped using the stream. A refused launch never
+    // started a producer, so the destination must still be EMPTY.
+    if (destination) {
+        if (event.outcome == REFUSED) {
+            if (!buffer_cancel_begin(destination)) stop("program output rollback");
+        } else if (!buffer_finish(destination, event.outcome == EXITED && !event.rax && !event.output_failed)) {
+            text("Output incomplete\r\n");
+        }
+        destination = 0;
+    }
     if (!buffer_pin(borrowed, false)) stop("program buffer lifetime");
     borrowed = 0;
 }
 
-static void run(const struct machine *state, const char *name) {
+static void run(const struct machine *state, const char *name, const char *output) {
     struct program_image image = {0};
     struct process_result saved;
     if (name) {
@@ -423,6 +433,16 @@ static void run(const struct machine *state, const char *name) {
             text("RUN refused "); text(error ? error : "Buffer unavailable"); text("\r\n");
             return;
         }
+        if (output) {
+            buffer_id target = buffer_find(output);
+            error = buffer_begin(target, 0);
+            if (error) {
+                if (!buffer_pin(id, false)) stop("program pin rollback");
+                text("RUN refused "); text(error); text("\r\n");
+                return;
+            }
+            destination = target;
+        }
         borrowed = id;
     } else {
         if (!process_snapshot(state, &saved)) { text("No suspended process\r\n"); return; }
@@ -434,7 +454,7 @@ static void run(const struct machine *state, const char *name) {
     text("Running\r\n");
     terminal_present(&display, "", 0);
     struct process_result event = name
-        ? process_run(state, image.code, image.length, image.entry)
+        ? process_run(state, image.code, image.length, image.entry, destination)
         : process_continue(state);
     if (event.outcome == SUSPENDED) {
         // BREAK is global, even when a local command initiated the run.
@@ -445,7 +465,7 @@ static void run(const struct machine *state, const char *name) {
         text(event.resumable ? "BREAK  suspended\r\n" : "Unsafe context  suspended\r\n");
         return;
     }
-    release_image();
+    release_program(event);
     result(event);
 }
 
@@ -490,13 +510,13 @@ static void storage(const struct machine *state, const struct handoff *boot,
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
     char *line = editor->data;
-    // Split the private line in place. Three tokens cover POKE address byte.
+    // Split the private line in place. Only RUN accepts a fourth token.
     // Reject extra input before dispatch so a malformed write has no effect.
-    char *word[3];
+    char *word[4];
     unsigned count = 0;
     while (*line) {
         if (*line == ' ') { ++line; continue; }
-        if (count == 3) { text("Too many arguments\r\n"); return; }
+        if (count == 4 || (count == 3 && !equal(word[0], "RUN"))) { text("Too many arguments\r\n"); return; }
         word[count++] = line;
         while (*line && *line != ' ') ++line;
         if (*line) *line++ = 0;
@@ -510,7 +530,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
-             "RUN name  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
+             "RUN name [- output]  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "USER"))
@@ -548,11 +568,13 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);
-    else if (count == 2 && equal(op, "RUN")) run(state, word[1]);
-    else if (count == 1 && equal(op, "CONT")) run(state, NULL);
+    else if (count == 2 && equal(op, "RUN")) run(state, word[1], NULL);
+    else if (count == 4 && equal(op, "RUN") && equal(word[2], "-"))
+        run(state, word[1], word[3]);
+    else if (count == 1 && equal(op, "CONT")) run(state, NULL, NULL);
     else if (count == 1 && equal(op, "ABORT")) {
         if (!process_abort()) { text("No suspended process\r\n"); return; }
-        release_image();
+        release_program((struct process_result){.outcome = FAULTED});
         text("Aborted\r\n");
     }
     else text("Unknown command or arguments. Try HELP\r\n");

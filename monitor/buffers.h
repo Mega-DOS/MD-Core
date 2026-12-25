@@ -39,6 +39,8 @@ const char *buffer_export(buffer_id id, bool diagnostic, size_t *length);
 // Declare the minimum byte count up front. Pass zero for an unknown
 // length or an empty result. buffer_begin returns NULL on success.
 const char *buffer_begin(buffer_id id, size_t required);
+// Roll back a reservation only before the producer starts.
+bool buffer_cancel_begin(buffer_id id);
 bool buffer_append(buffer_id id, uint8_t byte);
 bool buffer_finish(buffer_id id, bool success);
 bool buffer_pin(buffer_id id, bool acquire);

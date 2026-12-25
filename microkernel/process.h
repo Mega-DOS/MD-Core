@@ -21,7 +21,7 @@ struct process_result {
     uint64_t vector, error;
     uintptr_t fault_address;
     unsigned ticks;
-    bool resumable;
+    bool resumable, output_failed;
     const struct nvme_report *data;
 };
 
@@ -29,7 +29,8 @@ struct process_result {
 bool process_snapshot(const struct machine *state, struct process_result *out);
 bool process_abort(void);
 struct process_result process_continue(const struct machine *state);
+// Zero means no output. The Monitor holds the reservation through suspension.
 struct process_result process_run(const struct machine *state, const uint8_t *code,
-                                  size_t length, unsigned entry);
+                                  size_t length, unsigned entry, uint64_t output);
 struct process_result process_test(const struct machine *state, enum fixture test, uintptr_t scratch);
 struct process_result process_driver(const struct machine *state, enum nvme_operation mode, uint64_t lba);

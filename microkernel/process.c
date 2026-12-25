@@ -7,6 +7,7 @@
 
 #include "process.h"
 #include "../hal/user.h"
+#include "../monitor/buffers.h"
 
 static uintptr_t fault_address;
 static unsigned process_ticks;
@@ -28,16 +29,27 @@ struct launch {
     uint64_t minimum, maximum;
     uint32_t grants, arguments;
     uint64_t reserved;
-    uint8_t padding[PAGE - 48];
+    struct { uint32_t role, handle, rights, flags; } stream;
+    uint8_t padding[PAGE - 64];
+};
+static_assert(offsetof(struct launch, stream) == 48);
+// The record describes authority. Only this private binding identifies
+// the Monitor reservation. No buffer ID or address crosses into ring 3.
+static buffer_id output_buffer;
+static bool output_failed;
+enum { OUTPUT_HANDLE = 11 };
+alignas(PAGE) static const struct launch output_record = {
+    0x504c444d, 1, 48, 64, 0, 3 * PAGE, 3 * PAGE, 1, 0, 0,
+    {2, OUTPUT_HANDLE, 2, 0x00080100}, {}
 };
 alignas(PAGE) static const struct launch record =
-    {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}};
+    {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}, {}};
 // Both driver modes own the private report page. Identify adds three
 // DMA pages. Only READ adds a submission and completion queue for I/O.
 alignas(PAGE) static const struct launch admin_record =
-    {0x504c444d, 1, 48, 48, 0, 7 * PAGE, 7 * PAGE, 0, 0, 0, {}};
+    {0x504c444d, 1, 48, 48, 0, 7 * PAGE, 7 * PAGE, 0, 0, 0, {}, {}};
 alignas(PAGE) static const struct launch read_record =
-    {0x504c444d, 1, 48, 48, 0, 9 * PAGE, 9 * PAGE, 0, 0, 0, {}};
+    {0x504c444d, 1, 48, 48, 0, 9 * PAGE, 9 * PAGE, 0, 0, 0, {}, {}};
 static_assert(sizeof record == PAGE);
 
 static void clear(void *p, size_t size) {
@@ -98,7 +110,7 @@ static struct process_result observation(const struct machine *state, enum outco
         .rdx = user_cpu.rdx, .flags = user_cpu.flags,
         .vector = user_cpu.vector, .error = user_cpu.error,
         .fault_address = user_cpu.vector == 14 ? fault_address : 0,
-        .ticks = process_ticks,
+        .ticks = process_ticks, .output_failed = output_failed,
         .resumable = stopped && user_ready(state) && safe_frame()
     };
 }
@@ -113,6 +125,8 @@ static void reclaim(void) {
     // A returned result already contains its own register values. Erase
     // the retained control frame before this slot can be reused.
     stopped = false;
+    output_buffer = 0;
+    output_failed = false;
     clear(user_code, PAGE);
     clear(stack, PAGE);
     clear(&user_cpu, sizeof user_cpu);
@@ -131,11 +145,21 @@ bool process_abort(void) {
 // Built-in tests are bounded and return a terminal result to the prompt.
 enum run_kind { UPLOADED, BUILTIN, TIMER_TEST };
 static struct process_result execute(const struct machine *state, enum run_kind kind) {
-    user_map(state, &record, (uintptr_t)stack);
+    user_map(state, output_buffer ? &output_record : &record, (uintptr_t)stack);
     uint64_t last = 0;
     for (;;) {
         user_slice();
-        if (user_cpu.vector != USER_TIMER) break;
+        if (kind == UPLOADED && user_cpu.vector == USER_STREAM) {
+            // INT 81h passes one byte in a register. No user pointer is
+            // followed. Complete the operation once before parking at
+            // the next instruction, even when BREAK arrived mid-call.
+            bool allowed = output_buffer && user_cpu.rcx == OUTPUT_HANDLE
+                && user_cpu.rax == 1 && user_cpu.rdx <= 255;
+            if (output_failed || !allowed || !buffer_append(output_buffer, user_cpu.rdx)) output_failed = true;
+            user_cpu.rax = output_failed ? 1 : 0;
+            // Each entry restarts the one-shot timer. Poll BREAK here
+            // too, or a tight loop of calls could postpone it forever.
+        } else if (user_cpu.vector != USER_TIMER) break;
         if (kind != TIMER_TEST) {
             if (kind == BUILTIN) {
                 if (!safe_frame()) break;
@@ -165,7 +189,7 @@ static struct process_result execute(const struct machine *state, enum run_kind 
 }
 
 struct process_result process_run(const struct machine *state, const uint8_t *code,
-                                  size_t length, unsigned entry) {
+                                  size_t length, unsigned entry, uint64_t output) {
     if (stopped || !user_ready(state) || !code || !length || length > PAGE || entry >= length)
         return (struct process_result){.outcome = REFUSED};
     // Only a validated image reaches this point. The Monitor's staging
@@ -174,6 +198,8 @@ struct process_result process_run(const struct machine *state, const uint8_t *co
     volatile uint8_t *page = user_code;
     for (size_t i = 0; i < length; ++i) page[i] = code[i];
     prepare(entry);
+    output_buffer = output;
+    if (output) user_cpu.rdx = output_record.length;
     return execute(state, UPLOADED);
 }
 

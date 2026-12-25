@@ -203,6 +203,14 @@ bool buffer_pin(buffer_id id, bool acquire) {
     return true;
 }
 
+bool buffer_cancel_begin(buffer_id id) {
+    struct slot *s = resolve(id);
+    if (!s || s->pinned || s->info.state != IN_USE || s->info.length || s->failed) return false;
+    s->required = 0;
+    s->info.state = EMPTY;
+    return true;
+}
+
 bool buffer_append(buffer_id id, uint8_t byte) {
     struct slot *s = resolve(id);
     if (!s || s->pinned || s->info.state != IN_USE) return false;

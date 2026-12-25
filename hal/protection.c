@@ -25,6 +25,7 @@ static uint64_t gdt[7] = {0, 0x00af9b000000ffff, 0x00cf93000000ffff};
 static uint8_t tss[104];
 static struct stack emergency, double_fault, nmi, privilege;
 void exit_entry(void);
+void stream_entry(void);
 void timer_entry(void);
 void trap0(void);
 void trap1(void);
@@ -112,7 +113,10 @@ void install_exceptions(void) {
     vector(19, (uintptr_t)trap19, 1);
     vector(USER_TIMER, (uintptr_t)timer_entry, 0);
     vector(USER_EXIT, (uintptr_t)exit_entry, 0);
-    idt[USER_EXIT].flags |= 0x6000; // Only this gate accepts INT from ring 3.
+    vector(USER_STREAM, (uintptr_t)stream_entry, 0);
+    // DPL 3 allows software INT only for exit and the returning stream call.
+    idt[USER_EXIT].flags |= 0x6000;
+    idt[USER_STREAM].flags |= 0x6000;
     vector(255, (uintptr_t)spurious_entry, 0);
     const struct descriptor gdtr = {sizeof gdt - 1, (uintptr_t)gdt};
     const struct descriptor idtr = {sizeof idt - 1, (uintptr_t)idt};

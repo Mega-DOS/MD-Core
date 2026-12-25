@@ -13,6 +13,18 @@ SPIN = bytes.fromhex("48ffc0ebfb")  # inc rax; loop, leaving RSP untouched
 EXIT = bytes.fromhex("b82a000000cd80")  # exit status 42 through the Stage 0 trap
 
 
+# Read the first grant's handle from MDLP+48+4. For each byte, load
+# EAX=1 (write), EDX=byte and call INT 81h. A nonzero status branches
+# straight to INT 80h so the program reports the failure to the Monitor.
+def hello():
+    message = b"Hello, Mega-DOS!"
+    code = bytearray.fromhex("8b4934")
+    for i, byte in enumerate(message):
+        code.extend(bytes.fromhex("b801000000 ba") + struct.pack("<I", byte))
+        code.extend(bytes.fromhex("cd81 85c0 0f85") + struct.pack("<i", 20 * (len(message)-1-i)))
+    return bytes(code) + bytes.fromhex("cd80")
+
+
 def executable(code):
     """Wrap x86-64 code bytes in the exact one-section monitor PE subset."""
     if not code or len(code) > 4096:
@@ -47,7 +59,7 @@ def main():
     parser.add_argument("directory", nargs="?", type=Path, default=Path("."))
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
-    for name, payload in (("SPIN.EXE", SPIN), ("EXIT.EXE", EXIT)):
+    for name, payload in (("SPIN.EXE", SPIN), ("EXIT.EXE", EXIT), ("HELLO.EXE", hello())):
         path = args.directory / name
         path.write_bytes(executable(payload))
         print(f"Wrote {path} ({len(payload)} code bytes, 1024 image bytes)")

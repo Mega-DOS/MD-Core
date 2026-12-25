@@ -9,7 +9,7 @@
 #include "hal.h"
 enum { USER_TEXT = 0x40001000, USER_RECORD = 0x40003000,
        USER_STACK = 0x40005000, USER_TOP = USER_STACK + PAGE,
-       USER_CS = 0x33, USER_SS = 0x2b, USER_EXIT = 0x80, USER_TIMER = 0x50 };
+       USER_CS = 0x33, USER_SS = 0x2b, USER_EXIT = 0x80, USER_STREAM = 0x81, USER_TIMER = 0x50 };
 // Match switch.S. IRETQ consumes the last five fields in this order.
 struct cpu_frame {
     uint64_t rax, rbx, rcx, rdx, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15;

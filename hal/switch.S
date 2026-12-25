@@ -140,6 +140,14 @@ timer_entry:
     pushq $80
     jmp .Lcapture
 
+// INT 81h saves the instruction after the call. Tag the same hardware
+// frame as exit so Process can supply RAX and resume at that instruction.
+.globl stream_entry
+stream_entry:
+    pushq $0
+    pushq $129
+    jmp .Lcapture
+
 .globl exit_entry
 exit_entry:
     // INT 80h crosses privilege levels. The CPU fetched RSP0 from the

@@ -55,13 +55,47 @@ def check_exit(port):
         require(result == b"Running\r\nUser CS 33  exit 42\r\n*", f"Bad user exit: {result!r}")
 
 
+def check_output(port):
+    from artifacts import export
+    from check_guest import require
+    from program import executable, hello
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+
+    for name in ("HELLO", "DEST"):
+        require(port.line(f"CREATE {name} 4K".encode()) == b"OK\r\n*", "Create " + name)
+    upload(port, "HELLO", executable(hello()))
+    before = port.line(b"BUFFERS")
+    for args in (b"BADIMAGE - DEST", b"HELLO - HELLO", b"HELLO - MISSING"):
+        require(port.line(b"RUN " + args).startswith(b"RUN refused "), f"Accepted {args!r}")
+        require(port.line(b"BUFFERS") == before, "Refusal changed reservations")
+    reply = port.line(b"RUN HELLO - DEST")
+    require(reply == b"Running\r\nUser CS 33  exit 0\r\n*", f"Output launch: {reply!r}")
+    require(b"|Hello, Mega-DOS!|" in port.line(b"EXAM DEST 0"), "Bad output preview")
+    require(port.line(b"RUN HELLO - DEST").startswith(b"RUN refused "), "Overwrote output")
+    require(port.line(b"RUN HELLO").endswith(b"exit 1\r\n*"), "Stale output grant")
+    with TemporaryDirectory() as folder:
+        path, size = export(port, "DEST", Path(folder) / "hello")
+        require(size == 16 and path.read_bytes() == b"Hello, Mega-DOS!", "Bad SAVE")
+    # Send the role number instead of the granted handle, then report
+    # success anyway. No byte may escape and the result cannot be saved.
+    port.line(b"CREATE WRONG 4K")
+    port.line(b"CREATE DENIED 4K")
+    upload(port, "WRONG", executable(bytes.fromhex(
+        "b902000000 b801000000 ba41000000 cd81 31c0 cd80")))
+    result = port.line(b"RUN WRONG - DENIED")
+    require(b"Output incomplete" in result and b"exit 0" in result, f"Bad handle: {result!r}")
+    require(b"Outside buffer length" in port.line(b"EXAM DENIED 0"), "Unauthorized byte")
+    print("Output HELLO wrote exactly 16 bytes through its grant")
+
+
 def check_control(port):
     import re
     import time
     from program import SPIN, executable
     from check_guest import physical, require
 
-    def interrupt(line):
+    def interrupt(line, output=False):
         port.write(line + b"\r\n")
         port.expect(b"Running\r\n")
         # Let several timer slices pass before sampling the selectors.
@@ -85,8 +119,12 @@ def check_control(port):
         require([i for i, v in enumerate(entries) if v] == [1, 3, 5], "Stray user page")
         require([v & ((1 << 63) | 7) for v in (entries[1], entries[3], entries[5])]
                 == [5, (1 << 63) | 5, (1 << 63) | 7], "User permissions")
-        launch = physical(port, entries[3] & 0xffffffffff000, count=6)
-        require(launch == [0x00300001504c444d, 48, 12288, 12288, 0, 0], "Bad launch page")
+        expected = [0x00300001504c444d, 64 if output else 48, 12288, 12288, int(output), 0]
+        if output:
+            # Two little-endian pairs of u32 values: role/handle and rights/view.
+            expected += [(11 << 32) | 2, (0x00080100 << 32) | 2]
+        launch = physical(port, entries[3] & 0xffffffffff000, count=len(expected))
+        require(launch == expected, f"Bad launch page: {launch!r}")
         port.write(b"\x00")  # ordinary data cannot request a stop
         time.sleep(0.025)
         require(port.send_break() == b"BREAK  suspended\r\n*", "BREAK did not suspend")
@@ -117,6 +155,11 @@ def check_control(port):
         require(port.line(verb) == b"No suspended process\r\n*", "Stale process")
     require(port.line(b"BUFFERS") == saved, "Process lifetime changed inventory")
     require(port.line(b"RUN DONE").endswith(b"exit 42\r\n*"), "Relaunch failed")
+    require(port.line(b"CREATE PARKED 4K") == b"OK\r\n*", "Create parked destination")
+    interrupt(b"RUN LOOP - PARKED", output=True)
+    require(port.line(b"DROP PARKED") == b"Buffer in use\r\n*", "Dropped live output")
+    require(port.line(b"ABORT") == b"Output incomplete\r\nAborted\r\n*", "Abort output")
+    require(port.line(b"DROP PARKED") == b"OK\r\n*", "Output still pinned")
     print(f"RUN    observed ring 3, BREAK / CONT counter {first} -> {second}, ABORT and relaunch")
 
 
