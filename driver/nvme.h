@@ -8,6 +8,10 @@
 #pragma once
 #include <stdint.h>
 
+// These are the three built-in requests the Process slot may launch.
+// The report keeps a 32-bit field so the ring 3 image sees fixed bytes.
+enum nvme_operation { NVME_IDENTIFY, NVME_FAULT_PROBE, NVME_READ_BLOCK };
+
 struct nvme_report {
     uint64_t lba, blocks;
     uint32_t mode, block_bytes, nsid;

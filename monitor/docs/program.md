@@ -17,9 +17,10 @@ section is initialized, readable and executable, but not writable. Its raw
 extent is at most one page and can include file-alignment padding. The entry
 must fall inside the initialized virtual size, never in padding or zero-fill.
 
-The loader copies the complete logical `.text` bytes into a cleared 4096 byte
-private page. The caller maps that page RX at `0x40001000`. The returned entry
-is an offset within that page. The launch stub supplies `RCX = MDLP` and
+The validator stages the complete logical `.text` bytes in its own 4096 byte
+page. Process copies only a validated image into its private code page, which
+the HAL maps RX at `0x40001000`. The returned entry is an offset within that
+page. The launch stub supplies `RCX = MDLP` and
 `RDX = 48`, with the initial stack top at `0x40006000`. The image base page is
 reserved for the image layout and the stack occupies the next usable page
 after its lower guard. The validator does not perform relocations, map pages,
@@ -27,11 +28,13 @@ create a process or interpret imports, resources, TLS, exception metadata,
 additional sections or general Windows PE behavior. Those requirements are
 refused.
 
-`program_load` accepts a live buffer ID and caller-provided page and entry
-outputs. It checks every file range before reading through the public buffer
-API, returns a short printable reason on failure, and retains no buffer
-reference. The monitor must keep a source buffer in use for the duration of
-copying if concurrent buffer mutation is later introduced. Stage 0 is
+`program_load` accepts a live buffer ID and returns a read-only view of its
+staging page, logical length and entry. It checks every file range before
+reading through the public buffer interface, returns a short printable reason
+on failure, and retains no buffer reference. Process copies the view before
+execution. A later load may reuse that staging page. The monitor must keep a source
+buffer in use for the duration of copying if concurrent buffer mutation is
+later introduced. Stage 0 is
 single-threaded, so the current monitor command loop supplies that exclusion.
 
 ## Operator examples

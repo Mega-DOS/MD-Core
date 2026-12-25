@@ -124,8 +124,8 @@ static unsigned run(struct nvme_report *report) {
     report->blocks = RESPONSE(uint64_t, 0);
     report->nsid = 1;
     for (unsigned i = 0; i < 8; ++i) report->eui[i] = RESPONSE(uint8_t, 120 + i);
-    if (report->blocks < 3 || report->mode > 2) return 8;
-    if (report->mode == 1) {
+    if (report->blocks < 3 || report->mode > NVME_READ_BLOCK) return 8;
+    if (report->mode == NVME_FAULT_PROBE) {
         // Give QMP a bounded sampling window in this fault fixture only.
         // Then try to read the I/O submission page. Identification has
         // no use for it. Even a successful load of zero is a test failure.
@@ -133,7 +133,7 @@ static unsigned run(struct nvme_report *report) {
         (void)REG32(0x4000);
         return 4;
     }
-    unsigned result = report->mode == 2 ? read_disk(report) : 0;
+    unsigned result = report->mode == NVME_READ_BLOCK ? read_disk(report) : 0;
 
     REG32(CC) = ENABLE | (1 << 14); // Normal shutdown notification.
     return wait_status(1 | (2 << 2)) ? result : 9;

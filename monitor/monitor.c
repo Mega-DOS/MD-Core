@@ -123,16 +123,17 @@ static void report(const struct handoff *boot, const struct machine *state) {
     pool_status();
 }
 
-static void registers(void) {
-    if (process_stopped()) {
-        text("User CS "); number(user_cpu.cs, 16);
-        text("  RIP "); number(user_cpu.rip, 16);
-        text("  RSP "); number(user_cpu.rsp, 16);
-        text("  RAX "); number(user_cpu.rax, 16);
-        text("\r\nRBX "); number(user_cpu.rbx, 16);
-        text("  RCX "); number(user_cpu.rcx, 16);
-        text("  RDX "); number(user_cpu.rdx, 16);
-        text("  FLAGS "); number(user_cpu.flags, 16); text("\r\n");
+static void registers(const struct machine *state) {
+    struct process_result saved;
+    if (process_snapshot(state, &saved)) {
+        text("User CS "); number(saved.cs, 16);
+        text("  RIP "); number(saved.rip, 16);
+        text("  RSP "); number(saved.rsp, 16);
+        text("  RAX "); number(saved.rax, 16);
+        text("\r\nRBX "); number(saved.rbx, 16);
+        text("  RCX "); number(saved.rcx, 16);
+        text("  RDX "); number(saved.rdx, 16);
+        text("  FLAGS "); number(saved.flags, 16); text("\r\n");
         return;
     }
     struct registers r;
@@ -380,23 +381,23 @@ static void transfer(struct line *editor, const char *op, const char *name, bool
     while (*result) terminal_put(&display, *result++, false);
 }
 
-static void result(enum outcome outcome) {
-    if (outcome == REFUSED) {
+static void result(struct process_result event) {
+    if (event.outcome == REFUSED) {
         text("Launch refused\r\n");
         return;
     }
-    if (process_ticks == 4 && user_cpu.vector == 6) {
-        text("Timer 4 preemptions  progress "); number(user_cpu.rax, 10);
+    if (event.ticks == 4 && event.vector == 6) {
+        text("Timer 4 preemptions  progress "); number(event.rax, 10);
         text("  stack intact\r\n");
     }
-    text("User CS "); number(user_cpu.cs, 16);
-    if (outcome == EXITED) {
-        text("  exit "); number(user_cpu.rax, 10);
+    text("User CS "); number(event.cs, 16);
+    if (event.outcome == EXITED) {
+        text("  exit "); number(event.rax, 10);
     } else {
-        text("  fault "); number(user_cpu.vector, 10);
-        text("  error "); number(user_cpu.error, 16);
-        if (user_cpu.vector == 14) {
-            text("  address "); number(fault_address, 16);
+        text("  fault "); number(event.vector, 10);
+        text("  error "); number(event.error, 16);
+        if (event.vector == 14) {
+            text("  address "); number(event.fault_address, 16);
         }
     }
     text("\r\n");
@@ -410,60 +411,66 @@ static void release_image(void) {
 }
 
 static void run(const struct machine *state, const char *name) {
-    unsigned entry = 0;
+    struct program_image image = {0};
+    struct process_result saved;
     if (name) {
-        // Check ownership BEFORE the loader touches the private code
-        // page. Even a malformed second RUN must leave a stop resumable.
-        if (process_stopped()) { text("RUN refused Process suspended\r\n"); return; }
+        // Check occupancy before parsing. A refused RUN cannot alter the
+        // code page or frame retained by an interrupted Process.
+        if (process_snapshot(state, &saved)) { text("RUN refused Process suspended\r\n"); return; }
         buffer_id id = buffer_find(name);
-        const char *error = program_load(id, user_code, &entry);
+        const char *error = program_load(id, &image);
         if (error || !buffer_pin(id, true)) {
             text("RUN refused "); text(error ? error : "Buffer unavailable"); text("\r\n");
             return;
         }
         borrowed = id;
     } else {
-        if (!process_stopped()) { text("No suspended process\r\n"); return; }
-        if (!borrowed || !buffer_capacity(borrowed) || !process_resumable(state)) {
+        if (!process_snapshot(state, &saved)) { text("No suspended process\r\n"); return; }
+        if (!borrowed || !buffer_capacity(borrowed) || !saved.resumable) {
             text("CONT refused Unsafe context\r\n");
             return;
         }
     }
     text("Running\r\n");
     terminal_present(&display, "", 0);
-    enum outcome out = name ? process_run(state, entry) : process_continue(state);
-    if (out == SUSPENDED) {
+    struct process_result event = name
+        ? process_run(state, image.code, image.length, image.entry)
+        : process_continue(state);
+    if (event.outcome == SUSPENDED) {
         // BREAK is global, even when a local command initiated the run.
         for (unsigned i = 0; i < 2; ++i) {
             lines[i].used = 0;
             lines[i].invalid = lines[i].cr = false;
         }
-        text(process_resumable(state) ? "BREAK  suspended\r\n" : "Unsafe context  suspended\r\n");
+        text(event.resumable ? "BREAK  suspended\r\n" : "Unsafe context  suspended\r\n");
         return;
     }
     release_image();
-    result(out);
+    result(event);
 }
 
 static void storage(const struct machine *state, const struct handoff *boot,
-                    unsigned mode, uint64_t lba) {
-    const struct nvme_report *r = process_driver(state, mode, lba);
-    if (!r) { text("Launch refused\r\n"); return; }
-    if (user_cpu.vector == 14) {
-        text("Driver fault "); number(fault_address, 16);
-        text("  CS "); number(user_cpu.cs, 16); text("  controller stopped\r\n");
+                    enum nvme_operation mode, uint64_t lba) {
+    struct process_result event = process_driver(state, mode, lba);
+    if (event.outcome == REFUSED) { text("Launch refused\r\n"); return; }
+    if (event.vector == 14) {
+        text("Driver fault "); number(event.fault_address, 16);
+        text("  CS "); number(event.cs, 16); text("  controller stopped\r\n");
         return;
     }
-    if (mode == 2 && user_cpu.vector == USER_EXIT && user_cpu.rax == 2) {
+    if (mode == NVME_READ_BLOCK && event.outcome == EXITED && event.rax == 2) {
         text("READ out of range\r\n");
         return;
     }
-    if (user_cpu.vector != USER_EXIT || user_cpu.rax || mode == 1) {
-        text("Driver failed  vector "); number(user_cpu.vector, 10);
-        text("  code "); number(user_cpu.rax, 10); text("\r\n");
+    // Process makes data visible only after successful driver retirement.
+    // The monitor still decides whether this is the intended boot disk.
+    const struct nvme_report *r = event.data;
+    if (!r) {
+        text("Driver failed  vector "); number(event.vector, 10);
+        text("  code "); number(event.rax, 10); text("\r\n");
         return;
     }
-    if (mode == 2) {
+    if (mode == NVME_READ_BLOCK) {
         if (!boot_match(boot, r, state->dma.serial, lba)) {
             text("READ refused Boot identity mismatch\r\n");
             return;
@@ -478,7 +485,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     text(" NS "); number(r->nsid, 10);
     text(" blocks "); number(r->blocks, 10);
     text(" bytes "); number(r->block_bytes, 10);
-    text("  CS "); number(user_cpu.cs, 16); text("\r\n");
+    text("  CS "); number(event.cs, 16); text("\r\n");
 }
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
@@ -512,8 +519,8 @@ static void command(struct line *editor, const struct handoff *boot, const struc
         result(process_test(state, DENIED, (uintptr_t)scratch));
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "TIMER"))
         result(process_test(state, SPINNER, (uintptr_t)scratch));
-    else if (count == 2 && equal(op, "TEST") && equal(word[1], "NVME")) storage(state, boot, 0, 0);
-    else if (count == 2 && equal(op, "TEST") && equal(word[1], "DRIVERFAULT")) storage(state, boot, 1, 0);
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "NVME")) storage(state, boot, NVME_IDENTIFY, 0);
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "DRIVERFAULT")) storage(state, boot, NVME_FAULT_PROBE, 0);
     else if (count == 2 && equal(op, "READ")) {
         uint64_t lba = 0;
         for (const char *p = word[1]; *p; ++p) {
@@ -524,10 +531,10 @@ static void command(struct line *editor, const struct handoff *boot, const struc
             }
             lba = lba * 10 + d;
         }
-        storage(state, boot, 2, lba);
+        storage(state, boot, NVME_READ_BLOCK, lba);
     }
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
-    else if (count == 1 && equal(op, "REGS")) registers();
+    else if (count == 1 && equal(op, "REGS")) registers(state);
     else if (count == 1 && equal(op, "MAP")) memory_map(boot);
     else if (count == 3 && equal(op, "CREATE")) buffer_result(buffer_create(word[1], word[2]));
     else if (count == 1 && equal(op, "BUFFERS")) inventory();
@@ -544,8 +551,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 2 && equal(op, "RUN")) run(state, word[1]);
     else if (count == 1 && equal(op, "CONT")) run(state, NULL);
     else if (count == 1 && equal(op, "ABORT")) {
-        if (!process_stopped()) { text("No suspended process\r\n"); return; }
-        process_abort();
+        if (!process_abort()) { text("No suspended process\r\n"); return; }
         release_image();
         text("Aborted\r\n");
     }

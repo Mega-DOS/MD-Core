@@ -1,21 +1,35 @@
-// microkernel/process.h  |  One bounded Stage 0 execution slot.
+// microkernel/process.h  |  Report one Stage 0 Process lifetime.
 //
-// Only the trusted monitor requests a launch. See docs/README.md.
+// Monitor receives values copied after a transition, never the live CPU
+// frame or executable page. A driver report is available only after HAL
+// retirement succeeds. See docs/README.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../hal/user.h"
+#include "../hal/hal.h"
+#include "../driver/nvme.h"
 
 enum outcome { REFUSED, EXITED, FAULTED, SUSPENDED };
 enum fixture { SIMPLE, DENIED, SPINNER };
-extern unsigned process_ticks;
-extern uintptr_t fault_address;
-bool process_stopped(void);
-bool process_resumable(const struct machine *state);
-void process_abort(void);
-enum outcome process_continue(const struct machine *state);
-struct nvme_report;
-const struct nvme_report *process_driver(const struct machine *state, unsigned mode, uint64_t lba);
-enum outcome process_run(const struct machine *state, unsigned entry);
-enum outcome process_test(const struct machine *state, enum fixture test, uintptr_t scratch);
+
+// This is a value snapshot. It cannot alter the frame used by CONT.
+// The data pointer, when present, lasts until the next Process launch.
+struct process_result {
+    enum outcome outcome;
+    uint64_t cs, rip, rsp, rax, rbx, rcx, rdx, flags;
+    uint64_t vector, error;
+    uintptr_t fault_address;
+    unsigned ticks;
+    bool resumable;
+    const struct nvme_report *data;
+};
+
+// An occupied slot can be inspected even when its frame is unsafe to resume.
+bool process_snapshot(const struct machine *state, struct process_result *out);
+bool process_abort(void);
+struct process_result process_continue(const struct machine *state);
+struct process_result process_run(const struct machine *state, const uint8_t *code,
+                                  size_t length, unsigned entry);
+struct process_result process_test(const struct machine *state, enum fixture test, uintptr_t scratch);
+struct process_result process_driver(const struct machine *state, enum nvme_operation mode, uint64_t lba);

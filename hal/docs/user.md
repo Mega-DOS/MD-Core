@@ -73,5 +73,8 @@ of the marker, and requires RAX to advance. It resumes with the saved
 flags, so even a tick between the compare and the branch is safe. After
 four interruptions the kernel changes just the compared byte. The
 resumed program reaches UD2, which deliberately raises fault 6. The
-next launch gets a clean stack. The countdown demonstrates preemption
-on this guest and makes no promise about real time.
+next launch gets a clean stack. Process copies selected CPU values into a
+read-only observation before the Monitor sees them. The live frame stays
+private to HAL and Process, so displaying `REGS` cannot change a later
+`CONT`. The countdown demonstrates preemption on this guest and makes no
+promise about real time.

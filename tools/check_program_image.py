@@ -104,7 +104,11 @@ def check_control(port):
     first = interrupt(b"RUN LOOP")
     require(b"IN USE" in port.line(b"BUFFERS"), "Lost image pin")
     require(port.line(b"DROP LOOP") == b"Buffer in use\r\n*", "Dropped live program")
-    require(port.line(b"RUN DONE").startswith(b"RUN refused "), "Overwrote suspended context")
+    saved_frame = port.line(b"REGS")
+    require(port.line(b"RUN DONE") == b"RUN refused Process suspended\r\n*",
+            "Started a second image over the suspended Process")
+    require(port.line(b"REGS") == saved_frame, "Refusal changed the saved Process")
+    require(b"IN USE" in port.line(b"BUFFERS"), "Refusal released the image pin")
     require(port.line(b"TEST USER") == b"Launch refused\r\n*", "Reused live slot")
     second = interrupt(b"CONT")
     require(second > first > 0, "CONT failed to advance from the saved counter")

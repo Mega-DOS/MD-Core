@@ -1,6 +1,6 @@
 // monitor/program.c | Bounded Stage 0 PE32+ validator and text copier.
-// Input is an immutable complete monitor buffer; the caller owns the private
-// executable page. See docs/program.md. No libc or image-controlled pointers.
+// Input is an immutable complete monitor buffer. This module stages
+// validated bytes; Process owns the executable page. See docs/program.md. No libc or image-controlled pointers.
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 #include "program.h"
 
@@ -37,7 +37,10 @@ static void clear_page(uint8_t *page) {
     for (unsigned i = 0; i < 4096; ++i) p[i] = 0;
 }
 
-const char *program_load(buffer_id id, uint8_t *code, unsigned *entry) {
+static uint8_t staged[4096];
+
+const char *program_load(buffer_id id, struct program_image *out) {
+    *out = (struct program_image){0};
     size_t length;
     uint8_t byte;
     uint16_t machine, sections, optional_bytes, magic, characteristics;
@@ -47,7 +50,7 @@ const char *program_load(buffer_id id, uint8_t *code, unsigned *entry) {
     if (!id) return "No such buffer";
     const char *error = buffer_export(id, false, &length);
     if (error) return error;
-    clear_page(code);
+    clear_page(staged);
     if (length < 64 || !read_u16(id, length, 0, &magic) || magic != 0x5a4d)
         return "Missing DOS MZ header";
     if (!read_u32(id, length, 0x3c, &pe) || pe < 64 || pe > length || length - pe < 24)
@@ -107,8 +110,8 @@ const char *program_load(buffer_id id, uint8_t *code, unsigned *entry) {
     // logical bytes are copied; all remaining page bytes stay zero.
     for (uint32_t i = 0; i < virtual_size; ++i) {
         if (!buffer_read(id, (size_t)raw_offset + i, &byte)) return "Truncated .text bytes";
-        code[i] = byte;
+        staged[i] = byte;
     }
-    *entry = entry_rva - section_rva;
+    *out = (struct program_image){staged, virtual_size, entry_rva - section_rva};
     return NULL;
 }

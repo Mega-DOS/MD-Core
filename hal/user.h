@@ -1,6 +1,7 @@
 // hal/user.h  |  Integer-only x64 boundary for one Stage 0 process.
 //
-// The saved registers stay in supervisor RAM. See docs/user.md.
+// Only HAL and Process include this internal CPU contract. Monitor sees
+// copied Process results and cannot modify a parked frame. See docs/user.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 

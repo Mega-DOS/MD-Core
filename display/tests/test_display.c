@@ -117,24 +117,22 @@ void serial_write(uint8_t byte) {
     wire[sent++] = byte;
 }
 
-// The test never requests STATUS or REGS. Supply the missing HAL symbols
-// so we can link monitor.c on a host with no x86 registers or real UART.
-const struct nvme_report *process_driver(const struct machine *s, unsigned mode, uint64_t lba) {
+// This host test exercises display and command echo only. The live Q35
+// checks own Process behavior, so these declarations keep its HAL absent.
+struct process_result process_driver(const struct machine *s, enum nvme_operation mode, uint64_t lba) {
     (void)s; (void)mode; (void)lba; abort();
 }
-uint8_t user_code[PAGE];
 [[noreturn]] void stop(const char *reason) { (void)reason; abort(); }
-bool process_stopped(void) { return false; }
-bool process_resumable(const struct machine *s) { (void)s; abort(); }
-void process_abort(void) { abort(); }
-enum outcome process_continue(const struct machine *s) { (void)s; abort(); }
-enum outcome process_run(const struct machine *s, unsigned entry) {
-    (void)s; (void)entry; abort();
+bool process_snapshot(const struct machine *s, struct process_result *out) {
+    (void)s; (void)out; return false;
 }
-struct cpu_frame user_cpu;
-uintptr_t fault_address;
-unsigned process_ticks;
-enum outcome process_test(const struct machine *s, enum fixture test, uintptr_t scratch) {
+bool process_abort(void) { abort(); }
+struct process_result process_continue(const struct machine *s) { (void)s; abort(); }
+struct process_result process_run(const struct machine *s, const uint8_t *code,
+                                  size_t length, unsigned entry) {
+    (void)s; (void)code; (void)length; (void)entry; abort();
+}
+struct process_result process_test(const struct machine *s, enum fixture test, uintptr_t scratch) {
     (void)s; (void)test; (void)scratch; abort();
 }
 uint64_t serial_interrupts(void) { abort(); }

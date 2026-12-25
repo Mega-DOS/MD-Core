@@ -47,7 +47,7 @@ bool boot_match(const struct handoff *boot, const struct nvme_report *r,
         0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b
     };
     uint64_t first = disk_word(hd + 8), length = disk_word(hd + 16);
-    return r->mode == 2 && r->lba == block && r->block_bytes == 512
+    return r->mode == NVME_READ_BLOCK && r->lba == block && r->block_bytes == 512
         && block < r->blocks && r->blocks == 135168
         && same(header, "EFI PART", 8) && disk_word(header + 24) == 1
         && disk_word(header + 32) == r->blocks - 1 && same(header + 56, boot->disk_guid, 16)

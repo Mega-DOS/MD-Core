@@ -15,7 +15,8 @@ def check_driver(port):
                               (b"TEST DRIVERFAULT", b"Driver fault 40204000"),
                               (b"TEST NVME", identity)):
         reply = check_admin_binding(port) if command == b"TEST DRIVERFAULT" else port.line(command)
-        require(reply.startswith(expected) and b"  CS 33" in reply, f"Driver: {reply!r}")
+        suffix = b"  CS 33  controller stopped\r\n*" if command == b"TEST DRIVERFAULT" else b"  CS 33\r\n*"
+        require(reply == expected + suffix, f"Driver leaked an unexpected result: {reply!r}")
         check_driver_dma(port)
         print(reply.decode().strip())
 

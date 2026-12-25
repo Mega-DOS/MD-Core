@@ -25,6 +25,29 @@ operations. A failure such as an unknown device prevents the later calls.
 | `route_console` | Route COM1 and, with a mapped display and a responding keyboard, [PS/2 input](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu) to the waiting CPU. |
 | `monitor` | Hand the developer the console. The static `state` object holds the evidence for `STATUS`. |
 
+## Follow a Process result
+
+[Process](../process.c) owns one Stage 0 slot. On an uploaded `RUN`, the
+Monitor validates a complete buffer and Process copies the staged bytes into
+its own code page. The [HAL](../../hal/docs/user.md) maps the page read-only
+and executable before entering ring 3. The live CPU frame and code page are
+private to HAL and Process.
+
+A timer, exit or fault returns to Process first. Process copies selected
+registers and fault facts into a value result. A BREAK leaves the frame and
+stack in the slot; `REGS` gets a read-only snapshot, and `CONT` checks that
+frame again before resuming it. An unsafe frame stays inspectable until
+`ABORT`. A refused `RUN` never changes that frame. The Monitor keeps the
+named buffer pinned until the run ends or is aborted.
+
+The built-in NVMe driver uses the same result path. Process disconnects its
+user mapping, then HAL stops the controller and revokes DMA access. Only a
+successful driver exit after that retirement carries a data pointer to the
+Monitor. The Monitor separately checks the firmware boot identity before
+showing disk bytes. If HAL cannot prove safe retirement, it stops the machine
+instead of returning a result. [The Q35 checks](../../tools/check_storage.py)
+observe the live grants and the retired controller independently.
+
 ## Read a line of MAP
 
 A **frame** is one physical chunk of RAM. A **page** is the corresponding

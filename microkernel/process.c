@@ -6,9 +6,10 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "process.h"
+#include "../hal/user.h"
 
-uintptr_t fault_address;
-unsigned process_ticks;
+static uintptr_t fault_address;
+static unsigned process_ticks;
 static bool stopped;
 alignas(PAGE) static uint8_t stack[PAGE];
 // A5 MDLP launch header. The reserved fields, grant and argument
@@ -59,8 +60,6 @@ static void prepare(unsigned entry) {
     process_ticks = 0;
 }
 
-bool process_stopped(void) { return stopped; }
-
 static bool user_selector(uint16_t selector) {
     // These are the only GDT slots a user can load into DS/ES/FS/GS.
     // The low two bits are the requested privilege level. Never allow
@@ -80,17 +79,40 @@ static bool safe_frame(void) {
         && (user_cpu.flags & 0x7200) == 0x200;
 }
 
-bool process_resumable(const struct machine *state) {
-    return stopped && user_ready(state) && safe_frame();
+static struct process_result observation(const struct machine *state, enum outcome outcome) {
+    // Copy after the HAL has returned to its kernel map. No caller can
+    // mutate the parked IRETQ frame through this value.
+    return (struct process_result){
+        .outcome = outcome,
+        .cs = user_cpu.cs, .rip = user_cpu.rip, .rsp = user_cpu.rsp,
+        .rax = user_cpu.rax, .rbx = user_cpu.rbx, .rcx = user_cpu.rcx,
+        .rdx = user_cpu.rdx, .flags = user_cpu.flags,
+        .vector = user_cpu.vector, .error = user_cpu.error,
+        .fault_address = user_cpu.vector == 14 ? fault_address : 0,
+        .ticks = process_ticks,
+        .resumable = stopped && user_ready(state) && safe_frame()
+    };
 }
 
-void process_abort(void) {
+bool process_snapshot(const struct machine *state, struct process_result *out) {
+    if (!stopped) return false;
+    *out = observation(state, SUSPENDED);
+    return true;
+}
+
+static void reclaim(void) {
     stopped = false;
     clear(user_code, PAGE);
     clear(stack, PAGE);
 }
 
-static enum outcome execute(const struct machine *state, bool spinner) {
+bool process_abort(void) {
+    if (!stopped) return false;
+    reclaim();
+    return true;
+}
+
+static struct process_result execute(const struct machine *state, bool spinner) {
     user_map(state, &record, (uintptr_t)stack);
     uint64_t last = 0;
     for (;;) {
@@ -100,7 +122,7 @@ static enum outcome execute(const struct machine *state, bool spinner) {
             if (process_break() || !safe_frame()) {
                 user_unmap();
                 stopped = true;
-                return SUSPENDED;
+                return observation(state, SUSPENDED);
             }
             continue;
         }
@@ -113,24 +135,32 @@ static enum outcome execute(const struct machine *state, bool spinner) {
     if (user_cpu.vector == 14)
         __asm__ volatile("mov %%cr2, %0" : "=r"(fault_address));
     user_unmap();
-    process_abort();
-    return user_cpu.vector == USER_EXIT ? EXITED : FAULTED;
+    reclaim();
+    return observation(state, user_cpu.vector == USER_EXIT ? EXITED : FAULTED);
 }
 
-enum outcome process_run(const struct machine *state, unsigned entry) {
-    if (stopped || !user_ready(state) || entry >= PAGE) return REFUSED;
+struct process_result process_run(const struct machine *state, const uint8_t *code,
+                                  size_t length, unsigned entry) {
+    if (stopped || !user_ready(state) || !code || !length || length > PAGE || entry >= length)
+        return (struct process_result){.outcome = REFUSED};
+    // Only a validated image reaches this point. The Monitor's staging
+    // page remains its own, while Process owns the executable copy.
+    clear(user_code, PAGE);
+    volatile uint8_t *page = user_code;
+    for (size_t i = 0; i < length; ++i) page[i] = code[i];
     prepare(entry);
     return execute(state, false);
 }
 
-enum outcome process_continue(const struct machine *state) {
-    if (!process_resumable(state)) return REFUSED;
+struct process_result process_continue(const struct machine *state) {
+    if (!stopped || !user_ready(state) || !safe_frame())
+        return (struct process_result){.outcome = REFUSED};
     stopped = false;
     return execute(state, false);
 }
 
-enum outcome process_test(const struct machine *state, enum fixture test, uintptr_t scratch) {
-    if (stopped || !user_ready(state)) return REFUSED;
+struct process_result process_test(const struct machine *state, enum fixture test, uintptr_t scratch) {
+    if (stopped || !user_ready(state)) return (struct process_result){.outcome = REFUSED};
     prepare(0);
     if (test == SPINNER) {
         // MOV EBX,marker / PUSH RBX / INC RAX / CMP byte [RSP-16],0
@@ -162,7 +192,6 @@ enum outcome process_test(const struct machine *state, enum fixture test, uintpt
 
 // This is a separately linked, built-in driver. Only this exact payload
 // can receive the device window. An uploaded image has no such path.
-#include "../driver/nvme.h"
 #include "driver_image.h"
 
 alignas(PAGE) static union {
@@ -171,8 +200,8 @@ alignas(PAGE) static union {
 } report;
 static_assert(sizeof report == PAGE && sizeof driver_code <= PAGE);
 
-const struct nvme_report *process_driver(const struct machine *state, unsigned mode, uint64_t lba) {
-    if (stopped || !user_ready(state)) return NULL;
+struct process_result process_driver(const struct machine *state, enum nvme_operation mode, uint64_t lba) {
+    if (stopped || !user_ready(state)) return (struct process_result){.outcome = REFUSED};
     clear(&report, sizeof report);
     report.value.mode = mode;
     report.value.lba = lba;
@@ -183,7 +212,7 @@ const struct nvme_report *process_driver(const struct machine *state, unsigned m
     // and space for four argument slots. There is no return to ring zero
     // through this stack. The driver must exit via the interrupt gate.
     user_cpu.rsp -= 40;
-    bool io = mode == 2;
+    bool io = mode == NVME_READ_BLOCK;
     driver_bind(state, (uintptr_t)&report, io);
     user_map(state, io ? &read_record : &admin_record, (uintptr_t)stack);
     for (;;) {
@@ -197,6 +226,11 @@ const struct nvme_report *process_driver(const struct machine *state, unsigned m
         __asm__ volatile("mov %%cr2, %0" : "=r"(fault_address));
     user_unmap();
     driver_unbind(state);
-    process_abort();
-    return &report.value;
+    reclaim();
+    struct process_result result = observation(state, user_cpu.vector == USER_EXIT ? EXITED : FAULTED);
+    // HAL retirement above must complete before a caller receives data.
+    // A fault, out-of-range read or failed driver exit supplies no data.
+    if (result.outcome == EXITED && result.rax == 0 && mode != NVME_FAULT_PROBE)
+        result.data = &report.value;
+    return result;
 }
