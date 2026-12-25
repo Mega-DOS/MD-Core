@@ -51,14 +51,20 @@ static void lifetime(void) {
     buffer_id old = buffer_find("a.1");
     uint8_t byte = 0xcc;
     assert(!buffer_read(old, 0, &byte) && byte == 0xcc);
+    size_t length = 99;
+    assert(buffer_export(old, false, &length) && buffer_export(old, true, &length));
     assert(buffer_begin(old, 2)); // Too large, still empty.
     assert(!buffer_begin(old, 0));
     struct buffer_info info;
     assert(buffer_describe(0, &info) && info.state == IN_USE);
     assert(buffer_drop(old) && buffer_begin(old, 0));
+    assert(buffer_export(old, false, &length) && buffer_export(old, true, &length));
+    assert(length == 99);
     assert(buffer_append(old, 0xa5) && !buffer_append(old, 0x5a));
     assert(!buffer_finish(old, true)); // Producer ignored the short write.
     assert(buffer_describe(0, &info) && info.state == INCOMPLETE && info.length == 1);
+    assert(buffer_export(old, false, &length) && !buffer_export(old, true, &length));
+    assert(length == 1);
     assert(buffer_read(old, 0, &byte) && byte == 0xa5);
     assert(!buffer_read(old, 1, &byte) && !buffer_read(old, SIZE_MAX, &byte));
     assert(buffer_begin(old, 0) && !buffer_drop(old));
@@ -73,6 +79,9 @@ static void lifetime(void) {
     assert(!buffer_append(old, 0xff) && !buffer_finish(old, true));
     assert(buffer_append(fresh, 0x42) && buffer_finish(fresh, true));
     assert(!buffer_read(old, 0, &byte) && buffer_drop(old));
+    assert(buffer_export(old, false, &length) && buffer_export(old, true, &length));
+    assert(!buffer_export(fresh, false, &length) && length == 1);
+    assert(buffer_export(fresh, true, &length));
     assert(buffer_read(fresh, 0, &byte) && byte == 0x42);
     assert(buffer_begin(fresh, 1) && !buffer_append(fresh, 0));
     assert(!buffer_drop(fresh));

@@ -252,28 +252,37 @@ static void test_failure(void) {
         text("FAIL  unexpected stream behavior\r\n");
 }
 
-static void load(struct line *editor, const char *name) {
+static void transfer(struct line *editor, const char *op, const char *name, bool frames) {
     if (editor != &lines[COM1]) {
-        text("LOAD requires binary COM1\r\n");
+        text(op);
+        text(" requires binary COM1\r\n");
         return;
     }
     buffer_id id = buffer_find(name);
-    const char *error = buffer_begin(id, 0);
+    bool load = equal(op, "LOAD"), diagnostic = equal(op, "DUMP");
+    size_t length = 0;
+    // Check state before sending a READY line or reserving the editors.
+    // Every export uses the exact produced length, never the page charge.
+    const char *error = load ? buffer_begin(id, 0) : buffer_export(id, diagnostic, &length);
     if (error) {
         buffer_result(error);
         return;
     }
 
-    // The serial receiver now owns both inputs. Cancel any local draft
-    // so a lost keystroke cannot turn it into a different command later.
+    // Cancel the local draft so lost keystrokes cannot splice a command.
     lines[KEYBOARD].used = 0;
     lines[KEYBOARD].cr = lines[KEYBOARD].invalid = false;
-    preview(); // Show the accepted LOAD and remove the old draft now.
-    bool complete = receive_upload(id, editor->cr);
+    preview();
+    bool ok = load ? receive_upload(id, editor->cr, frames)
+                   : send_export(id, length, diagnostic, editor->cr, frames);
     editor->cr = false;
-    // The host expects just ACK and a star. Only the screen needs a
-    // human-readable result, especially after a failed upload.
-    const char *result = complete ? "COMPLETE\r\n" : "INCOMPLETE\r\n";
+
+    // These summaries belong only on screen. DUMP never turns a failed
+    // result into a complete artifact, even when the host acknowledged it.
+    const char *result;
+    if (load) result = ok ? "COMPLETE\r\n" : "INCOMPLETE\r\n";
+    else if (!ok) result = "EXPORT FAILED\r\n";
+    else result = diagnostic ? "DUMPED INCOMPLETE\r\n" : "SAVED\r\n";
     while (*result) terminal_put(&display, *result++, false);
 }
 
@@ -297,7 +306,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
-             "LOAD name  (binary COM1)\r\n");
+             "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
@@ -305,7 +314,9 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 3 && equal(op, "CREATE")) buffer_result(buffer_create(word[1], word[2]));
     else if (count == 1 && equal(op, "BUFFERS")) inventory();
     else if (count == 2 && equal(op, "DROP")) buffer_result(buffer_drop(buffer_find(word[1])));
-    else if (count == 2 && equal(op, "LOAD")) load(editor, word[1]);
+    else if ((count == 2 || (count == 3 && equal(word[2], "FRAMES"))) &&
+             (equal(op, "LOAD") || equal(op, "SAVE") || equal(op, "DUMP")))
+        transfer(editor, op, word[1], count == 3);
     else if (count == 3 && equal(op, "PUT")) buffer_result(put_hex(word[1], word[2]));
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);

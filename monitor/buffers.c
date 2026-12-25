@@ -166,6 +166,17 @@ size_t buffer_capacity(buffer_id id) {
     return s ? s->info.capacity : 0;
 }
 
+const char *buffer_export(buffer_id id, bool diagnostic, size_t *length) {
+    struct slot *s = resolve(id);
+    if (!s) return "No such buffer";
+    if (s->info.state == IN_USE) return "Buffer in use";
+    if (s->info.state == EMPTY) return "Buffer is empty";
+    if (diagnostic && s->info.state != INCOMPLETE) return "DUMP requires incomplete output";
+    if (!diagnostic && s->info.state != COMPLETE) return "Incomplete output. Use DUMP";
+    *length = s->info.length;
+    return NULL;
+}
+
 const char *buffer_begin(buffer_id id, size_t required) {
     struct slot *s = resolve(id);
     if (!s) return "No such buffer";

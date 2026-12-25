@@ -32,6 +32,11 @@ void serial_write(uint8_t byte) {
     output[sent++] = byte;
 }
 
+bool serial_write_data(uint8_t byte) {
+    serial_write(byte);
+    return true;
+}
+
 int serial_after_reset(void) {
     // Each return represents the first event on a replacement link.
     // A byte other than ENQ or a new line fault must force another reset.
@@ -50,7 +55,7 @@ static void check(const uint8_t *bytes, size_t n, int fault, size_t prefix, bool
     assert(n + 1 <= sizeof input / sizeof input[0]);
     for (size_t i = 0; i < n; ++i) input[count++] = bytes[i];
     if (fault) input[count++] = fault;
-    assert(receive_upload(id, false) == complete);
+    assert(receive_upload(id, false, false) == complete);
     assert(next == count);
     assert(resets == (complete ? 0 : 4));
     const char *reply = complete ? "READY LOAD\r\n\006" : "READY LOAD\r\n\025\025\025\025\006";

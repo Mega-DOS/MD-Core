@@ -30,6 +30,9 @@ buffer_id buffer_find(const char *name);
 bool buffer_describe(unsigned slot, struct buffer_info *out);
 size_t buffer_free_bytes(void);
 size_t buffer_capacity(buffer_id id);
+// Only a finished producer has something to export. A diagnostic must
+// stay visibly incomplete even when every recorded byte is delivered.
+const char *buffer_export(buffer_id id, bool diagnostic, size_t *length);
 
 // A producer starts once in an empty reservation. Finish even on failure
 // so the monitor can retain an inspectable prefix without certifying it.

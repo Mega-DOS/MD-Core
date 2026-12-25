@@ -1,13 +1,13 @@
 # Makefile  |  Build and exercise the disposable Stage 0 machine.
 #
 # All recipes run on the host. Python selects the cross-compiler and starts
-# QEMU for run, display, keyboard, recovery and test. See tools/docs/README.md.
+# QEMU for run, display, keyboard, recovery, artifacts and test. See tools/docs/README.md.
 #
 # Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 CLANG ?= clang
 
-.PHONY: build run display keyboard recovery test test-display test-keys test-buffers test-transfer
+.PHONY: build run display keyboard recovery artifacts test test-display test-keys test-buffers test-transfer
 
 build:
 	python3 -B tools/build.py
@@ -23,6 +23,9 @@ keyboard: build
 
 recovery: build
 	python3 -Bu tools/q35.py --recovery $(Q35_ARGS)
+
+artifacts: build
+	python3 -Bu tools/q35.py --artifacts $(Q35_ARGS)
 
 test-display:
 	mkdir -p .build
@@ -47,6 +50,7 @@ test-transfer:
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		monitor/tests/test_transfer.c monitor/transfer.c monitor/buffers.c -o .build/test-transfer
 	.build/test-transfer
+	python3 -B tools/test_artifacts.py
 
 test: build test-display test-keys test-buffers test-transfer
 	python3 -B tools/test_docs.py

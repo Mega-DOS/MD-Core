@@ -95,7 +95,7 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk eight times. The serial boot still takes
+`make test` boots the same disk nine times. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
 unsupported 8 MiB window. For these two boots the
@@ -180,11 +180,44 @@ No VM reboot, network listener or shared socket file is involved.
 A failed switch or handshake stops the runner. Never resume sending
 command text over an uncertain link.
 
-Run `make test-transfer` for the [host checks](../../monitor/tests/test_transfer.c).
-They inject BREAK and the UART framing-error bit at each cut in the
+Run `make test-transfer` for the [C checks](../../monitor/tests/test_transfer.c)
+and [host file protocol checks](../test_artifacts.py).
+The C checks inject BREAK and the UART framing-error bit at each cut in the
 24-byte example. The live QEMU test sends a real line BREAK through QMP
 and corrupts ETX on the wire. A bad frame delimiter tests the protocol
 parser. The bit injection separately tests the UART status decoder.
+
+## How to check file transfers
+
+`make artifacts` runs just the ninth boot. [The test](../check_artifacts.py)
+loads the same EFI file the disk builder received, then compares its bytes
+with a fresh export. It also checks literal control bytes, zero length,
+excess capacity requests, a skipped index and a swap of two blocks whose
+individual checksums still match. Two [pixel checks](../check_screen.py)
+save `.build/round-trip.png` and `.build/artifacts.png`.
+
+Follow [`file_command`](../artifacts.py) from the [operator example](../../monitor/README.md#transfer-host-files).
+The host checks the name and handles paths itself. Its largest input is
+the guest's entire 2 MiB pool. Reading one extra byte detects an oversized
+file before issuing `LOAD`. The [guest](../../monitor/docs/README.md#follow-a-file-through-com1)
+also checks the exact reservation. The Python client and guest implement
+the checksums independently.
+
+On export, the readiness line and the first bytes of a frame may arrive
+in one read. [`Console.take`](../q35.py) consumes exactly the requested
+count and saves any excess. The client verifies the result, writes it
+inside a temporary directory next to the destination and acknowledges
+it. After the guest prompts, `os.link` publishes that same file under the
+requested name. This requires a host filesystem supporting hard links.
+A collision leaves the existing destination alone. Any failed delivery
+can be retried from the original buffer.
+
+In [the keyboard window](../window.py), one worker owns both serial I/O
+and QMP while moving files. Tk keeps handling window events and terminal
+`:break`, but suspends keyboard injection and screenshots. A cancellation
+request reaches the worker between records while the guest is waiting.
+It sends a real BREAK, replaces COM1 and verifies the handshake before
+handing the connection back to the window.
 
 [The documentation test](../test_docs.py) follows local links and checks
 heading fragments as part of `make test`. Run it alone with

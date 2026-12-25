@@ -14,7 +14,7 @@ HELP = ("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
         "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
-        "LOAD name  (binary COM1)\r\n*")
+        "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n*")
 
 
 def require(ok, message):

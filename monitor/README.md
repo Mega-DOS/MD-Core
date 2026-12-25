@@ -26,7 +26,9 @@ An overlong line or an invalid byte invalidates the entire command.
 | `CREATE name size` | Reserve an empty buffer. Use decimal bytes, `K` for KiB or `M` for MiB. |
 | `BUFFERS` | List names, readable lengths, capacities and states, then show free space in the pool. |
 | `PUT name hexbytes` | Finish an empty buffer with a single string of hex pairs. Use `-` for a complete zero-byte result. |
-| `LOAD name` | Receive one [binary frame](serial-protocol.md#binary-frame) from COM1 into an empty buffer. Wait for `READY LOAD` before sending it. |
+| `LOAD name [FRAMES]` | Receive a [binary artifact](serial-protocol.md#binary-frame) from COM1 in an empty buffer. |
+| `SAVE name [FRAMES]` | Export exactly the produced bytes of a complete buffer. |
+| `DUMP name [FRAMES]` | Extract incomplete bytes for diagnosis. The buffer remains incomplete. |
 | `PEEK name offset` | Read one byte at a hexadecimal offset from the start of the buffer. |
 | `DROP name` | Erase and release a buffer with no active user. |
 | `POKE address byte`, `PEEK address` | Change or read one byte in the monitor's 4 KiB scratch page. Both arguments are hexadecimal. All other addresses are refused before access. |
@@ -34,8 +36,8 @@ An overlong line or an invalid byte invalidates the entire command.
 For example, if `STATUS` reports `Physical scratch 12F000-12FFFF`, enter
 `POKE 12F000 2A` and then `PEEK 12F000`. The address can change between builds.
 Scratch is volatile. BREAK at the prompt discards a partial command.
-`RUN` reports the missing process isolation and preemption. Supervised execution,
-general memory access, a host file client, `SAVE` and `DUMP` remain future work.
+`RUN` reports the missing process isolation and preemption. Supervised execution
+and general memory access remain future work.
 
 With `make display`, look at `.build/live.png` after each prompt. The
 [framebuffer console](../display/docs/README.md) shows the accepted command
@@ -82,6 +84,42 @@ limit includes the verb, name and spaces. A malformed or oversized
 value leaves the buffer empty. To replace completed data, choose a new
 name or explicitly drop and recreate the old one. Reset loses the entire
 inventory. [Follow the reservation in C](docs/README.md#follow-a-named-buffer).
+
+## Transfer host files
+
+Run `make run`, `make display` or `make keyboard` in MD-Core. Type these
+commands **in the host terminal**, waiting for the star after each one.
+
+```text
+CREATE IMAGE 128K
+:load IMAGE .build/monitor.efi
+PEEK IMAGE 0
+PEEK IMAGE 1
+:save IMAGE .build/returned.efi
+```
+
+The first two bytes are `4D` and `5A`, ASCII M and Z. In another shell,
+run `cmp .build/monitor.efi .build/returned.efi` before rebuilding.
+A successful comparison prints nothing. Choose a fresh output filename
+each time. The host refuses to overwrite an existing file.
+
+The colon belongs to the host. It opens the path and sends only the
+verb, buffer name and optional `FRAMES` over COM1. Quote paths with spaces.
+The [file client](../tools/artifacts.py) uses one ordinary frame for
+uploads up to 4 KiB and [numbered records](serial-protocol.md#multiple-frames)
+for longer uploads and all file exports. Guest keyboard commands can
+inspect the result. File paths stay on the host.
+
+In `make keyboard`, type `:break` in the terminal during a long transfer
+to interrupt it at a record boundary. Check `BUFFERS`. To extract
+an incomplete result, use `:dump IMAGE .build/partial`. The host writes
+`.build/partial.incomplete`. Both `SAVE` on that buffer and `:load` on a
+file with this suffix are refused. A failed export leaves the original
+available to try again. A failed upload needs a new empty reservation.
+
+Run `make artifacts` for the [automated exercise](../tools/docs/README.md#how-to-check-file-transfers).
+Add `Q35_ARGS=--keyboard` to inspect `BOOT` (the boot image), `ALL`
+(every byte value) and `CUT` (one good record before BREAK) in that guest.
 
 ## Try BREAK during an upload
 

@@ -154,6 +154,40 @@ Only the host receives the wire replies. Binary data never goes through
 the text renderer. The [live test](../../tools/check_recovery.py) compares
 the guest's pixels with this exact history.
 
+## Follow a file through COM1
+
+Try [the boot file round trip](../README.md#transfer-host-files). For
+`:save IMAGE .build/returned.efi`, [the host](../../tools/artifacts.py)
+sends `SAVE IMAGE FRAMES`. Three checks happen before a file can appear.
+
+1. **Is there a result?** [`buffer_export`](../buffers.c) refuses an empty
+   reservation and a live producer. Only `SAVE` can read a complete result.
+   Only `DUMP` can extract an incomplete one. The command loop owns the
+   source for the entire exchange. No other command can drop or edit it.
+2. **How many bytes?** In [`send_frames`](../transfer.c), imagine 4,097
+   produced bytes inside 128 KiB. The header announces decimal `4097`.
+   After ACK the sender reads offsets 0 through 4,095 for record 0.
+   After the next ACK it reads offset 4,096 for record 1. It never
+   visits the unused tail. The 4 KiB wire limit sets the transfer size
+   independently of where the buffer's physical pages happen to live.
+3. **Did the file survive?** [`send_frame`](../transfer.c) updates two
+   checksum accumulators as each payload byte passes through a register.
+   The inner one starts over for each record. The outer one follows all
+   4,097 file bytes. Swapping two full records and fixing their indices
+   could fool the inner checks. The outer check still sees the change.
+
+Look at [the ten-byte trace](../serial-protocol.md#multiple-frames).
+The first `1C` opens the file. Another `1C` occurs inside its payload.
+At that point the CPU is in a counted loop, so it copies the byte into
+RAM without checking whether it looks like a separator. The last `1C`
+is structural again because the receiver has already consumed the
+declared number of bytes and checked the final checksum.
+
+[The export path](../../hal/serial.c) uses `serial_write_data` to notice
+a line error even while sending. Failure returns through the same link
+recovery as an upload. No export calls `buffer_finish`. A successful
+diagnostic copy therefore leaves the failed producer's state untouched.
+
 ## How a physical address becomes an array index
 
 Use the address in your own `STATUS` output. If scratch begins at

@@ -9,18 +9,12 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import re
 import select
 import time
-import zlib
 
+from artifacts import frame
 from check_buffers import inventory, ram
 from check_guest import banner, physical, require
 from check_screen import compare
 from keyboard import type_keys
-
-
-def frame(payload):
-    # Independent of the guest's bit-by-bit implementation.
-    covered = str(len(payload)).encode() + b"\x02" + payload
-    return b"\x01" + covered + b"\x03%08X\x04" % zlib.crc32(covered)
 
 
 def check_recovery(port, directory):

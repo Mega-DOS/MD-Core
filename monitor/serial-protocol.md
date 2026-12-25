@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-**Stage 0.** Use COM1 to operate the [machine monitor](README.md) and upload one frame to an empty [named RAM buffer](README.md#try-a-named-buffer). The native guest supports `LOAD`, BREAK and link recovery. The [Q35 runner](../tools/q35.py) exercises uploads with test data. A general host file client and the proposed `SAVE` and `DUMP` operations remain future work.
+**Stage 0.** Use COM1 to operate the [machine monitor](README.md) and move artifacts between host files and [named RAM buffers](README.md#try-a-named-buffer). The [operator guide](README.md#transfer-host-files) explains the colon commands. Only the native verbs below cross the wire.
 
 ## Connect to the monitor
 
@@ -25,8 +25,8 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `PUT SOURCE 4142` | Store a short hex literal in an empty buffer. Use `-` for zero bytes. |
 | `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
 | `LOAD SOURCE` | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
-| `SAVE OBJECT` (proposed) | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
-| `DUMP OBJECT` (proposed) | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
+| `SAVE OBJECT` | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |
+| `DUMP OBJECT` | Monitor sends the produced bytes of an incomplete result for diagnosis. Keep the result marked incomplete at both ends. |
 
 The monitor owns each buffer until `DROP` or reset. Neither export releases it. Never send unused capacity. Keep tool diagnostics on a separate stream. A short or failed output write, fault, cancellation or failed producer exit prevents completion even if some bytes are useful.
 
@@ -41,14 +41,16 @@ The operator selects the direction, buffer and purpose before binary mode. Admit
 | Host command | Monitor reply | Frame sender | Host destination |
 | --- | --- | --- | --- |
 | `LOAD SOURCE` | `READY LOAD` | Host | None |
-| `SAVE OBJECT` (proposed) | `READY SAVE` | Monitor | Completed artifact after verification |
-| `DUMP OBJECT` (proposed) | `INCOMPLETE DUMP` | Monitor | Diagnostic output only |
+| `SAVE OBJECT` | `READY SAVE` | Monitor | Completed artifact after verification |
+| `DUMP OBJECT` | `INCOMPLETE DUMP` | Monitor | Diagnostic output only |
+
+With the optional third word `FRAMES`, append the same word to the reply before CR LF. For example, `DUMP CUT FRAMES` requires `INCOMPLETE DUMP FRAMES`. Both sides then use [multiple frames](#multiple-frames).
 
 Match the reply to the outstanding command. Never search arbitrary text for a frame start. Reject a missing or mismatched reply. A bare frame carries no name or completion status. Keep the diagnostic designation with the host copy even when its CRC is correct. An automated build accepts an export only in a successful `SAVE` transaction.
 
 ## Binary frame
 
-One frame carries one result. Spaces in the diagram separate fields on this page only. Control codes and example bytes are hexadecimal.
+Without `FRAMES`, one frame carries the entire result. Spaces in the diagram separate fields on this page only. Control codes and example bytes are hexadecimal.
 
 ```text
 SOH  size  STX  payload  ETX  CRC-32  EOT
@@ -66,7 +68,7 @@ SOH  size  STX  payload  ETX  CRC-32  EOT
 
 Accumulate size against the receiver’s capacity. For a new digit `d` and limit `L`, reject if `d > L` or the current value exceeds `(L - d) / 10` using integer division. Only then multiply by ten and add. Do not allocate from an unchecked wire length. Stream the CRC as the bytes arrive.
 
-Every payload byte is data, including NUL, line endings, `*`, control codes and apparent commands. The ASCII separators FS, GS, RS and US (`1C`–`1F`) have no structural meaning in this version. Keep prompts, echo, diagnostics and the local text mirror out of binary traffic.
+Every payload byte is data, including NUL, line endings, `*`, control codes and apparent commands. The ASCII separators FS, GS, RS and US (`1C`–`1F`) have structural meaning only **outside** a frame in a `FRAMES` transaction. Keep prompts, echo, diagnostics and the local text mirror out of binary traffic.
 
 ### CRC and examples
 
@@ -86,7 +88,7 @@ Use CRC-32/ISO-HDLC. Start with `FFFFFFFF`, process bits least significant first
 
 ### One round trip
 
-Start with an empty `SOURCE` buffer of at least ten bytes. The upload works today. The export half shows the proposed reply lines. The frame in each direction is the complete 24-byte sequence in the ten-byte example. The sender waits for the reply before starting the next step.
+Start with an empty `SOURCE` buffer of at least ten bytes. The frame in each direction is the complete 24-byte sequence in the ten-byte example. The sender waits for the reply before starting the next step.
 
 | Host sends | Monitor sends | Result |
 | --- | --- | --- |
@@ -97,9 +99,45 @@ Start with an empty `SOURCE` buffer of at least ten bytes. The upload works toda
 
 Repeat with the same ten bytes left by a failed producer. `SAVE` must refuse before sending any frame. A separate `DUMP` must identify the incomplete result before sending those bytes.
 
+## Multiple frames
+
+`FRAMES` groups a sequence of ordinary frames into one file. The sender
+waits for ACK (`06`) after the header, after each record and after the
+trailer. An earlier ACK allows the next part to start. Only the final ACK
+accepts the artifact for the selected purpose. The monitor then prompts.
+
+| Part | Wire order | Receiver check |
+| --- | --- | --- |
+| File header | `FS total GS` | Total decimal payload bytes fit the reservation or host limit. |
+| Each record | `RS index US` then one complete binary frame | Decimal index starts at 0 and increases by one. Size must be the smaller of 4,096 and the remaining byte count. Verify the frame CRC. |
+| File trailer | `GS CRC-32 FS` | Eight uppercase hex digits must match the CRC of the concatenated payloads alone, in order. |
+
+FS (`1C`) brackets the file. GS (`1D`) separates the group of records from
+the header and trailer. RS (`1E`) starts a record. US (`1F`) separates its
+index from SOH. Send unsigned decimal digits without padding. The same
+CRC-32/ISO-HDLC algorithm applies at both levels. A file of 4,096 bytes
+has exactly one record. An empty file has no records and checksum
+`00000000`. Any missing or repeated index, short interior frame, excess
+data in place of the trailer or checksum mismatch fails the transfer.
+
+For the ten-byte example above the complete exchange after the ready
+line is shown below. The sender waits for each reply. The middle row
+contains the original 24-byte frame unchanged, including all four
+literal separators inside the counted payload.
+
+| Sender bytes in hex | Receiver reply |
+| --- | --- |
+| `1C 31 30 1D` | `06` |
+| `1E 30 1F 01 31 30 02 00 01 02 03 04 1C 1D 1E 1F FF 03 39 37 37 41 32 43 46 30 04` | `06` |
+| `1D 45 44 32 45 42 39 36 42 1C` | `06` |
+
+The inner checksum is `977A2CF0` because it includes the size and STX.
+The outer checksum is `ED2EB96B` for the ten file bytes. A 4 KiB record
+limit bounds the amount in flight even when the file fills the 2 MiB pool.
+
 ## Finish or retry
 
-The receiver sends one ACK (`06`) after verifying the entire frame and accepting the bytes for the selected purpose. A successful `DUMP` acknowledges faithful extraction only. On rejection send NAK (`15`) when possible. Release the transfer’s temporary use of the buffer. Keep the source unchanged. Never expose an incomplete upload as completed input.
+For a single frame the receiver sends one ACK (`06`) after verifying the entire frame and accepting the bytes for the selected purpose. A successful `DUMP` acknowledges faithful extraction only. On rejection send NAK (`15`) when possible. Release the transfer’s temporary use of the buffer. Keep the source unchanged. Never expose an incomplete upload as completed input.
 
 On a clean ACK the monitor returns to the prompt. A retry always starts a new transaction from byte zero. A NAK cannot establish that the stream is clear. On rejection or uncertainty, recover the connection first. If an ACK may have been lost, inspect `BUFFERS` or the host destination before retrying. A completed result must survive a duplicate attempt.
 
@@ -115,4 +153,4 @@ The sync ACK reports readiness only. It cannot complete an earlier transfer. A l
 
 ## Check the examples
 
-From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. The [guest buffer checks](../tools/check_buffers.py) exercise reservation and release. Run `make test-transfer` to interrupt the receiver at every field. Run `make recovery` to [break and reconnect COM1](../tools/check_recovery.py) on a live guest.
+From the MD-Core root, run `python3 -B monitor/tests/test_serial_protocol.py`. The [host checks](tests/test_serial_protocol.py) read both frames above, independently verify their CRCs and reject single-bit changes. They also exercise all byte values, short capacity, malformed sizes and truncation. The [guest buffer checks](../tools/check_buffers.py) exercise reservation and release. Run `make test-transfer` to interrupt the receiver at every field and [verify the file trace](../tools/test_artifacts.py). Run `make recovery` to [break and reconnect COM1](../tools/check_recovery.py) on a live guest. Run `make artifacts` for the [file round trip and diagnostic checks](../tools/check_artifacts.py).

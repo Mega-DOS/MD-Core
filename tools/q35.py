@@ -18,8 +18,10 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
+from artifacts import file_command
 from disk import disk_image
 from screen import capture, save_screen
 
@@ -48,6 +50,7 @@ class Console:
     def __init__(self, proc, control, started):
         self.proc, self.control = proc, control
         self.started = started
+        self.cancel = threading.Event()
         self.reader = proc.stdout
         self.link = None
         self.buffer = bytearray()
@@ -104,6 +107,16 @@ class Console:
         if not chunk or len(self.buffer) > 65536:
             raise RuntimeError(f"Closed or excessive serial output: {self.buffer[-512:]!r}")
         self.buffer.extend(chunk)
+
+    def take(self, count):
+        # Binary data includes every text delimiter. Read by count and
+        # leave any following trailer in the same buffer as until().
+        deadline = time.monotonic() + 5
+        while len(self.buffer) < count:
+            self._read_more(deadline)
+        data = bytes(self.buffer[:count])
+        del self.buffer[:count]
+        return data
 
     def expect(self, reply):
         # No scanning for ACK inside possibly stale output. Even one
@@ -188,6 +201,19 @@ class Console:
         # LOAD yields to the frame receiver instead of printing a star.
         return self.until(b"*", alternate=READY)
 
+    def operator(self, line):
+        # Only a host file command may start an export. A text terminal
+        # cannot safely display arbitrary control bytes or find its prompt
+        # by scanning the payload. Validate edits before sending the line.
+        summary = file_command(self, line)
+        if summary is not None:
+            return (summary + "\r\n*").encode()
+        if line == ":break":
+            return self.send_break()
+        if len(line) > 79 or any(not " " <= c <= "~" for c in line):
+            return b"Host expects up to 79 printable ASCII characters\r\n*"
+        return self.line(line.encode("ascii"))
+
     # QMP acceptance proves only that QEMU received our request. Wait for
     # the guest's reply on COM1 to establish that the UART event arrived.
     def send_break(self):
@@ -252,19 +278,17 @@ def interactive(port, display=False):
     if display:
         print(f"Guest screen at each prompt  {BUILD / 'live.png'}")
     print("Host controls  :break sends serial BREAK, :quit exits QEMU")
+    print("Host files  :load NAME PATH   :save NAME PATH   :dump NAME PATH")
     show(port.ready())
     try:
         while True:
             line = input()
             if line == ":quit":
                 break
-            if not line.isascii() or len(line) > 79:
-                print("Host expects up to 79 ASCII characters\n*", end="", flush=True)
-                continue
-            reply = port.send_break() if line == ":break" else port.line(line.encode())
+            reply = port.operator(line)
             if reply == READY:
-                # This text terminal has no file sender. Let the operator
-                # interrupt the real receiver, then reattach before input.
+                # Bare LOAD has no host file. Preserve the operator's
+                # chance to interrupt the real receiver with BREAK.
                 print("READY LOAD\nPress Return to send BREAK and recover COM1")
                 input()
                 port.execute("chardev-send-break", id="com1")
@@ -280,15 +304,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
-    parser.add_argument("--recovery", action="store_true", help="interrupt uploads on a live Q35")
+    demo = parser.add_mutually_exclusive_group()
+    demo.add_argument("--artifacts", action="store_true", help="round-trip files on a live Q35")
+    demo.add_argument("--recovery", action="store_true", help="interrupt uploads on a live Q35")
     mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
     mode.add_argument("--keyboard", action="store_true", help="show guest pixels in a PS/2 window")
     parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
-    if args.recovery and (args.test or args.display):
-        parser.error("--recovery can run alone or with --keyboard")
+    demonstration = args.recovery or args.artifacts
+    if demonstration and (args.test or args.display):
+        parser.error("A demonstration can run alone or with --keyboard")
     qemu = emulator()
     resources = args.resources
     code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
@@ -303,17 +330,21 @@ def main():
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
-    video = args.display or args.keyboard or args.recovery
+    video = args.display or args.keyboard or demonstration
     with guest(*base, extra=vga if video else ()) as port:
-        if args.recovery:
-            from check_recovery import check_recovery
-            check_recovery(port, BUILD)
+        if demonstration:
+            if args.recovery:
+                from check_recovery import check_recovery
+                check_recovery(port, BUILD)
+            else:
+                from check_artifacts import check_artifacts
+                check_artifacts(port, BUILD)
             if not args.keyboard:
                 return
         if args.keyboard:
             from window import operate
             # Keep the very same guest and its surviving prefixes alive.
-            greeting = port.line(b"BUFFERS") if args.recovery else port.ready()
+            greeting = port.line(b"BUFFERS") if demonstration else port.ready()
             return operate(port, greeting)
         if not args.test:
             return interactive(port, args.display)
@@ -350,7 +381,11 @@ def main():
     print("\nCOM1 transfer recovery")
     with guest(*base, extra=vga) as port:
         check_recovery(port, BUILD)
-    print("Stage 0 serial, framebuffer, keyboard, buffer and recovery checks passed")
+    from check_artifacts import check_artifacts
+    print("\nCOM1 artifact files")
+    with guest(*base, extra=vga) as port:
+        check_artifacts(port, BUILD)
+    print("Stage 0 serial, framebuffer, keyboard, buffer, recovery and artifact checks passed")
 
 
 if __name__ == "__main__":

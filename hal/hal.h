@@ -22,6 +22,8 @@ struct machine {
 
 void serial_init(void);
 void serial_write(uint8_t byte);
+// During binary output, stop the sender on a latched line condition.
+bool serial_write_data(uint8_t byte);
 // Widen input to int so every byte (including 00 and FF) remains data.
 // Negative values are out-of-band line conditions from the UART.
 enum { SERIAL_BREAK = -1, SERIAL_ERROR = -2 };

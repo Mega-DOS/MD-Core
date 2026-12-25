@@ -54,6 +54,14 @@ void serial_write(uint8_t byte) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+bool serial_write_data(uint8_t byte) {
+    // A large export could take seconds. serial_write polls the line
+    // status on every byte, so stop at the first observed BREAK or error
+    // instead of waiting for the receiver's ACK at the end of the frame.
+    serial_write(byte);
+    return !condition;
+}
+
 [[noreturn]] void stop(const char *reason) {
     const char *prefix = "\r\nSTOP  ";
     while (*prefix) serial_write(*prefix++);

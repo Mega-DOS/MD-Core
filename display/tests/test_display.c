@@ -121,6 +121,7 @@ void serial_write(uint8_t byte) {
 // so we can link monitor.c on a host with no x86 registers or real UART.
 uint64_t serial_interrupts(void) { abort(); }
 int serial_read(void) { abort(); }
+bool serial_write_data(uint8_t byte) { (void)byte; abort(); }
 int serial_after_reset(void) { abort(); }
 void read_registers(struct registers *regs) { (void)regs; abort(); }
 

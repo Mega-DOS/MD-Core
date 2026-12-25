@@ -35,11 +35,12 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and eight guest boots
+make test     # Run host checks and nine guest boots
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
 make keyboard # Open the guest display and type directly into it (requires Tk)
 make recovery # Break a COM1 upload, replay stale commands and check guest RAM
+make artifacts # Send monitor.efi through the running monitor and verify the returned file
 ```
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
@@ -65,6 +66,12 @@ five bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
 To [try BREAK during an upload](monitor/README.md#try-break-during-an-upload),
 run `make recovery`. The host replaces COM1 without restarting QEMU.
 Compare the incomplete and verified results in `.build/recovery.png`.
+
+To [move a file through guest RAM](monitor/README.md#transfer-host-files),
+use `:load NAME PATH`, `:save NAME PATH` or `:dump NAME PATH` in the host
+terminal. Run `make artifacts Q35_ARGS=--keyboard` to inspect the same
+guest after the automated round trip. Try `PEEK BOOT 0` and `PEEK BOOT 1`
+to read the first two bytes of its own EFI image.
 
 ## License
 

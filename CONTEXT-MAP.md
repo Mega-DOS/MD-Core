@@ -23,6 +23,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does a key become text? | [PS/2 input](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) | [Controller](hal/keyboard.c) → [scan codes](hal/keys.c) → [separate lines](monitor/docs/README.md#two-inputs-at-one-prompt) → [preview](display/text.c) |
 | Where does `CREATE SOURCE 64K` get its RAM? | [Buffer walkthrough](monitor/docs/README.md#follow-a-named-buffer) | [Commands](monitor/monitor.c) → [reservations and byte bounds](monitor/buffers.c) → [lifetime tests](monitor/tests/test_buffers.c) |
 | Why does BREAK leave five bytes marked `INCOMPLETE`? | [Interrupt an upload](monitor/docs/README.md#interrupt-an-upload) | [Frame reader](monitor/transfer.c) → [UART reset](hal/docs/README.md#why-a-fifo-flush-isnt-enough) → [Q35 adapter](tools/docs/README.md#how-to-replace-a-broken-connection) → [live test](tools/check_recovery.py) |
+| How does a file cross COM1? | [Operator commands](monitor/README.md#transfer-host-files) and [frame walkthrough](monitor/docs/README.md#follow-a-file-through-com1) | [Host file client](tools/artifacts.py) → [wire format](monitor/serial-protocol.md#multiple-frames) → [guest](monitor/transfer.c) → [round-trip test](tools/check_artifacts.py) |
 | What happens when I type `HELP`? | [Monitor](monitor/docs/README.md) | [monitor and command](monitor/monitor.c) → [put_byte](monitor/stream.c) → [serial_write](hal/serial.c) |
 
 The kernel calls the HAL several times. Keep [start.c](microkernel/start.c)
@@ -44,7 +45,7 @@ open beside the HAL source so you can always get back to the next step.
 ## Where facts belong
 
 - The [operator guide](monitor/README.md) lists working commands. The
-  [wire reference](monitor/serial-protocol.md) also includes proposed transfers.
+  [wire reference](monitor/serial-protocol.md) defines binary transfers and recovery.
 - The [glossary map](GLOSSARY-MAP.md) points to the owner of each term.
   The [domain guide](docs/agents/domain.md) explains where to record decisions.
 - The [first run](boot/README.md#first-serial-run) records measurements.

@@ -147,6 +147,14 @@ value `43` hex (ASCII C) reaches a different port and cannot set this flag.
 This convention depends on the private emulator control channel.
 A physical board would need its own way to confirm the link reset.
 
+## What if BREAK arrives while sending?
+
+An export can keep the CPU busy polling for transmitter space.
+[`serial_write_data`](../serial.c) checks the saved line condition after
+every write. A BREAK or UART error stops transmission and leads back to
+the same reset sequence. There may still be bytes in flight, so the host
+also discards the old receive queue. See [the two checksum loops](../../monitor/docs/README.md#follow-a-file-through-com1).
+
 ## How the keyboard wakes the CPU
 
 At the native prompt, press **H** in the [guest window](../../tools/docs/README.md#how-to-try-the-keyboard).
