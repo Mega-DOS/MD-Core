@@ -13,7 +13,7 @@ static bool stopped;
 alignas(PAGE) static uint8_t stack[PAGE];
 // A5 MDLP launch header. The reserved fields, grant and argument
 // counts and the rest of the page start at zero. Three user pages.
-alignas(PAGE) static const struct {
+struct launch {
     uint32_t magic;
     uint16_t version, header;
     uint32_t length, flags;
@@ -21,7 +21,12 @@ alignas(PAGE) static const struct {
     uint32_t grants, arguments;
     uint64_t reserved;
     uint8_t padding[PAGE - 48];
-} record = {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}};
+};
+alignas(PAGE) static const struct launch record =
+    {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}};
+// The driver also owns five DMA pages and one private report page.
+alignas(PAGE) static const struct launch driver_record =
+    {0x504c444d, 1, 48, 48, 0, 9 * PAGE, 9 * PAGE, 0, 0, 0, {}};
 static_assert(sizeof record == PAGE);
 
 static void clear(void *p, size_t size) {
@@ -140,4 +145,44 @@ enum outcome process_test(const struct machine *state, enum fixture test, uintpt
     static const uint8_t simple[] = {0x66, 0x8c, 0xc8, 0xcd, 0x80};
     __builtin_memcpy(user_code, simple, sizeof simple);
     return execute(state, false);
+}
+
+// This is a separately linked, built-in driver. Only this exact payload
+// can receive the device window. An uploaded image has no such path.
+#include "../driver/nvme.h"
+#include "driver_image.h"
+
+alignas(PAGE) static union {
+    struct nvme_report value;
+    uint8_t bytes[PAGE];
+} report;
+static_assert(sizeof report == PAGE && sizeof driver_code <= PAGE);
+
+const struct nvme_report *process_driver(const struct machine *state, unsigned mode, uint64_t lba) {
+    if (stopped || !user_ready(state)) return NULL;
+    clear(&report, sizeof report);
+    report.value.mode = mode;
+    report.value.lba = lba;
+    for (unsigned i = 0; i < sizeof driver_code; ++i) user_code[i] = driver_code[i];
+
+    prepare(DRIVER_ENTRY);
+    // Enter the C routine with the stack alignment of a normal x64 CALL
+    // and space for four argument slots. There is no return to ring zero
+    // through this stack. The driver must exit via the interrupt gate.
+    user_cpu.rsp -= 40;
+    driver_bind(state, (uintptr_t)&report);
+    user_map(state, &driver_record, (uintptr_t)stack);
+    for (;;) {
+        user_slice();
+        if (user_cpu.vector != USER_TIMER) break;
+        // A driver may have DMA in flight. On BREAK or a stalled driver,
+        // reclaim the binding instead of offering an unsafe continuation.
+        if (process_break() || !safe_frame() || ++process_ticks == 128) break;
+    }
+    if (user_cpu.vector == 14)
+        __asm__ volatile("mov %%cr2, %0" : "=r"(fault_address));
+    user_unmap();
+    driver_unbind(state);
+    process_abort();
+    return &report.value;
 }

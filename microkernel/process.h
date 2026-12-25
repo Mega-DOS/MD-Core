@@ -15,5 +15,7 @@ bool process_stopped(void);
 bool process_resumable(const struct machine *state);
 void process_abort(void);
 enum outcome process_continue(const struct machine *state);
+struct nvme_report;
+const struct nvme_report *process_driver(const struct machine *state, unsigned mode, uint64_t lba);
 enum outcome process_run(const struct machine *state, unsigned entry);
 enum outcome process_test(const struct machine *state, enum fixture test, uintptr_t scratch);

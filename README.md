@@ -14,6 +14,7 @@ The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
 | [hal/](hal/README.md) | Take control of the hardware and expose the platform operations the microkernel needs. |
 | [microkernel/](microkernel/README.md) | Enforce isolation, manage execution and control grants. |
 | [display/](display/docs/README.md) | Draw a caller's bitmap font directly into a checked pixel surface. |
+| [driver/](driver/docs/README.md) | Run NVMe admin commands in ring 3 with a private device binding. |
 | [monitor/](monitor/README.md) | Give the developer a privileged interface to the machine before DOS exists. See the [serial protocol](monitor/serial-protocol.md). |
 
 ## Run the monitor

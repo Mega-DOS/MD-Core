@@ -1,7 +1,7 @@
-// hal/dma.h  |  Private contract for the one-shot Q35 DMA check.
+// hal/dma.h  |  Private contract for the Q35 DMA bindings.
 //
 // Each buffer owns a whole page of the image. Their addresses are also
-// physical addresses until the kernel replaces CR3. See docs/dma.md.
+// physical addresses under both identity maps. See docs/dma.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
@@ -30,3 +30,10 @@ bool vtd_clean(void);
 bool vtd_denied(struct dma_fault *fault, uintptr_t address);
 bool vtd_revoke(uintptr_t answer);
 void vtd_retire(const struct dma_pages *pages);
+
+// Single suspended caller on Q35. See docs/driver-dma.md. The HAL
+// retains the pages through both CPU unmapping and controller reset.
+void driver_dma_start(const struct machine *state, uintptr_t frames[5]);
+void driver_dma_stop(const struct machine *state);
+void driver_grant(uintptr_t frames[5]);
+void driver_revoke(void);

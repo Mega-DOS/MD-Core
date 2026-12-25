@@ -15,6 +15,7 @@ HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
         "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+        "TEST NVME  TEST DRIVERFAULT  (isolated controller)\r\n"
         "RUN name  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
         "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n*")
 

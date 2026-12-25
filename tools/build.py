@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from struct import unpack_from
 import subprocess
 import tempfile
 
@@ -169,7 +170,38 @@ def bounds(graph, frames):
     return done
 
 
+def linker():
+    zig = BUILD / "tools/ziglang/zig"
+    path = os.getenv("LLD_LINK") or shutil.which("lld-link")
+    return [path] if path else [zig if zig.exists() else "zig", "lld-link"]
+
+
+def build_driver(work):
+    # Link separately. The EFI image carries only immutable bytes, never
+    # a privileged call target. Internal relative calls stay in .text.
+    obj, exe = work / "driver.obj", work / "driver.exe"
+    subprocess.run(CLANG + FLAGS + ["-Oz", "-c", "driver/nvme.c", "-o", obj], check=True)
+    subprocess.run(linker() + ["/entry:nvme_main", "/nodefaultlib", "/fixed",
+                   "/base:0x40000000", "/subsystem:native", "/timestamp:0",
+                   "/stack:4096,4096", "/out:" + str(exe), obj], check=True)
+    data = exe.read_bytes()
+    pe, = unpack_from("<I", data, 60)
+    opt = pe + 24
+    entry, = unpack_from("<I", data, opt + 16)
+    section = opt + 240
+    size, rva, raw, offset = unpack_from("<IIII", data, section + 8)
+    if (unpack_from("<H", data, pe + 6)[0] != 1 or data[section:section+8] != b".text\0\0\0"
+            or rva != 4096 or not 0 < size <= min(raw, 4096) or offset + raw > len(data)
+            or not rva <= entry < rva + size or any(data[opt+112:section])):
+        raise ValueError("Driver must be one private static RX page")
+    code = ",".join(map(str, data[offset:offset+size]))
+    (work / "driver_image.h").write_text(
+        f"enum {{ DRIVER_ENTRY = {entry-rva} }};\nstatic const uint8_t driver_code[] = {{{code}}};\n")
+
+
 def compile_image(work):
+    build_driver(work)
+    flags = FLAGS + ["-I", work]
     sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor", "display")
                      for p in Path(folder).glob("*.[cS]"))
     check_assembly([p for p in sources if p.suffix == ".S"])
@@ -189,7 +221,7 @@ def compile_image(work):
             continue
         # Ask Clang for unoptimized intermediate representation (IR) first.
         # An optimizer could turn a recursive call into a loop before we saw it.
-        ir = subprocess.check_output(CLANG + FLAGS + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
+        ir = subprocess.check_output(CLANG + flags + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
                                      text=True)
         for name, targets in calls(ir, True).items():
             early.setdefault(name, set()).update(targets)
@@ -197,7 +229,7 @@ def compile_image(work):
         # .su report records each function's own stack bytes. Assemble this exact
         # .s file so the linker gets the instructions we just checked.
         asm = obj.with_suffix(".s")
-        subprocess.run(CLANG + FLAGS + ["-Os", "-S", "-fstack-usage", src, "-o", asm], check=True)
+        subprocess.run(CLANG + flags + ["-Os", "-S", "-fstack-usage", src, "-o", asm], check=True)
         compiled = calls(asm.read_text(), False)
         for line in asm.with_suffix(".su").read_text().splitlines():
             location, size, kind = line.split("\t")
@@ -225,9 +257,7 @@ def compile_image(work):
         if count + extra > budget:
             raise ValueError(f"Stack budget exceeded for {entry}")
 
-    zig = BUILD / "tools/ziglang/zig"
-    linker = os.getenv("LLD_LINK") or shutil.which("lld-link")
-    command = [linker] if linker else [zig if zig.exists() else "zig", "lld-link"]
+    command = linker()
     # The linker resolves references between our objects and writes a PE32+
     # image. Choose the EFI subsystem and our own entry instead of CRT startup.
     # Suppress the link timestamp so identical inputs can compare byte for byte.

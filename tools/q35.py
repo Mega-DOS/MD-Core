@@ -443,6 +443,8 @@ def main():
         check_exit(port)
         check_control(port)
         check_unsafe(port)
+        from check_storage import check_driver
+        check_driver(port)
     print("Stage 0 console, buffer, recovery, artifact and DMA checks passed")
 
 

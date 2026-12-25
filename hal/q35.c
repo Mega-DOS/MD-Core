@@ -1,7 +1,7 @@
 // hal/q35.c  |  Retire inherited device access on the disposable Q35 machine.
 //
 // Retire OVMF's NVMe queues before the native DMA check. Only the HAL
-// can restart this one PCI function. See docs/dma.md.
+// can restart this one PCI function. See docs/dma.md and docs/driver-dma.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
@@ -76,7 +76,7 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
 }
 
 uint16_t stop_nvme(uintptr_t base) {
-    // Still under OVMF's identity map. In the pinned QEMU model CC.EN 1->0
+    // The caller has mapped the controller. In the pinned QEMU model CC.EN 1->0
     // drains namespaces and deletes queues. Never adopt firmware's queues.
     // CC is controller configuration. CSTS is controller status. Each
     // volatile access must reach the device, including every poll below.
@@ -144,4 +144,51 @@ void contain_devices(struct machine *state) {
         }
     }
     if (!state->nvme_bar) stop("missing NVMe");
+}
+
+static void check_driver_binding(const struct machine *state, bool mastering) {
+    // Recheck the exact binding before touching the temporary MMIO map.
+    // The pinned 64-bit BAR has a 16 KiB aperture. Only its first two
+    // pages go to the driver. Require the MSI-X table and pending bits
+    // on the other two pages with MSI-X disabled and INTx blocked.
+    uint32_t low = config(NVME, 0x10);
+    uintptr_t base = ((uintptr_t)config(NVME, 0x14) << 32) | (low & ~15u);
+    if (config(NVME, 0) != 0x00101b36 || config(NVME, 8) >> 8 != 0x010802
+        || (low & 7) != 4 || base != state->nvme_bar || (base & (4 * PAGE - 1))
+        || base < RAM_BYTES || base >= (1ULL << 46)
+        || (config(NVME, 0x34) & 255) != 0x40 || (config(NVME, 0x40) & 0x800000ff) != 0x11
+        || config(NVME, 0x44) != 2 * PAGE || config(NVME, 0x48) != 3 * PAGE
+        || (config(NVME, COMMAND) & 0x406) != (0x402u | (mastering ? BUS_MASTER : 0))) {
+        block_master(NVME);
+        stop("NVMe driver binding");
+    }
+}
+
+enum { CC = 0x14, CSTS = 0x1c, AQA = 0x24, ASQ = 0x28, ACQ = 0x30 };
+#define CTRL32(offset) (*(volatile uint32_t *)(state->nvme_bar + (offset)))
+#define CTRL64(offset) (*(volatile uint64_t *)(state->nvme_bar + (offset)))
+
+void driver_dma_start(const struct machine *state, uintptr_t frames[5]) {
+    check_driver_binding(state, false);
+    if (CTRL32(CC) || (CTRL32(CSTS) & 3))
+        stop("NVMe driver inherited state");
+
+    driver_grant(frames);
+    enable_probe_master();
+}
+
+void driver_dma_stop(const struct machine *state) {
+    // The driver is off CPU. Disable even on an exception, including
+    // a fault before CC.EN was set. Do not trust a completion as a fence.
+    check_driver_binding(state, true);
+    stop_nvme(state->nvme_bar);
+    check_driver_binding(state, false);
+    CTRL64(ASQ) = 0;
+    CTRL64(ACQ) = 0;
+    CTRL32(AQA) = 0;
+    bool stopped = !CTRL64(ASQ) && !CTRL64(ACQ) && !CTRL32(AQA)
+        && !CTRL32(CC) && !(CTRL32(CSTS) & 3);
+
+    if (!stopped) stop("NVMe queues still bound");
+    driver_revoke();
 }

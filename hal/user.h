@@ -20,5 +20,7 @@ extern uint8_t user_code[PAGE];
 bool user_ready(const struct machine *state);
 void user_map(const struct machine *state, const void *record, uintptr_t stack);
 void user_unmap(void);
+void driver_bind(const struct machine *state, uintptr_t report);
+void driver_unbind(const struct machine *state);
 void user_enter(void);
 void user_slice(void);

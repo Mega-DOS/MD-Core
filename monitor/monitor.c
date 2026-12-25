@@ -9,6 +9,7 @@
 #include "../microkernel/process.h"
 #include "buffers.h"
 #include "program.h"
+#include "../driver/nvme.h"
 #include "transfer.h"
 #include "stream.h"
 #include "font.h"
@@ -444,6 +445,28 @@ static void run(const struct machine *state, const char *name) {
     result(out);
 }
 
+static void storage(const struct machine *state, bool fault) {
+    const struct nvme_report *r = process_driver(state, fault, 0);
+    if (!r) { text("Launch refused\r\n"); return; }
+    if (user_cpu.vector == 14) {
+        text("Driver fault "); number(fault_address, 16);
+        text("  CS "); number(user_cpu.cs, 16); text("  controller stopped\r\n");
+        return;
+    }
+    if (user_cpu.vector != USER_EXIT || user_cpu.rax || fault) {
+        text("Driver failed  vector "); number(user_cpu.vector, 10);
+        text("  code "); number(user_cpu.rax, 10); text("\r\n");
+        return;
+    }
+    text("NVMe ");
+    for (unsigned i = 0; i < sizeof r->serial && r->serial[i] != ' '; ++i)
+        character(r->serial[i]);
+    text(" NS "); number(r->nsid, 10);
+    text(" blocks "); number(r->blocks, 10);
+    text(" bytes "); number(r->block_bytes, 10);
+    text("  CS "); number(user_cpu.cs, 16); text("\r\n");
+}
+
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
     char *line = editor->data;
     // Split the private line in place. Three tokens cover POKE address byte.
@@ -465,6 +488,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+             "TEST NVME  TEST DRIVERFAULT  (isolated controller)\r\n"
              "RUN name  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
@@ -474,6 +498,8 @@ static void command(struct line *editor, const struct handoff *boot, const struc
         result(process_test(state, DENIED, (uintptr_t)scratch));
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "TIMER"))
         result(process_test(state, SPINNER, (uintptr_t)scratch));
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "NVME")) storage(state, false);
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "DRIVERFAULT")) storage(state, true);
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
     else if (count == 1 && equal(op, "MAP")) memory_map(boot);

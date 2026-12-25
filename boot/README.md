@@ -6,7 +6,7 @@ This disposable developer disk uses the fallback EFI file. The loader, HAL,
 microkernel and monitor link into one relocatable PE32+ application. Never
 install it or boot it on physical hardware. It assumes trusted OVMF, QEMU's
 single-CPU Q35 fixture and no other OS. There is no startup process, installer,
-native media read or write, firmware callback after exit or path from an installed system.
+native media write, firmware callback after exit or path from an installed system.
 
 [Trace an EFI call in C and assembly](docs/README.md) or return to the [context map](../CONTEXT-MAP.md).
 
@@ -28,8 +28,8 @@ and switches CR3. Use 4 KiB supervisor pages for the image with write
 protection and NX, omitting guards below the bootstrap and emergency
 stacks. Map two interrupt-controller pages and, when validated, the pages
 covering the [visible screen](../hal/docs/README.md#which-video-pages-are-safe). Preserve the final
-firmware map, including firmware I/O storage. The only native DMA is the
-[bounded NVMe check](../hal/docs/dma.md). [Ring 3 tests](../hal/docs/user.md) use preallocated pages.
+firmware map, including firmware I/O storage. The [bounded NVMe check](../hal/docs/dma.md) precedes user work.
+Only the [built-in driver](../driver/docs/README.md) can request a new NVMe binding. [Ring 3 tests](../hal/docs/user.md) use preallocated pages.
 
 ## What earns the prompt
 

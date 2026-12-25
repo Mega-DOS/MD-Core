@@ -119,6 +119,9 @@ void serial_write(uint8_t byte) {
 
 // The test never requests STATUS or REGS. Supply the missing HAL symbols
 // so we can link monitor.c on a host with no x86 registers or real UART.
+const struct nvme_report *process_driver(const struct machine *s, unsigned mode, uint64_t lba) {
+    (void)s; (void)mode; (void)lba; abort();
+}
 uint8_t user_code[PAGE];
 [[noreturn]] void stop(const char *reason) { (void)reason; abort(); }
 bool process_stopped(void) { return false; }

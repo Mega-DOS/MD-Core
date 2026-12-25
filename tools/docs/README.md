@@ -86,6 +86,20 @@ example, `:break` travels over QMP and the guest's reply comes back on
 COM1. The [guest tests](../check_guest.py) use the same separation to
 compare a reported memory edit with a direct read of guest RAM.
 
+## How the driver enters the image
+
+[build_driver](../build.py) compiles the NVMe driver as a separate x64
+program and links it at the fixed user address. The host refuses an
+extra section, directories or an entry outside its one text page. The
+generated header carries the machine code as constant bytes. The
+kernel copies them into the private user page on each launch. Its own
+call graph has no call into the driver.
+
+[The live test](../check_storage.py) identifies the namespace, faults
+the driver on an unmapped page and tries again. After each launch,
+[QMP](../check_driver_dma.py) checks the registers and VT-d root. A
+successful relaunch alone would miss stale permissions.
+
 ## How to check DMA isolation
 
 Run `make dma` from MD-Core. `make test` includes these five boots.

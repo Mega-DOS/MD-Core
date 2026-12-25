@@ -1,14 +1,14 @@
-// hal/vtd.c  |  Give one Q35 requester three directional DMA mappings.
+// hal/vtd.c  |  Give one Q35 requester directional DMA mappings.
 //
 // This is the pinned QEMU Intel IOMMU in legacy mode, with a single
 // fault slot and register invalidation. No ACPI discovery, device-side
-// translation caches or queued invalidation. See docs/dma.md.
+// translation caches or queued invalidation. See docs/dma.md and docs/driver-dma.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
 
-// OVMF has left an identity mapping for the chipset window. These
+// The caller identity maps the chipset window. These
 // volatile loads and stores access hardware, not firmware services.
 static const uintptr_t unit = 0xfed90000;
 enum {
@@ -152,4 +152,52 @@ void vtd_retire(const struct dma_pages *pages) {
     context[2 * NVME] = 0;
     root[0] = 0;
     if (!flush(true) || !vtd_clean()) stop("VT-d retirement");
+}
+
+// Five private pages in the retained, identity-mapped image. A separate
+// last-level table keeps the startup proof's identity grants unreachable.
+// IOVA 0x20000000 selects top[0], directory[256], then slots 0..4.
+alignas(PAGE) static volatile uint64_t buffers[5][PAGE / 8];
+alignas(PAGE) static uint64_t driver_table[512];
+enum { DRIVER_BASE = 0x20000000, DRIVER_SLOT = DRIVER_BASE >> 21 };
+
+static bool empty_root(void) {
+    for (unsigned i = 0; i < 512; ++i)
+        if (root[i]) return false;
+    return true;
+}
+
+static void clear_buffers(void) {
+    for (unsigned i = 0; i < 5; ++i)
+        for (unsigned j = 0; j < PAGE / 8; ++j) buffers[i][j] = 0;
+    dma_fence();
+}
+
+void driver_grant(uintptr_t frames[5]) {
+    if (!vtd_clean() || !empty_root()) stop("VT-d inherited binding");
+    // Retire any startup directory pointers while the empty root blocks
+    // all walks. The only requester receives four queues and one result.
+    clear_buffers();
+    for (unsigned i = 0; i < 512; ++i) directory[i] = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        frames[i] = (uintptr_t)buffers[i];
+        driver_table[i] = frames[i] | (i == 0 || i == 2 ? READ : WRITE);
+    }
+    directory[DRIVER_SLOT] = (uintptr_t)driver_table | BOTH;
+    context[2 * NVME] = (uintptr_t)top | 1;
+    publish(driver_table);
+    dma_fence();
+    root[0] = (uintptr_t)context | 1;
+    if (!flush(true) || !vtd_clean()) stop("VT-d driver activation");
+}
+
+void driver_revoke(void) {
+    root[0] = 0;
+    context[2 * NVME] = 0;
+    directory[DRIVER_SLOT] = 0;
+    for (unsigned i = 0; i < 5; ++i) driver_table[i] = 0;
+    publish(driver_table);
+    if (!flush(true) || !vtd_clean() || !empty_root())
+        stop("NVMe driver retirement");
+    clear_buffers();
 }

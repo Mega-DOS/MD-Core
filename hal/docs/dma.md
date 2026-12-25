@@ -113,5 +113,6 @@ The trusted firmware interval precedes it. The HAL assumes the pinned
 chipset layout and a single NVMe function with no downstream bridge,
 hotplug, peer device traffic or endpoint translation cache. Device
 interrupts stay masked. This test covers polled admin commands only.
-Interrupt remapping, a ring 3 driver, media access, concurrent requests,
-physical hardware and real-device drain behavior require separate evidence.
+The [ring 3 driver](driver-dma.md) gets a fresh binding after this check.
+Interrupt remapping, concurrent requests, physical hardware and real-device
+drain behavior require separate evidence.

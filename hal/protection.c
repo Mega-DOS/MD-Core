@@ -6,6 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "user.h"
+#include "dma.h"
 #include "x86.h"
 
 // The CPU expects a two-byte limit followed immediately by an eight-byte
@@ -319,4 +320,56 @@ void user_unmap(void) {
     *code_alias |= WRITE;
     __asm__ volatile("invlpg (%0)" :: "r"(user_code) : "memory");
     pages[1] = pages[3] = pages[5] = 0;
+}
+
+// The timer, driver and kernel can all need their own view of a device.
+// Create the supervisor view only during the active driver lifetime.
+// Q35 puts BAR0 in its own 1 GiB window. VT-d fits beside the I/O APIC.
+alignas(PAGE) static uint64_t bar_dir[512], bar_pt[512], driver_pt[512];
+
+static void device_window(const struct machine *state, bool open) {
+    uintptr_t base = state->nvme_bar;
+    if (base != 0x800000000ULL) stop("driver BAR placement");
+    uint64_t *pdpt = (uint64_t *)(tables[0][0] & ~4095ULL);
+    uint64_t *io = (uint64_t *)(pdpt[3] & ~4095ULL);
+    uint64_t *pt = (uint64_t *)(io[IO_APIC >> 21 & 511] & ~4095ULL);
+    const uintptr_t unit = 0xfed90000;
+    uint64_t *vtd = pt + ((unit >> 12) & 511);
+    if (open) {
+        if (*vtd || pdpt[base >> 30]) stop("driver mapping conflict");
+        bar_dir[0] = (uintptr_t)bar_pt | PRESENT | WRITE;
+        for (unsigned i = 0; i < 2; ++i)
+            bar_pt[i] = (base + i * PAGE) | PRESENT | WRITE | DEVICE | NX;
+        pdpt[base >> 30] = (uintptr_t)bar_dir | PRESENT | WRITE;
+        *vtd = unit | PRESENT | WRITE | DEVICE | NX;
+    } else {
+        *vtd = 0;
+        pdpt[base >> 30] = 0;
+    }
+    switch_root(state->cr3);
+}
+
+void driver_bind(const struct machine *state, uintptr_t report) {
+    uintptr_t frames[5];
+    device_window(state, true);
+    driver_dma_start(state, frames);
+    // The first two BAR pages expose registers and doorbells. The next
+    // physical pages contain MSI-X state and have no user mapping.
+    for (unsigned i = 0; i < 2; ++i) driver_pt[i] = bar_pt[i] | USER;
+    for (unsigned i = 0; i < 5; ++i) {
+        // The CPU only writes submissions. It reads completions and data.
+        uint64_t rights = i == 0 || i == 2 ? WRITE : 0;
+        driver_pt[i + 2] = frames[i] | USER | PRESENT | NX | rights;
+    }
+    driver_pt[7] = report | USER | PRESENT | WRITE | NX;
+    directory[1] = (uintptr_t)driver_pt | USER | PRESENT | WRITE;
+}
+
+void driver_unbind(const struct machine *state) {
+    // We're back on the kernel CR3. Disconnect the user window before
+    // reset. DMA may still be running until driver_dma_stop returns.
+    directory[1] = 0;
+    for (unsigned i = 0; i < 8; ++i) driver_pt[i] = 0;
+    driver_dma_stop(state);
+    device_window(state, false);
 }
