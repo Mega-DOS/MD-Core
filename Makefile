@@ -7,7 +7,7 @@
 
 CLANG ?= clang
 
-.PHONY: build run display keyboard recovery artifacts dma test test-display test-keys test-buffers test-transfer
+.PHONY: build run display keyboard recovery artifacts dma native test test-display test-keys test-buffers test-transfer
 
 build:
 	python3 -B tools/build.py
@@ -27,6 +27,9 @@ recovery: build
 artifacts: build
 	python3 -Bu tools/q35.py --artifacts $(Q35_ARGS)
 
+native: build
+	python3 -Bu tools/q35.py --native $(Q35_ARGS)
+
 dma: build
 	python3 -Bu tools/q35.py --dma $(Q35_ARGS)
 
@@ -34,7 +37,7 @@ test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		display/tests/test_display.c display/text.c hal/video.c \
-		monitor/monitor.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
+		monitor/monitor.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-keys:

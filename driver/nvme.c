@@ -52,32 +52,60 @@ static int start(void) {
     return wait_status(1);
 }
 
-static int identify(unsigned slot, unsigned nsid) {
+static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
+                  unsigned prp, unsigned word10, unsigned word11) {
     // Never reuse a queue slot or wrap. Each 64-byte command starts
     // zeroed. PRP1 carries the device address of our single answer page.
-    volatile uint32_t *sq = (volatile uint32_t *)CPU + slot * 16;
-    volatile uint32_t *cq = (volatile uint32_t *)(CPU + PAGE) + slot * 4;
+    uintptr_t base = CPU + queue * 2 * PAGE;
+    unsigned tail = DOORBELLS + queue * 8;
+    volatile uint32_t *sq = (volatile uint32_t *)base + slot * 16;
+    volatile uint32_t *cq = (volatile uint32_t *)(base + PAGE) + slot * 4;
     unsigned id = slot + 1;
-    sq[0] = (id << 16) | 6; // Identify
+    sq[0] = (id << 16) | opcode;
     sq[1] = nsid;
-    sq[6] = ANSWER;
-    sq[10] = nsid == 0; // CNS 1 selects controller, 0 selects namespace.
+    sq[6] = prp;
+    sq[10] = word10;
+    sq[11] = word11;
     fence();
-    REG32(DOORBELLS) = id; // Publish the new tail only after filling the command.
+    REG32(tail) = id; // Publish the new tail only after filling the command.
 
     for (unsigned i = 0; i < 1000000; ++i) {
         uint32_t last = cq[3];
-        // First lap has phase 1. Check success, ID, queue 0 and advanced
+        // First lap has phase 1. Check success, ID, queue ID and advanced
         // head before consuming the answer and returning the completion.
         if (last & (1u << 16)) {
             fence();
-            if (last != ((1u << 16) | id) || cq[2] != id || (REG32(CSTS) & 3) != 1)
+            if (last != ((1u << 16) | id) || cq[2] != ((queue << 16) | id) || (REG32(CSTS) & 3) != 1)
                 return 0;
-            REG32(DOORBELLS + 4) = id;
+            REG32(tail + 4) = id;
             return 1;
         }
         __asm__ volatile("pause");
     }
+    return 0;
+}
+
+static int read_block(unsigned slot, uint64_t lba, uint8_t *destination) {
+    // The two command words hold the starting logical block, low half
+    // first. Word 12 remains zero, requesting exactly one block.
+    if (!submit(1, slot, 2, 1, ANSWER, (uint32_t)lba, lba >> 32)) return 0;
+    for (unsigned i = 0; i < 512; ++i) destination[i] = RESPONSE(uint8_t, i);
+    return 1;
+}
+
+static unsigned read_disk(struct nvme_report *report) {
+    if (report->lba >= report->blocks) return 2;
+    // Set Features 7 requests one queue pair (both counts start at zero).
+    // Create completion queue 1 before the submission queue that uses it.
+    // Both queues are physically contiguous (bit 0). Interrupts stay off.
+    unsigned sizes = ((DEPTH - 1) << 16) | 1;
+    if (!submit(0, 2, 9, 0, 0, 7, 0)) return 10;
+    if (!submit(0, 3, 5, 0, DEVICE + 3 * PAGE, sizes, 1)) return 11;
+    if (!submit(0, 4, 1, 0, DEVICE + 2 * PAGE, sizes, (1 << 16) | 1)) return 12;
+
+    if (!read_block(0, 1, report->header)) return 13;
+    if (!read_block(1, 2, report->entries)) return 14;
+    if (!read_block(2, report->lba, report->data)) return 15;
     return 0;
 }
 
@@ -89,9 +117,10 @@ static unsigned run(struct nvme_report *report) {
         (void)REG32(0x8000);
         return 4;
     }
-    if (!identify(0, 0)) return 5;
+    // Identify (opcode 6) selects the controller with CNS 1 and namespace 1 with CNS 0.
+    if (!submit(0, 0, 6, 0, ANSWER, 1, 0)) return 5;
     for (unsigned i = 0; i < 20; ++i) report->serial[i] = RESPONSE(uint8_t, 4 + i);
-    if (!identify(1, 1)) return 6;
+    if (!submit(0, 1, 6, 1, ANSWER, 0, 0)) return 6;
     // This fixture has one namespace. FLBAS selects its active format
     // from descriptors starting at byte 128. Require no metadata and
     // a data size of 2^9 bytes. NSZE counts blocks, including LBA zero.
@@ -103,10 +132,11 @@ static unsigned run(struct nvme_report *report) {
     report->blocks = RESPONSE(uint64_t, 0);
     report->nsid = 1;
     for (unsigned i = 0; i < 8; ++i) report->eui[i] = RESPONSE(uint8_t, 120 + i);
-    if (!report->blocks || report->mode != 0) return 8;
+    if (report->blocks < 3 || report->mode > 2) return 8;
+    unsigned result = report->mode == 2 ? read_disk(report) : 0;
 
     REG32(CC) = ENABLE | (1 << 14); // Normal shutdown notification.
-    return wait_status(1 | (2 << 2)) ? 0 : 9;
+    return wait_status(1 | (2 << 2)) ? result : 9;
 }
 
 // The kernel enters here with the x64 call stack alignment and no

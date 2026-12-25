@@ -100,6 +100,23 @@ the driver on an unmapped page and tries again. After each launch,
 [QMP](../check_driver_dma.py) checks the registers and VT-d root. A
 successful relaunch alone would miss stale permissions.
 
+## How to check native reads
+
+`make native` runs a negative boot without NX and a VGA boot with process
+tests, two interruptions of an uploaded loop and driver teardown checks.
+See `.build/process.png` and `.build/read.png`. The [host](../check_storage.py)
+compares every byte from `READ 1`, `READ 2048` and `READ 135167` against
+the same in-memory disk used to start the guest. QMP must count three
+512-byte reads each time, covering the header, partition entry and
+requested block. The first out-of-range block must cause zero media reads.
+
+For the final test QMP adds an empty overlay to the temporary drive.
+Change its backing to a second read-only copy with a different disk GUID
+and recomputed primary and backup header CRCs. The same running guest
+must reject the next result. Check write and discard counters above the
+snapshot throughout. Comparing only the original host file would miss
+writes absorbed by the snapshot.
+
 ## How to check DMA isolation
 
 Run `make dma` from MD-Core. `make test` includes these five boots.

@@ -341,6 +341,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
+    mode.add_argument("--native", action="store_true", help="exercise processes and native reads")
     mode.add_argument("--dma", action="store_true", help="trace Q35 DMA and test failure paths")
     demo = parser.add_mutually_exclusive_group()
     demo.add_argument("--artifacts", action="store_true", help="round-trip files on a live Q35")
@@ -353,7 +354,7 @@ def main():
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
     demonstration = args.recovery or args.artifacts
-    if demonstration and (args.test or args.display or args.dma):
+    if demonstration and (args.test or args.display or args.dma or args.native):
         parser.error("A demonstration can run alone or with --serial or --keyboard")
     qemu = emulator()
     resources = args.resources
@@ -370,6 +371,8 @@ def main():
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
     print("Q35   Expect VT-d permission faults during the NVMe startup check.")
+    if args.native:
+        return check_native(base, vga)
     if args.dma or args.test:
         from check_dma import check_dma
         if args.dma:
@@ -432,20 +435,28 @@ def main():
     with guest(*base, extra=vga) as port:
         check_artifacts(port, BUILD)
     check_dma(guest, base, vga, BUILD, BANNER)
+    check_native(base, vga)
+    print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
+
+
+def check_native(base, vga):
     from check_process import check_process, check_no_nx, check_timer
+    from check_program_image import check_program_image, check_exit, check_control, check_unsafe
+    from check_storage import check_driver, check_read, check_mismatch
     with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
         check_no_nx(port)
-    with guest(*base) as port:
-        check_process(port)
+    with guest(*base, extra=vga) as port:
+        check_process(port, 1280 * 800 * 4)
         check_timer(port)
-        from check_program_image import check_program_image, check_exit, check_control, check_unsafe
         check_program_image(port)
         check_exit(port)
         check_control(port)
         check_unsafe(port)
-        from check_storage import check_driver
         check_driver(port)
-    print("Stage 0 console, buffer, recovery, artifact and DMA checks passed")
+        save_screen(BUILD / "process.png", *capture(port))
+        check_read(port, base[-1])
+        save_screen(BUILD / "read.png", *capture(port))
+        check_mismatch(port, base[-1])
 
 
 if __name__ == "__main__":

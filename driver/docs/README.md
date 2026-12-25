@@ -30,8 +30,34 @@ The controller can now overwrite its answer on the next command, so copy
 the serial before asking about namespace 1.
 
 Mode 0 requests identification and normal shutdown. Mode 1 attempts a
-read of the unmapped page after the report after startup. The expected page fault
-takes control away from the driver while the device is enabled. On an
+read just beyond the private report. The expected page fault takes control
+away from the driver while the device is enabled. On an
 ordinary exit, `int 0x80` enters the kernel with the result in RAX, zero
 for success. In either case the HAL must independently stop the controller
 before reclaiming the pages. A timeout alone gives no such assurance.
+
+## Read a block
+
+Try `READ 1`. Its first eight bytes spell EFI PART in ASCII
+(`4546492050415254`). Try `READ 2048` for the start of the EFI partition.
+`READ 135168` should report a range error because counting begins at zero.
+
+Mode 2 checks the requested address against the namespace size before
+creating I/O queues. Queue zero accepts administrative commands such as
+Identify. Queue one accepts only the driver's three Read commands here.
+The driver creates the completion queue first so that the submission
+queue has a destination for replies. It polls both with interrupts masked.
+
+Each Read fills the same answer page. The driver copies block 1 (primary
+GPT header), block 2 (first partition entries) and the requested block
+into separate fields before returning. The kernel can check the fixture
+identity before showing the result. The host compares all 512 bytes of
+several reads with the original [disk](../../tools/check_storage.py).
+The driver returns 2 for an out-of-range block after a clean shutdown.
+
+The [identity check](../../monitor/disk.c) compares the firmware path,
+controller serial, namespace ID and EUI bytes, disk and ESP GUIDs, block
+size and partition extent before displaying bytes. The EUI is zero on
+this fixture and cannot identify a disk by itself. Only this fixed GPT
+layout is supported. This check provides no general GPT repair, integrity
+validation or write authorization. See [the live disk substitution](../../tools/docs/README.md#how-to-check-native-reads).

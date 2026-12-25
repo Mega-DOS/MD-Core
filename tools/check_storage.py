@@ -18,3 +18,72 @@ def check_driver(port):
         require(reply.startswith(expected) and b"  CS 33" in reply, f"Driver: {reply!r}")
         check_driver_dma(port)
         print(reply.decode().strip())
+
+
+def check_read(port, disk):
+    # Use two known nonempty sectors with different contents. The backup
+    # header also proves that the last legal block can be requested.
+    blocks = len(disk) // 512
+    for lba in (1, 2048, blocks - 1):
+        sector = disk[lba * 512:(lba + 1) * 512]
+        rows = [sector[i:i + 32].hex().upper() for i in range(0, 512, 32)]
+        expected = f"READ {lba} OK 512 bytes\r\n" + "\r\n".join(rows) + "\r\n"
+        before = statistics(port)
+        require(expected.encode() + b"*" == port.line(f"READ {lba}".encode()),
+                f"Guest bytes differ from the fixture at LBA {lba}")
+        require(statistics(port) - before == 3 * 512, "Expected three native reads")
+        check_driver_dma(port)
+        print(f"READ   LBA {lba}, all 512 bytes match the host")
+    before = statistics(port)
+    require(b"READ out of range" in port.line(f"READ {blocks}".encode()),
+            "Accepted a block beyond the namespace")
+    require(statistics(port) == before, "Out-of-range request touched media")
+    check_driver_dma(port)
+
+
+def statistics(port):
+    # Ask the front end, above the disposable snapshot. Checking only
+    # the underlying file would miss writes landing in the overlay.
+    block, = [d["stats"] for d in port.execute("query-blockstats") if d.get("device") == "d"]
+    require(all(block[key] == 0 for key in ("wr_operations", "wr_bytes", "unmap_operations",
+                                           "unmap_bytes", "failed_wr_operations")),
+            "Unexpected media modification attempt")
+    return block["rd_bytes"]
+
+
+def check_mismatch(port, disk):
+    """Keep the running guest, controller and namespace. Change the disk GUID."""
+    from pathlib import Path
+    from struct import pack_into
+    import tempfile
+    from zlib import crc32
+
+    other = bytearray(disk)
+    for start in (512, len(other) - 512):
+        other[start + 56] ^= 1
+        pack_into("<I", other, start + 16, 0)
+        pack_into("<I", other, start + 16, crc32(other[start:start + 92]))
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "other.raw"
+        path.write_bytes(other)
+        # Put a fresh, empty overlay over the disposable disk. QMP
+        # can now replace its backing with a different read-only file.
+        overlay = str(Path(work) / "test.qcow2")
+        port.execute("blockdev-snapshot-sync", **{"device": "d", "snapshot-file": overlay,
+                     "snapshot-node-name": "switch", "format": "qcow2"})
+        node, = [n for n in port.execute("query-named-block-nodes")
+                 if n["drv"] == "file" and n["file"] == overlay]
+        port.execute("blockdev-add", **{"node-name": "other", "driver": "raw", "read-only": True,
+                     "file": {"driver": "file", "filename": str(path)}})
+        port.execute("blockdev-reopen", options=[{"node-name": "switch", "driver": "qcow2",
+                     "file": node["node-name"], "backing": "other"}])
+        before = statistics(port)
+        result = port.line(b"READ 2048")
+        # QEMU can announce this host-side format on stdio. Only allow
+        # the notice naming this specific overlay, before the guest reply.
+        if result.startswith(f"Formatting '{overlay}', fmt=qcow2 ".encode()):
+            result = result.partition(b"\n")[2]
+        require(result == b"READ refused Boot identity mismatch\r\n*", f"Wrong disk: {result[:80]!r}")
+        require(statistics(port) > before and path.read_bytes() == other, "Backing disk changed")
+        check_driver_dma(port)
+        print("READ   replaced GPT disk refused, no writes or discards")

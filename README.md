@@ -37,6 +37,7 @@ an explicit QEMU data directory.
 ```sh
 make build    # Cross-build .build/monitor.efi
 make test     # Run host checks and the disposable guest suite
+make native   # Exercise user execution, driver recovery and native reads
 make dma      # Trace NVMe DMA and check four startup refusals
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
@@ -50,6 +51,11 @@ for a real serial line BREAK or `:quit` to exit. These two commands belong
 to the host. The host terminal edits serial input. Each launch uses a fresh
 variables copy and disposable GPT disk. The tests need no network, host drive
 or window. Never boot this temporary image on physical hardware.
+
+Run `TEST NVME`, `TEST DRIVERFAULT` and `READ 1` to [read the GPT header](driver/docs/README.md#read-a-block)
+after recovering from a deliberate driver failure. Block numbers are decimal.
+The [host checks](tools/docs/README.md#how-to-check-native-reads) also swap
+the disposable backing disk after boot to exercise identity checks.
 
 During startup, expect QEMU to report a VT-d write permission error.
 The HAL deliberately checks two denied writes before the prompt. Type

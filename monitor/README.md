@@ -20,6 +20,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | --- | --- |
 | `HELP` | List available operations. |
 | `TEST USER` | [Return the ring 3 code selector](../hal/docs/user.md) as the exit status. |
+| `READ block` | [Read one 512-byte block](../driver/docs/README.md#read-a-block) from the matched boot disk. The block number is decimal. |
 | `TEST NVME` | [Start the isolated driver](../driver/docs/README.md) and report controller identity and namespace geometry. |
 | `TEST DRIVERFAULT` | Take a user fault with the disk enabled, then stop it and revoke the binding. |
 | `TEST TIMER` | [Preempt and resume](../hal/docs/user.md#take-the-cpu-back) a loop four times, then contain its deliberate fault. |

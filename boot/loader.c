@@ -93,8 +93,8 @@ static bool disk_source(void) {
     if (status || cursor != partition || firmware_protocol(disk, &block, &interface))
         return false;
     // Read logical block 1 of the whole disk through firmware. The 512-byte
-    // sector size is a constraint of this test disk. Native code issues no
-    // NVMe requests. The following signature check only identifies the header.
+    // sector size is a constraint of this test disk. The native driver
+    // later reads the GPT independently. Here we record only the GUID.
     struct block_io *io = interface;
     if (!io || !io->media || io->media->partition || io->media->size != sizeof sector
         || io->media->alignment > PAGE
