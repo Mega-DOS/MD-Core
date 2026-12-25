@@ -29,8 +29,7 @@ protection and NX, omitting guards below the bootstrap and emergency
 stacks. Map two interrupt-controller pages and, when validated, the pages
 covering the [visible screen](../hal/docs/README.md#which-video-pages-are-safe). Preserve the final
 firmware map, including firmware I/O storage. The only native DMA is the
-[bounded NVMe check](../hal/docs/dma.md). No page reclamation or user
-code runs in this image.
+[bounded NVMe check](../hal/docs/dma.md). [Ring 3 tests](../hal/docs/user.md) use preallocated pages.
 
 ## What earns the prompt
 
@@ -39,7 +38,7 @@ code runs in this image.
   NVMe and partition device path, loaded file path, BootCurrent if present,
   ACPI root address and final memory map. These observations confer no disk
   access. The HAL uses the pinned Q35 layout and does not parse ACPI yet.
-- Reserve the whole image including four physically backed guard slots. Keep
+- Reserve the whole image including five physically backed guard slots. Keep
   firmware reservations, boot services storage, page tables and old queue
   memory outside the native mapping. The RAM count assumes one 128 MiB bank
   with the Q35 legacy holes charged to retained memory. No allocator runs.

@@ -35,7 +35,7 @@ an explicit QEMU data directory.
 
 ```sh
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and fourteen guest boots
+make test     # Run host checks and the disposable guest suite
 make dma      # Trace NVMe DMA and check four startup refusals
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt

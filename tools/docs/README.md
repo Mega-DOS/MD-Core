@@ -88,7 +88,7 @@ compare a reported memory edit with a direct read of guest RAM.
 
 ## How to check DMA isolation
 
-Run `make dma` from MD-Core. These are the last five boots of `make test`.
+Run `make dma` from MD-Core. `make test` includes these five boots.
 Use the [normal firmware and toolchain](../../README.md#run-the-monitor).
 The reference run used QEMU 10.0.12 with its text trace backend,
 `pc-q35-10.0`, TCG, one Nehalem CPU, 128 MiB RAM, Intel IOMMU and NVMe
@@ -129,7 +129,7 @@ socket. It saves the RGB pixels as `.build/live.png` at every prompt.
 Reopen the image after a command if your viewer caches it. The emulator
 stays headless. `make run` keeps the original serial-only fixture.
 
-`make test` boots the same disk fourteen times. The serial boot still takes
+`make test` boots the same disk with several hardware configurations. The serial boot still takes
 a deliberate NMI. An unexpected USB controller still stops startup.
 The third boot adds 16 MiB VGA. The fourth gives the same adapter an
 unsupported 8 MiB window. For these two boots the

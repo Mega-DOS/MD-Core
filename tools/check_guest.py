@@ -10,7 +10,7 @@ import re
 import time
 from uuid import UUID
 
-HELP = ("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
+HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  STATUS  REGS  MAP\r\n"
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
@@ -83,7 +83,7 @@ def inspect(port, base, pages, scratch, video_bytes=None):
             if not entry & (1 << 63):
                 executable.add(frame)
     guards = ram - mapped
-    require(len(guards) == 4 and (reg["RSP"] & ~4095) - 4 * 4096 in guards,
+    require(len(guards) == 5 and (reg["RSP"] & ~4095) - 4 * 4096 in guards,
             "Missing stack guard")
     require(tables | mmio | {scratch} <= writable and (reg["RIP"] & ~4095) in executable
             and not writable & executable, "Incorrect mapping rights")

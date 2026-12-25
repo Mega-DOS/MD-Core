@@ -5,7 +5,7 @@
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
-#include "hal.h"
+#include "user.h"
 #include "x86.h"
 
 // The CPU expects a two-byte limit followed immediately by an eight-byte
@@ -20,9 +20,25 @@ static_assert(sizeof(struct gate) == 16);
 // point. The global descriptor table (GDT) names the code, data and task
 // state segments. Its first slot is deliberately unusable.
 static struct gate idt[256];
-static uint64_t gdt[5] = {0, 0x00af9b000000ffff, 0x00cf93000000ffff};
+static uint64_t gdt[7] = {0, 0x00af9b000000ffff, 0x00cf93000000ffff};
 static uint8_t tss[104];
-static struct stack emergency, double_fault, nmi;
+static struct stack emergency, double_fault, nmi, privilege;
+void exit_entry(void);
+void trap0(void);
+void trap1(void);
+void trap3(void);
+void trap4(void);
+void trap5(void);
+void trap6(void);
+void trap7(void);
+void trap10(void);
+void trap11(void);
+void trap12(void);
+void trap13(void);
+void trap14(void);
+void trap16(void);
+void trap17(void);
+void trap19(void);
 void load_descriptors(const struct descriptor *, const struct descriptor *);
 void fault_entry(void);
 void irq_entry(void);
@@ -50,6 +66,13 @@ static void ist(unsigned index, struct stack *stack) {
 }
 
 void install_exceptions(void) {
+    // GDT slots 5 and 6 hold user data and 64-bit code. Setting DPL
+    // to three makes 0x2b and 0x33 valid selectors for an IRETQ to user.
+    gdt[5] = 0x00cff3000000ffff;
+    gdt[6] = 0x00affb000000ffff;
+    // TSS offset 4 is the stack pointer used when CPL changes to zero.
+    uintptr_t rsp0 = (uintptr_t)(privilege.data + STACK_BYTES);
+    __builtin_memcpy(tss + 4, &rsp0, sizeof rsp0);
     ist(1, &emergency);
     ist(2, &double_fault);
     ist(3, &nmi);
@@ -68,6 +91,25 @@ void install_exceptions(void) {
     // acknowledges the APIC, then the loop checks both device registers.
     vector(KEYBOARD_VECTOR, (uintptr_t)irq_entry, 0);
     vector(SERIAL_VECTOR, (uintptr_t)irq_entry, 0);
+    // Exceptions recover only when CS proves the CPU was in ring 3.
+    // Keep NMI, double fault and machine check on the fatal path.
+    vector(0, (uintptr_t)trap0, 1);
+    vector(1, (uintptr_t)trap1, 1);
+    vector(3, (uintptr_t)trap3, 1);
+    vector(4, (uintptr_t)trap4, 1);
+    vector(5, (uintptr_t)trap5, 1);
+    vector(6, (uintptr_t)trap6, 1);
+    vector(7, (uintptr_t)trap7, 1);
+    vector(10, (uintptr_t)trap10, 1);
+    vector(11, (uintptr_t)trap11, 1);
+    vector(12, (uintptr_t)trap12, 1);
+    vector(13, (uintptr_t)trap13, 1);
+    vector(14, (uintptr_t)trap14, 1);
+    vector(16, (uintptr_t)trap16, 1);
+    vector(17, (uintptr_t)trap17, 1);
+    vector(19, (uintptr_t)trap19, 1);
+    vector(USER_EXIT, (uintptr_t)exit_entry, 0);
+    idt[USER_EXIT].flags |= 0x6000; // Only this gate accepts INT from ring 3.
     vector(255, (uintptr_t)spurious_entry, 0);
     const struct descriptor gdtr = {sizeof gdt - 1, (uintptr_t)gdt};
     const struct descriptor idtr = {sizeof idt - 1, (uintptr_t)idt};
@@ -114,12 +156,18 @@ static uint32_t field(const uint8_t *p) {
 }
 
 static bool guard(uintptr_t address) {
-    return address == (uintptr_t)&bootstrap || address == (uintptr_t)&emergency
+    return address == (uintptr_t)&privilege || address == (uintptr_t)&bootstrap || address == (uintptr_t)&emergency
         || address == (uintptr_t)&double_fault || address == (uintptr_t)&nmi;
 }
 
 extern const uint8_t __ImageBase[];
 void protect_image(const struct handoff *boot, struct machine *state) {
+    // CPUID extended leaf 1, EDX bit 20 advertises execute-disable.
+    // Check before installing any NX entries. An unsupported bit in a
+    // live table can itself fault while the CPU fetches the fault handler.
+    uint32_t features;
+    __asm__ volatile("cpuid" : "=d"(features) : "a"(0x80000001u) : "rbx", "rcx");
+    if (!(features & (1u << 20))) stop("NX unavailable");
     // Only the trusted, linked EFI image. Do not accept external modules.
     if (boot->image != (uintptr_t)__ImageBase || boot->image < PAGE
         || boot->image >= RAM_BYTES || boot->image_bytes < PAGE
@@ -190,4 +238,68 @@ void read_registers(struct registers *regs) {
     __asm__ volatile("mov %%cr0,%0; mov %%cr3,%1; mov %%cr4,%2; mov %%rsp,%3; mov %%cs,%4"
                      : "=r"(regs->cr0), "=r"(regs->cr3), "=r"(regs->cr4),
                        "=r"(regs->rsp), "=r"(regs->cs));
+}
+
+// A second CR3 shares the supervisor-only subtrees. The one new branch
+// covers 1..2 GiB. Q35 RAM, VGA and the APICs lie outside that interval.
+struct cpu_frame user_cpu;
+alignas(PAGE) uint8_t user_code[PAGE];
+alignas(PAGE) static uint64_t process_root[512], pointers[512], directory[512], pages[512];
+static uint64_t *code_alias;
+static const uint64_t USER = 4;
+
+bool user_ready(const struct machine *state) {
+    struct registers r;
+    read_registers(&r);
+    uint32_t efer;
+    __asm__ volatile("rdmsr" : "=a"(efer) : "c"(0xc0000080) : "rdx");
+    return r.cr3 == (uintptr_t)tables && r.cr3 == state->cr3
+        && (r.cr0 & (1 << 16)) && (efer & (1 << 11))
+        && state->dma.root && state->dma.revoked.address == state->dma.answer
+        && state->dma.answer && !(state->pci_after & 4);
+}
+
+static void switch_root(uintptr_t root) {
+    __asm__ volatile("mov %0, %%cr3" :: "r"(root) : "memory");
+}
+
+void user_map(const struct machine *state, const void *record, uintptr_t stack) {
+    if (!user_ready(state)) stop("user protection changed");
+    uint64_t *kernel = (uint64_t *)(tables[0][0] & ~4095ULL);
+    if (kernel[1]) stop("user window occupied");
+    for (unsigned i = 0; i < 512; ++i) pointers[i] = kernel[i];
+    // Non-leaf U/S bits permit a walk, each leaf still decides access.
+    process_root[0] = (uintptr_t)pointers | USER | WRITE | PRESENT;
+    pointers[1] = (uintptr_t)directory | USER | WRITE | PRESENT;
+    directory[0] = (uintptr_t)pages | USER | WRITE | PRESENT;
+    pages[1] = (uintptr_t)user_code | USER | PRESENT;
+    pages[3] = (uintptr_t)record | USER | PRESENT | NX;
+    // Index 4 is the unmapped guard immediately below the stack.
+    pages[5] = stack | USER | PRESENT | WRITE | NX;
+
+    // Make the writable loading alias read-only while the RX page is live.
+    uintptr_t code = (uintptr_t)user_code;
+    uint64_t *dir = (uint64_t *)(kernel[0] & ~4095ULL);
+    uint64_t *pt = (uint64_t *)(dir[code >> 21] & ~4095ULL);
+    code_alias = pt + ((code >> 12) & 511);
+    *code_alias &= ~WRITE;
+
+    // No library, inherited fast system-call entry or lazy vector owner.
+    // CR0.TS makes floating-point and SIMD instructions trap. Keep IOPL
+    // zero in the user flags. SYSENTER_CS is zero and EFER.SCE is clear.
+    __asm__ volatile(
+        "xor %%eax, %%eax; xor %%edx, %%edx; mov $0x174, %%ecx; wrmsr;"
+        "lldt %%ax; mov %%ax, %%fs; mov %%ax, %%gs;"
+        "mov $0xc0000080, %%ecx; rdmsr; btr $0, %%eax; wrmsr;"
+        "mov %%cr0, %%rax; bts $3, %%rax; mov %%rax, %%cr0"
+        ::: "rax", "rcx", "rdx", "memory", "cc");
+    switch_root((uintptr_t)process_root);
+}
+
+void user_unmap(void) {
+    // Return to the original CR3 before allowing writes to the old code.
+    switch_root((uintptr_t)tables);
+    *code_alias |= WRITE;
+    __asm__ volatile("invlpg (%0)" :: "r"(user_code) : "memory");
+    pages[1] = pages[3] = pages[5] = 0;
 }

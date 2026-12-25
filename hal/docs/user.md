@@ -1,0 +1,53 @@
+# From the monitor into ring 3 and back
+
+*Co-authored by Mega-DOS contributors and OpenAI Codex.*
+
+[Startup order](../../microkernel/docs/README.md) · [Context map](../../CONTEXT-MAP.md)
+
+Type `TEST USER`. The guest prints `User CS 33  exit 51`. Both numbers
+describe the same selector. The processor saves it in hex on entry to
+the kernel. The five bytes in [process.c](../../microkernel/process.c)
+copy CS into AX and ask to exit with that value in decimal. The bottom
+two bits of `0x33` are both set. That means ring 3.
+
+## What the CPU can reach
+
+[protection.c](../protection.c) selects a second page-table root through
+CR3. It shares the kernel's supervisor-only branches and adds a user branch
+at 1 GiB. The following pages belong to the test. All are 4 KiB.
+
+| Virtual address | User access | Purpose |
+| --- | --- | --- |
+| `40001000` | Read and execute | Copy of the program, with its kernel alias write-protected |
+| `40003000` | Read | 48-byte [MDLP record](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#a5--program-launch), no arguments or inherited handles |
+| `40004000` | None | Unmapped guard |
+| `40005000` | Read and write | Stack growing down from `40006000` |
+
+The kernel also reserves four translation pages. The CPU's privilege
+transition stack lives in the image with its own guard. The TSS holds
+its top at byte offset 4. The kernel refuses to proceed without NX, write
+protection and the earlier [DMA check](dma.md). It disables fast system
+calls and floating-point use. This is an integer-only prototype.
+
+## Read the stack from the bottom up
+
+In [switch.S](../switch.S), `user_enter` parks the kernel caller's stack.
+It restores integer registers from a supervisor-only frame. On first
+entry RCX points to MDLP, RDX holds 48 and the other general registers
+start clear. `iretq` consumes RIP, CS, flags, RSP and SS, enabling interrupts
+as the processor changes privilege. The user stack holds no kernel return
+address. See the [Intel system programming manual, volume 3](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+
+`int 80h` is this fixture's exit convention. It's the only gate callable
+from ring 3. The processor changes stacks and saves the five words.
+The stub adds the error and vector words and saves 15 registers. This
+gives 22 eight-byte words, or 176 bytes on the entry stack. The common
+path checks the saved CS before returning to the parked kernel caller.
+[The build](../../tools/build.py) checks the pushes and pops in both directions.
+
+Now type `TEST FAULT`. It asks the CPU to write a byte in the monitor's
+scratch page. Fault 14 is a page fault. Error 7 combines protection,
+write and user bits. CR2 names the refused address. The monitor keeps its
+scratch byte and its reservations. A kernel fault still stops the machine.
+[The guest test](../../tools/check_process.py) repeats both commands,
+checks the actual RAM and walks the original page tables after return.

@@ -6,6 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "monitor.h"
+#include "../microkernel/process.h"
 #include "buffers.h"
 #include "transfer.h"
 #include "stream.h"
@@ -366,6 +367,24 @@ static void transfer(struct line *editor, const char *op, const char *name, bool
     while (*result) terminal_put(&display, *result++, false);
 }
 
+static void result(enum outcome outcome) {
+    if (outcome == REFUSED) {
+        text("Launch refused\r\n");
+        return;
+    }
+    text("User CS "); number(user_cpu.cs, 16);
+    if (outcome == EXITED) {
+        text("  exit "); number(user_cpu.rax, 10);
+    } else {
+        text("  fault "); number(user_cpu.vector, 10);
+        text("  error "); number(user_cpu.error, 16);
+        if (user_cpu.vector == 14) {
+            text("  address "); number(fault_address, 16);
+        }
+    }
+    text("\r\n");
+}
+
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
     char *line = editor->data;
     // Split the private line in place. Three tokens cover POKE address byte.
@@ -382,13 +401,17 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     if (!count) return;
     const char *op = word[0];
     if (count == 1 && equal(op, "HELP")) {
-        text("HELP  TEST FAIL  STATUS  REGS  MAP\r\n"
+        text("HELP  TEST FAIL  TEST USER  TEST FAULT  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "USER"))
+        result(process_test(state, SIMPLE, (uintptr_t)scratch));
+    else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAULT"))
+        result(process_test(state, DENIED, (uintptr_t)scratch));
     else if (count == 1 && equal(op, "STATUS")) report(boot, state);
     else if (count == 1 && equal(op, "REGS")) registers();
     else if (count == 1 && equal(op, "MAP")) memory_map(boot);

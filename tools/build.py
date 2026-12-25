@@ -36,10 +36,40 @@ ASM = {
     "firmware_locate": (0, set()), "firmware_read": (0, set()),
     "firmware_exit": (0, set()), "firmware_map": (0, set()),
     "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
+    "user_enter": (64, set()),
     "enter": (32, {"kernel_entry"}), "load_descriptors": (16, set()),
     "irq_entry": (7 * 8 + 32, {"console_interrupt"}),
     "fault_entry": (15 + 32, {"stop"}), "spurious_entry": (0, set()),
 }
+
+
+def check_switch(path):
+    """Check the two straight-line stack changes separately from CALL stubs."""
+    # One active caller saves 8 nonvolatiles. Hardware uses a different
+    # stack for traps. Check its 5 hardware words + 2 tags + 15 registers.
+    lines = [s.partition("//")[0].strip() for s in path.read_text().splitlines()]
+    code = [s for s in lines if s and not s.startswith(".")]
+    saved = "rbx rbp rsi rdi r12 r13 r14 r15".split()
+    user = "rax rbx rcx rdx rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
+    traps = []
+    for vector in (0, 1, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 16, 17, 19):
+        traps.append(f"trap{vector}:")
+        if vector not in (10, 11, 12, 13, 14, 17):
+            traps.append("pushq $0")
+        traps.extend([f"pushq ${vector}", "jmp .Lcapture"])
+    expected = [
+        "parked:", "user_enter:", *("push %" + r for r in saved),
+        "mov %rsp, parked(%rip)", "lea user_cpu(%rip), %rsp",
+        *("pop %" + r for r in user), "add $16, %rsp", "iretq",
+        *traps, "exit_entry:", "pushq $0", "pushq $128",
+        "testb $3, 24(%rsp)", "jz fault_entry",
+        *("push %" + r for r in reversed(user)), "cld", "mov %rsp, %rsi",
+        "lea user_cpu(%rip), %rdi", "mov $22, %ecx", "rep movsq", "mov $16, %eax",
+        "mov %ax, %ss", "mov %ax, %ds", "mov %ax, %es", "mov parked(%rip), %rsp",
+        *("pop %" + r for r in reversed(saved)), "ret",
+    ]
+    if code != expected or 22 * 8 > STACK:
+        raise ValueError("Unchecked ring transition or interrupt stack usage")
 
 
 def check_assembly(sources):
@@ -53,6 +83,10 @@ def check_assembly(sources):
                 "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
                 "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
     for path in sources:
+        if path.name == "switch.S":
+            check_switch(path)
+            seen["user_enter"] = ASM["user_enter"]
+            continue
         for line in path.read_text().splitlines():
             line = line.partition("//")[0].strip()
             if not line or line.startswith("."):

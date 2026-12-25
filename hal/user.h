@@ -1,0 +1,23 @@
+// hal/user.h  |  Integer-only x64 boundary for one Stage 0 process.
+//
+// The saved registers stay in supervisor RAM. See docs/user.md.
+//
+// Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
+#pragma once
+#include "hal.h"
+enum { USER_TEXT = 0x40001000, USER_RECORD = 0x40003000,
+       USER_STACK = 0x40005000, USER_TOP = USER_STACK + PAGE,
+       USER_CS = 0x33, USER_SS = 0x2b, USER_EXIT = 0x80 };
+// Match switch.S. IRETQ consumes the last five fields in this order.
+struct cpu_frame {
+    uint64_t rax, rbx, rcx, rdx, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15;
+    uint64_t vector, error, rip, cs, flags, rsp, ss;
+};
+static_assert(sizeof(struct cpu_frame) == 22 * 8 && offsetof(struct cpu_frame, rip) == 136);
+extern struct cpu_frame user_cpu;
+extern uint8_t user_code[PAGE];
+bool user_ready(const struct machine *state);
+void user_map(const struct machine *state, const void *record, uintptr_t stack);
+void user_unmap(void);
+void user_enter(void);

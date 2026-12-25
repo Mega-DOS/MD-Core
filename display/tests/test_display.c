@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include "../../hal/hal.h"
+#include "../../microkernel/process.h"
 #include "../../monitor/stream.h"
 #include "../../monitor/monitor.h"
 #include "../text.h"
@@ -119,6 +119,11 @@ void serial_write(uint8_t byte) {
 
 // The test never requests STATUS or REGS. Supply the missing HAL symbols
 // so we can link monitor.c on a host with no x86 registers or real UART.
+struct cpu_frame user_cpu;
+uintptr_t fault_address;
+enum outcome process_test(const struct machine *s, enum fixture test, uintptr_t scratch) {
+    (void)s; (void)test; (void)scratch; abort();
+}
 uint64_t serial_interrupts(void) { abort(); }
 int serial_read(void) { abort(); }
 bool serial_write_data(uint8_t byte) { (void)byte; abort(); }

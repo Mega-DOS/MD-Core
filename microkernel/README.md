@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-The Stage 0 microkernel checks the boot record, accounts for memory and calls the [HAL](../hal/README.md) to prepare the machine. It then enters the [machine monitor](../monitor/README.md) over COM1. Process execution, separate address spaces and grants come later.
+The Stage 0 microkernel checks the boot record, accounts for memory and calls the [HAL](../hal/README.md) to prepare the machine. It then enters the [machine monitor](../monitor/README.md) over COM1. [process.c](process.c) manages a [single isolated process](../hal/docs/user.md) at a time.
 
 [Read the startup checklist](docs/README.md) to see what the kernel does before the first prompt. The [context map](../CONTEXT-MAP.md) connects it to the loader and HAL.
 
