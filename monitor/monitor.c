@@ -425,7 +425,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     // Process makes data visible only after successful driver retirement.
     // The monitor still decides whether this is the intended boot disk.
     const struct nvme_report *r = event.data;
-    if (!r) { cpu_driver(&event); return; }
+    if (!r) { cpu_print_driver_result(&event); return; }
     if (mode == NVME_READ_BLOCK) {
         if (!boot_match(boot, r, board_disk_serial(state), lba)) {
             text("READ refused Boot identity mismatch\r\n");
@@ -441,7 +441,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     text(" NS "); number(r->nsid, 10);
     text(" blocks "); number(r->blocks, 10);
     text(" bytes "); number(r->block_bytes, 10);
-    cpu_driver(&event);
+    cpu_print_driver_result(&event);
 }
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {

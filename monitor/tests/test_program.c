@@ -40,14 +40,19 @@ int main(int argc, char **argv) {
     assert(file && fread(data, 1, sizeof data, file) == sizeof data);
     fclose(file);
     try_image(data, sizeof data, false);
+    // Machine starts at 0x84. Change the high byte of the little-endian
+    // field from 0x8664 (AMD64) to 0xaa64 (ARM64).
     data[0x85] = 0xaa;
     try_image(data, sizeof data, false); // Wrong placement.
-    data[0x98 + 27] = 0x50;
+    // The optional header starts at 0x98. Byte 3 of ImageBase (+24)
+    // moves 0x40000000 to 0x50000000 without changing the code.
+    enum { OPTIONAL = 0x98, ENTRY = OPTIONAL + 16, SUBSYSTEM = OPTIONAL + 68 };
+    data[OPTIONAL + 24 + 3] = 0x50;
     try_image(data, sizeof data, true);
     try_image(data, sizeof data - 1, false);
-    data[0x98 + 16] = 1;
+    data[ENTRY] = 1;
     try_image(data, sizeof data, false); // Inside code but misaligned.
-    data[0x98 + 16] = 0;
-    data[0x98 + 68] = 10;
+    data[ENTRY] = 0;
+    data[SUBSYSTEM] = 10;
     try_image(data, sizeof data, false); // EFI application.
 }

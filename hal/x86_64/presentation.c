@@ -65,7 +65,7 @@ void cpu_result(const struct process_result *event) {
     text("\r\n");
 }
 
-void cpu_driver(const struct process_result *event) {
+void cpu_print_driver_result(const struct process_result *event) {
     const struct x64_diagnostics view = x64_decode(&event->diagnostic);
     if (event->has_fault_address) {
         text("Driver fault "); number(event->fault_address, 16);

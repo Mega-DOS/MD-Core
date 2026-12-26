@@ -20,7 +20,7 @@ void cpu_banner(void);
 void cpu_translation_status(const struct machine *state);
 void cpu_registers(const struct cpu_diagnostics *parked);
 void cpu_result(const struct process_result *event);
-void cpu_driver(const struct process_result *event);
+void cpu_print_driver_result(const struct process_result *event);
 
 // A port without a user entry ABI must leave enabled false. The native
 // PE subsystem and instruction alignment are part of the entry contract.
