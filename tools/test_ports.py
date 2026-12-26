@@ -70,6 +70,13 @@ class PortSelection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "EFI entry"):
                 check_efi(image, CPUS["aarch64"], "fixture")
 
+        # The entry is aligned, but a five-byte .text leaves only one
+        # byte at +4. A64 requires a whole four-byte instruction.
+        pack_into("<I", image, opt + 16, 0x1004)
+        pack_into("<I", image, opt + 240 + 8, 5)
+        with self.assertRaisesRegex(ValueError, "EFI entry"):
+            check_efi(image, CPUS["aarch64"], "fixture")
+
     def test_all_common_kernel_sources_reach_the_selected_image(self):
         from guest_sources import PORTABLE
         sources = Port(CPUS["x86_64"], "q35").sources()

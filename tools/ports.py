@@ -118,13 +118,14 @@ def check_efi(data, cpu, unit):
     # The entry must name initialized executable bytes of the selected
     # file, never alignment padding or a writable data page.
     entry, = unpack_from("<I", data, opt + 16)
+    width = 4 if cpu.arch == "aarch64" else 1
     for sh in range(table, table + 40 * sections, 40):
         length, rva, raw, offset = unpack_from("<IIII", data, sh + 8)
         flags, = unpack_from("<I", data, sh + 36)
-        if (rva and rva <= entry < rva + min(length, raw)
+        if (rva and rva <= entry and entry + width <= rva + min(length, raw)
                 and table + 40 * sections <= offset and offset + raw <= len(data)
                 and flags & 0xa0000000 == 0x20000000
-                and (cpu.arch != "aarch64" or entry % 4 == 0)):
+                and entry % width == 0):
             return
     raise ValueError(f"{unit}: invalid {cpu.arch} EFI entry")
 

@@ -45,7 +45,7 @@ static bool same(const uint8_t *a, const void *expected, unsigned count) {
     return true;
 }
 
-static bool source(const struct handoff *boot) {
+static bool matches_boot_source(const struct handoff *boot) {
     // This is a trusted test fixture, not a signature check. Match the
     // actual loaded file, NVMe namespace and ESP to tools/disk.py.
     static const uint16_t file[] = u"\\EFI\\BOOT\\BOOTAA64.EFI";
@@ -55,6 +55,8 @@ static bool source(const struct handoff *boot) {
     static const uint8_t esp[] = {
         0xe0,0xac,0x1f,0x62,0x82,0xe9,0xfa,0x46,0x86,0x95,0x06,0xb3,0x2c,0x27,0x8c,0x5d
     };
+    // The file node adds a four-byte header and a four-byte end node
+    // to the UTF-16 path including its terminator.
     if (!boot->platform_table || !same(boot->disk_guid, disk, sizeof disk)
         || boot->file_bytes != sizeof file + 8 || boot->file[0] != 4 || boot->file[1] != 4
         || boot->file[2] != sizeof file + 4 || boot->file[3]
@@ -63,6 +65,8 @@ static bool source(const struct handoff *boot) {
         || boot->device_bytes > sizeof boot->device || boot->device_bytes < 62) return false;
     // The final 46 bytes are a GPT hard drive node and end node.
     // The preceding 16-byte messaging node must name NVMe namespace 1.
+    // In the hard drive node the 16-byte partition signature begins at
+    // byte 24. Bytes 40 and 41 select GPT and a GUID signature.
     const uint8_t *hd = boot->device + boot->device_bytes - 46;
     return same(hd - 16, "\x03\x17\x10\0\x01\0\0\0", 8)
         && same(hd, "\x04\x01\x2a\0\x01\0\0\0", 8) && same(hd + 24, esp, sizeof esp)
@@ -76,7 +80,7 @@ static bool source(const struct handoff *boot) {
     struct ledger sum;
     if (bytes != sizeof *boot || boot->magic != STAGE0 || boot->version != HANDOFF_VERSION
         || boot->length != bytes || boot->armed || sp % 16
-        || sp < bottom || sp >= bottom + sizeof bootstrap.data || !source(boot)
+        || sp < bottom || sp >= bottom + sizeof bootstrap.data || !matches_boot_source(boot)
         || !memory_account(boot, (uintptr_t)boot, &board_memory, &sum)) {
         line("\r\nMD-CORE ARM HANDOFF REFUSED\r\n");
         cpu_halt();
