@@ -28,7 +28,7 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `CREATE SOURCE 64K` | Reserve 65,536 bytes of RAM for a new empty buffer. No automatic growth or replacement. |
 | `BUFFERS` | Show name, actual byte length, capacity and state. A complete zero-byte artifact differs from an empty slot. |
 | `DROP SOURCE` | Release a buffer with no outstanding users. A suspended test still counts as a user. |
-| `PUT SOURCE 4142` | Store a short hex literal in an empty buffer. Use `-` for zero bytes. |
+| `put SOURCE 41 42` | Store complete byte pairs in an empty buffer. The compact form `4142` gives the same bytes. Use `-` for zero bytes. |
 | `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
 | `EXAM SOURCE 0` | Display up to 64 produced bytes in hex and ASCII from the specified offset. |
 | `EXAM address` | Display up to 64 bytes in the physical scratch range from `STATUS`. |

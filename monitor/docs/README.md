@@ -101,8 +101,14 @@ it at boot. No EFI call is possible or needed at this point.
 
 ### Which bytes can I read?
 
-`PUT SOURCE 42494C4C59` checks the complete hex token before starting.
-Each pair becomes one byte. `buffer_append` checks against capacity
+After the name, `put source 42 49 4C 4C 59` gives [the byte parser](../hex.c)
+the rest of the line. It skips spaces only between pairs. The first pass
+counts and checks all five pairs. `buffer_begin` then checks the full
+count against the reservation. Only the second pass writes bytes. A bad
+last digit therefore leaves the buffer ready for another attempt.
+`poke` takes a single hex number, so a single digit is legal there.
+
+`buffer_append` checks against capacity
 before writing. `buffer_read` checks against the actual length before
 reading. Only after that check does `at` divide an offset by 4,096 to
 find its page and use the remainder to select one byte. For example,

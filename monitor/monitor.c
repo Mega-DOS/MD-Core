@@ -8,6 +8,7 @@
 #include "monitor.h"
 #include "../microkernel/process.h"
 #include "buffers.h"
+#include "hex.h"
 #include "program.h"
 #include "disk.h"
 #include "transfer.h"
@@ -162,28 +163,6 @@ static void memory_map(const struct handoff *boot) {
     }
 }
 
-static unsigned hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return 16; // Not a hexadecimal digit.
-}
-
-static bool parse_hex(const char *s, uintptr_t *out) {
-    uintptr_t result = 0;
-    if (!s || !*s) return false;
-    while (*s) {
-        unsigned digit = hex_digit(*s);
-        if (digit == 16) return false;
-        // Reject before shifting in another digit. A wrapped address
-        // could otherwise look like a perfectly valid scratch address.
-        if (result > UINTPTR_MAX / 16) return false;
-        result = result * 16 + digit;
-        ++s;
-    }
-    *out = result;
-    return true;
-}
-
 static bool scratch_offset(uintptr_t pa, uintptr_t *offset) {
     // PEEK, POKE and EXAM all use this gate. An address below scratch
     // wraps to a large unsigned index and fails the same bounds check.
@@ -312,28 +291,6 @@ static void examine(const char *name, const char *address) {
         if (used < EXAM_COLUMNS) break;
         start += EXAM_COLUMNS;
     }
-}
-
-// PUT gives the operator a small test artifact from either editor.
-// Validate the whole token before changing the buffer. A single dash
-// explicitly finishes a zero-byte result. A missing argument does nothing.
-static const char *put_hex(const char *name, const char *s) {
-    size_t digits = 0;
-    if (!equal(s, "-")) {
-        while (s[digits]) {
-            if (hex_digit(s[digits]) == 16) return "Expected hex byte pairs";
-            ++digits;
-        }
-        if (digits % 2) return "Expected hex byte pairs";
-    }
-    buffer_id id = buffer_find(name);
-    const char *error = buffer_begin(id, digits / 2);
-    if (error) return error;
-    for (size_t i = 0; i < digits; i += 2) {
-        uint8_t byte = (hex_digit(s[i]) << 4) | hex_digit(s[i+1]);
-        if (!buffer_append(id, byte)) break;
-    }
-    return buffer_finish(id, true) ? NULL : "Incomplete output";
 }
 
 static void test_failure(void) {
@@ -543,6 +500,12 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     unsigned count = 0;
     while (*line) {
         if (*line == ' ') { ++line; continue; }
+        // PUT consumes the whole remaining value. Preserve spaces so
+        // the byte parser can distinguish "48 31" from "4 831".
+        if (count == 2 && equal(word[0], "PUT")) {
+            buffer_result(put_hex(buffer_find(word[1]), line));
+            return;
+        }
         if (count == 5 || (count == 3 && !equal(word[0], "RUN"))) {
             text("Too many arguments\r\n");
             return;
@@ -558,7 +521,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
-             "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+             "PUT name 48 31 C0  (or 4831C0, - for zero bytes)  PEEK name offset\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
              "RUN name [input [output [log]]]  (- omits a stream)  REGS  CONT  ABORT  BREAK suspends\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
@@ -592,7 +555,6 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if ((count == 2 || (count == 3 && equal(word[2], "FRAMES"))) &&
              (equal(op, "LOAD") || equal(op, "SAVE") || equal(op, "DUMP")))
         transfer(editor, op, word[1], count == 3);
-    else if (count == 3 && equal(op, "PUT")) buffer_result(put_hex(word[1], word[2]));
     else if (count == 2 && equal(op, "EXAM")) examine(NULL, word[1]);
     else if (count == 3 && equal(op, "EXAM")) examine(word[1], word[2]);
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);

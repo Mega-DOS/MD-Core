@@ -56,7 +56,7 @@ def check_buffers(port, directory):
             reply = port.line(line.encode()).decode()
         if expected is not None:
             require(reply == expected + "\r\n*", f"{line!r} returned {reply!r}")
-        transcript += line.upper() + "\r\n" + reply
+        transcript += (line.upper() + "\r\n" if len(line) <= 79 else "") + reply
         return reply
 
     def listing(expected):
@@ -156,6 +156,55 @@ def check_buffers(port, directory):
     command("drop all")
     listing(empty)
     print("RAM    two inputs, inventory, limits, physical refusal, wipe and full reuse passed")
+    # Hold an unfinished keyboard command through a serial submission.
+    # Both forms exactly fill the reservation. Mixed digit case, leading
+    # zero and high bytes must survive both editors and binary SAVE.
+    from artifacts import export
+    data = bytes.fromhex("00 48 31 c0 ff")
+    command("create test 5")
+    command("create packed 5")
+    before = command("buffers", None)
+    for value, reason in (
+        ("", "Unknown command or arguments. Try HELP"),
+        ("4 8", "Expected hex byte pairs"), ("00 48 31 c", "Expected hex byte pairs"),
+        ("00 48 31 Cg", "Expected hex byte pairs"), ("- ff", "Expected hex byte pairs"),
+        ("00 -", "Expected hex byte pairs"), ("00 48 31 c0 ff 00", "Exceeds buffer capacity"),
+        ("00".ljust(71), "Invalid command line"),
+    ):
+        command("put test " + value, reason)
+        listing(before)
+        command("exam test 0", "Outside buffer length")
+    command("create extra 1 junk", "Too many arguments")
+    command("run test - - - extra", "Too many arguments")
+    listing(before)
+    type_keys(port, "put test 00 48 ")
+    compare(port, directory / "put-draft.png", transcript, "PUT TEST 00 48 ")
+    command("put packed 004831C0ff")
+    compare(port, directory / "put-shared.png", transcript, "PUT TEST 00 48 ")
+    type_keys(port, "31 c0 fF\r")
+    reply = port.until(b"*").decode()
+    require(reply == "OK\r\n*", f"Lost spaced keyboard input: {reply!r}")
+    transcript += "PUT TEST 00 48 31 C0 FF\r\n" + reply
+    for name in ("test", "packed"):
+        command("put " + name + " aa bb", "Buffer is not empty")
+        command("exam " + name + " 0", examination(0, data))
+    compare(port, directory / "put.png", transcript)
+    with TemporaryDirectory() as temp:
+        for name in ("test", "packed"):
+            path, size = export(port, name, Path(temp) / name)
+            require(size == 5 and path.read_bytes() == data, "Wrong PUT export")
+            command("drop " + name)
+        command("create mixed 5")
+        command("put mixed 00  4831 c0 FF".ljust(79))
+        command("exam mixed 0", examination(0, data))
+        command("drop mixed")
+        command("create zero 1")
+        command("put zero -")
+        path, size = export(port, "zero", Path(temp) / "zero")
+        require(not size and not path.read_bytes(), "Nonempty dash result")
+        command("drop zero")
+    listing(empty)
+    print("PUT    keyboard and COM1 exported 00 48 31 C0 FF, malformed input left RAM unchanged")
     # Leave live data at shutdown. The next boot must start empty.
     command("create left 4K")
     command("put left 01")

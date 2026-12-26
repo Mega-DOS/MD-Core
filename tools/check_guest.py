@@ -14,7 +14,7 @@ HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
-        "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
+        "PUT name 48 31 C0  (or 4831C0, - for zero bytes)  PEEK name offset\r\n"
         "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
         "RUN name [input [output [log]]]  (- omits a stream)  REGS  CONT  ABORT  BREAK suspends\r\n"
         "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n*")

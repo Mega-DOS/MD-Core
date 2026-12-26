@@ -37,7 +37,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `MAP` | Print the GPT disk GUID in disk byte order, device and file paths, and the final EFI region map. |
 | `CREATE name size` | Reserve an empty buffer. Use decimal bytes, `K` for KiB or `M` for MiB. |
 | `BUFFERS` | List names, readable lengths, capacities and states, then show free space in the pool. |
-| `PUT name hexbytes` | Finish an empty buffer with a single string of hex pairs. Use `-` for a complete zero-byte result. |
+| `put name bytes` | Finish an empty buffer with compact or space-separated hex pairs. Use `-` for a complete zero-byte result. |
 | `LOAD name [FRAMES]` | Receive a [binary artifact](serial-protocol.md#binary-frame) from COM1 in an empty buffer. |
 | `SAVE name [FRAMES]` | Export exactly the produced bytes of a complete buffer. |
 | `DUMP name [FRAMES]` | Extract incomplete bytes for diagnosis. The buffer remains incomplete. |
@@ -127,7 +127,22 @@ and hyphens in total. Case does not matter. Every positive capacity takes
 whole 4 KiB pages, including a final partial page. `BUFFERS` reports the
 exact capacity and charges the rounded reservation to free space.
 
-`PUT` is a single-line way to make test data. The 79-character command
+### Enter bytes by hand
+
+```text
+create test 5
+put test 00 48 31 c0 fG
+put test 00 48 31 c0 fF
+exam test 0
+```
+
+The first attempt reports `Expected hex byte pairs`. The next succeeds
+and shows `00 48 31 C0 FF`. For the same result in a fresh empty buffer,
+enter `004831C0ff` or `00 4831 c0 FF`. Spaces may separate complete
+bytes. Splitting a pair as `4 8` fails. A lone `-` finishes a zero-byte
+result. Omission leaves the buffer empty.
+
+`put` works on both consoles. The 79-character command
 limit includes the verb, name and spaces. A malformed or oversized
 value leaves the buffer empty. To replace completed data, choose a new
 name or explicitly drop and recreate the old one. Reset loses the entire

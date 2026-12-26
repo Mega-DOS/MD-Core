@@ -40,7 +40,7 @@ test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		display/tests/test_display.c display/text.c hal/video.c \
-		monitor/monitor.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
+		monitor/monitor.c monitor/hex.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-keys:
@@ -51,7 +51,7 @@ test-keys:
 test-buffers:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		monitor/tests/test_buffers.c monitor/buffers.c -o .build/test-buffers
+		monitor/tests/test_buffers.c monitor/hex.c monitor/buffers.c -o .build/test-buffers
 	.build/test-buffers
 
 test-transfer:

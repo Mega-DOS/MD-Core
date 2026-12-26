@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../buffers.h"
+#include "../hex.h"
 #include "../../boot/stage0.h"
 
 static void creation(void) {
@@ -140,7 +141,36 @@ static void reuse(void) {
     assert(!buffer_drop(buffer_find("ALL")) && buffer_free_bytes() == POOL_BYTES);
 }
 
+static void hand_entry(void) {
+    assert(!buffer_create("TEST", "5"));
+    buffer_id id = buffer_find("TEST");
+    size_t free = buffer_free_bytes();
+    const char *bad[] = {"", "   ", "0 0", "48 31 c", "48 31 cz", "- 00", "00 -", "00 48 31 C0 ff 01"};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        assert(put_hex(id, bad[i]));
+        struct buffer_info info;
+        uint8_t byte;
+        assert(buffer_describe(0, &info) && info.state == EMPTY && !info.length);
+        assert(info.id == id && !strcmp(info.name, "TEST") && !buffer_read(id, 0, &byte));
+        assert(buffer_free_bytes() == free);
+    }
+    assert(!put_hex(id, "  00 4831  c0 FF  "));
+    assert(put_hex(id, "aa bb"));
+    const uint8_t expected[] = {0, 0x48, 0x31, 0xc0, 0xff};
+    for (unsigned i = 0; i < sizeof expected; ++i) {
+        uint8_t byte;
+        assert(buffer_read(id, i, &byte) && byte == expected[i]);
+    }
+    assert(!buffer_drop(id) && !buffer_create("TEST", "1"));
+    id = buffer_find("TEST");
+    assert(!buffer_begin(id, 0) && put_hex(id, "00") && buffer_cancel_begin(id));
+    size_t length;
+    assert(!put_hex(id, " - ") && !buffer_export(id, false, &length) && !length);
+    assert(!buffer_drop(id));
+}
+
 int main(void) {
+    hand_entry();
     creation();
     lifetime();
     reuse();

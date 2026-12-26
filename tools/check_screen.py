@@ -45,10 +45,11 @@ def compare(port, path, transcript, draft=""):
     require(visible[-1] == "*", "Missing final prompt")
     visible[-1] += draft
     for y, line in enumerate(visible):
-        # BREAK cancels the unsubmitted draft. Only the prompt is mint
-        # on that row, the word BREAK is an ordinary monitor reply.
+        # BREAK and an invalid submission discard the draft. Only the
+        # prompt is mint when a reply replaces unsubmitted input.
+        discarded = line in ("*BREAK", "*Invalid command line")
         for x, char in enumerate(line):
-            ink = accent if line.startswith("*") and (x == 0 or line != "*BREAK") else foreground
+            ink = accent if line.startswith("*") and (x == 0 or not discarded) else foreground
             for row, mask in enumerate(font[char]):
                 for bit in range(5):
                     if mask & (16 >> bit):

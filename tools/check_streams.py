@@ -203,7 +203,7 @@ def check_parked(port, program, output, log):
         for verb, message in (("DROP", "Buffer in use"), ("SAVE", "Buffer in use"),
                               ("DUMP", "Buffer in use"), ("LOAD", "Buffer is not empty")):
             command(port, f"{verb} {name}", message)
-        command(port, f"PUT {name} 00", "Buffer is not empty")
+        command(port, f"put {name} 00 ff", "Buffer is not empty")
     command(port, "RUN COUNT SRC FRESH", "RUN refused Process suspended")
     require(port.line(b"REGS") == saved and port.line(b"BUFFERS") == inventory,
             "Refusal changed the parked frame or buffer inventory")
