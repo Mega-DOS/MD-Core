@@ -176,6 +176,39 @@ An unavailable source or even a one-byte spill leaves scratch unchanged.
 [Placement](docs/README.md#how-place-bounds-the-copy) leaves the page
 writable and non-executable and returns to the prompt.
 
+### Patch a copy
+
+On a fresh guest, find the scratch base with `status`. Add hex `20` and
+use the result as the origin. These commands use the observed base
+`36E000`. Replace the addresses if yours differs. Use the first address
+printed by `place` for the physical view and add one to edit the second byte.
+
+```text
+create test 16
+put test b0 41 f4
+place test 36e020
+exam test 0
+exam 36e020
+peek 36e021
+poke 36e021 c1
+exam 36e020
+exam test 0
+place test 36e020
+drop test
+peek 36e021
+poke 36e021 80
+```
+
+Both views start with `B0 41 F4`. The first patch changes only the
+physical copy to `B0 C1 F4`. The second placement restores `41`. Dropping
+the buffer leaves that byte available to inspect and change to `80`.
+This whole exercise stays at the prompt with scratch non-executable.
+
+The [two-console check](../tools/check_billy.py) in `make billy` starts
+typing `ex` over COM1, submits the patch from the keyboard, then finishes
+`am 36e020` over COM1. Both consoles show the new byte. Compare
+`.build/patch-keyboard.png` and `.build/patch-serial.png`.
+
 ## Examine memory
 
 Use either the keyboard or COM1. Both forms of `EXAM` start at the
