@@ -53,6 +53,16 @@ void account_board(const struct handoff *boot, struct machine *state) {
         installed |= (uint64_t)in8(0x511) << shift;
     const char *reason = q35_memory(boot, (uintptr_t)boot, installed, decoder, 0, state);
     if (reason) stop(reason);
+
+    // The designated ISA devices sit behind the Q35 ICH9 LPC bridge.
+    // A description of some other port cannot arm a second monitor.
+    struct console_resources console;
+    struct span fadt = state->acpi.fadt, spcr = state->acpi.spcr;
+    if (config(0xf8, 0) != 0x29188086
+        || !q35_resources((const uint8_t *)fadt.base, fadt.bytes,
+                          (const uint8_t *)spcr.base, spcr.bytes, &console))
+        stop("Q35 console resources");
+    bind_console(&console);
 }
 
 static void write_command(uint32_t fn, uint16_t command) {
@@ -146,7 +156,7 @@ static void retire_nvme(struct machine *state, struct q35_bus *bus) {
     // All decoders are known and BAR0 is still disabled. Check every
     // DMAR register extent against this inventory under the inherited
     // identity map. No pointer into ACPI survives this lookup.
-    if (!q35_dmar((const uint8_t *)state->dmar.base, state->dmar.bytes, bus,
+    if (!q35_dmar((const uint8_t *)state->acpi.dmar.base, state->acpi.dmar.bytes, bus,
                   fn, &state->dma.unit.base)) stop("VT-d routing");
     if (!interrupts(fn, bus->nvme.bytes, &state->msix)) stop("NVMe interrupt mode");
     state->nvme_bar = bus->nvme.base;
@@ -276,8 +286,8 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
     state->video_requester = vga;
-    if (!state->dmar.bytes) stop("VT-d missing or unsupported");
-    if (!state->madt.bytes || !q35_madt((const uint8_t *)state->madt.base, state->madt.bytes,
+    if (!state->acpi.dmar.bytes) stop("VT-d missing or unsupported");
+    if (!state->acpi.madt.bytes || !q35_madt((const uint8_t *)state->acpi.madt.base, state->acpi.madt.bytes,
                                         &state->apics)) stop("Q35 MADT");
     uint64_t apic_base;
     unsigned id = cpu_apic_id(&apic_base);

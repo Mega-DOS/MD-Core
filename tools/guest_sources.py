@@ -133,6 +133,10 @@ EXCEPTIONS = {
         "Q35 board", "Checks PCI BAR sizing and conflicts with Q35 address ranges.",
         "Keep board apertures on Q35 when sharing PCI field decoding.",
     ),
+    "hal/q35/resources.c": (
+        "Q35 board", "Matches FADT reset and optional SPCR fields to the designated ISA devices.",
+        "Keep console authorization and reset allowlists with the board.",
+    ),
     "hal/q35/discovery.c": (
         "Q35 board",
         "Reconciles Q35 PCIEXBAR and the PC memory layout with ACPI and UEFI.",
@@ -145,7 +149,7 @@ EXCEPTIONS = {
     ),
     "hal/serial.c": (
         "Q35 board and x64 CPU",
-        "Routes COM1 and keyboard interrupts and resets the pinned board.",
+        "Checks 16550A register semantics and binds console routes and reset on Q35.",
         "UART and reset ports stay on the board.",
     ),
     "hal/switch.S": (

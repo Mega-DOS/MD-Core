@@ -6,6 +6,7 @@
 
 #pragma once
 #include "madt.h"
+#include "resources.h"
 #include "board.h"
 
 static inline bool xapic_mode(const struct madt *m, uint8_t initial_id, uint64_t base_msr) {
@@ -30,10 +31,12 @@ enum { MASKED = 1 << 16, LEVEL = 1 << 15 };
 struct binding { unsigned index; uint32_t entry, destination; };
 
 static inline bool input_binding(const struct madt *m, unsigned pins, enum console_input input,
-                                 struct binding *route) {
-    unsigned pin, source = input == UART_INPUT ? 4 : 1;
+                                 const struct console_resources *console, struct binding *route) {
+    unsigned pin, source = input == UART_INPUT ? console->irq : 1;
     unsigned vector = input == UART_INPUT ? SERIAL_VECTOR : KEYBOARD_VECTOR;
     if (!q35_pin(m, pins, source, &pin)) return false;
+    if (input == UART_INPUT && console->check_gsi && m->isa[source].gsi != COM1_IRQ)
+        return false;
     // Each pin uses two 32-bit registers from selector 0x10 onwards.
     route->index = 0x10 + 2 * pin;
     route->destination = (uint32_t)m->cpu_id << 24;
@@ -52,7 +55,7 @@ static inline bool apic_idle(volatile const uint32_t *bank) {
     return true;
 }
 
-void start_interrupts(const struct madt *m);
+void start_interrupts(const struct madt *m, const struct console_resources *console);
 bool keyboard_routable(void);
 void enable_input(enum console_input input);
 void console_wake(bool waiting);

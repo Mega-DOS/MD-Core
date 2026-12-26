@@ -191,8 +191,10 @@ def surrender(port, fixture, entry, code, marker, video_bytes=None, *, send_go=N
     require("HLT=1" in regs and rcx == entry and rip == entry + len(code)
             and not (flags & 0x600 or rsp % 4096),
             f"Unexpected stop after GO: {regs[:850]}")
-    require(port.hmp("i /b 0x3f9").strip().endswith("= 0x00")
-            and port.hmp("i /b 0x3fb").strip().endswith("= 0x03"), "COM1 not ready")
+    # IER is clear, IIR reports enabled FIFO and no interrupt, LCR still
+    # selects eight data bits, and LSR reports only the empty transmitter.
+    require((port.uart_in(1), port.uart_in(2), port.uart_in(3), port.uart_in(5))
+            == (0, 0xc1, 3, 0x60), "COM1 is not quiet after GO")
     check_handoff(port)
     check_driver_dma(port)
     after = inspect(port, image, pages, lo, video_bytes, handoff=True)
@@ -209,7 +211,7 @@ def check_go(port, *, suspended=False, status=None, video=None):
     # HLT at the base catches a jump that ignores the chosen offset.
     command(port, f"poke {lo:x} f4", f"Physical {lo:X}  F4")
     entry = lo + 0x41
-    code = bytes.fromhex("66 ba f8 03 b0 21 ee f4")
+    code = b"\x66\xba" + port.uart_base.to_bytes(2, "little") + bytes.fromhex("b0 21 ee f4")
     for i, byte in enumerate(code):
         command(port, f"poke {entry+i:x} {byte:02x}", f"Physical {entry+i:X}  {byte:02X}")
     if suspended:
@@ -231,7 +233,7 @@ def check_bad_go(port, line, reason="entry"):
     if reason == "UART":
         # Force a readback failure in this disposable guest only. The
         # pinned UART must still be configured for eight data bits.
-        port.hmp("o /b 0x3fb 0x02")
+        port.uart_out(3, 2)
     require(port.operator(line) is None, "Host recovered an invalid GO")
     port.expect(f"\r\nSTOP  GO {reason}\r\n".encode())
     require(port.proc.wait(timeout=5) == 0 and not port.buffer and not port.read(),
@@ -263,7 +265,8 @@ def demonstrate(port, directory, *, patch):
 
     fixture = raw_layout(submit("status", None))
     origin = fixture[2] + (0x80 if patch else 0)
-    original = bytes.fromhex("66 ba f8 03 b0 42 ee b0 49 ee b0 4c ee ee b0 59 ee f4")
+    original = (b"\x66\xba" + port.uart_base.to_bytes(2, "little")
+                + bytes.fromhex("b0 42 ee b0 49 ee b0 4c ee ee b0 59 ee f4"))
     line = "put test " + (original.hex() if patch else original.hex(" "))
     submit("create test 32")
     submit(line[:-1] + "g", "Expected hex byte pairs")

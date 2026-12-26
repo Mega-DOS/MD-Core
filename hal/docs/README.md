@@ -230,6 +230,39 @@ An absent or unsuitable mode leaves the surface empty. The same monitor
 then operates over COM1 alone. To follow a pixel store, continue to the
 [bitmap renderer](../../display/docs/README.md).
 
+## Which port can arm the monitor?
+
+Only COM1 can accept serial commands on this board. The
+[emergency path](../serial.c) first uses the designated 16550A on
+eight byte ports starting at `3F8`. This lets a failed CPU check or
+a broken ACPI directory report a reason. No input handler is armed.
+
+Normal operation requires the Q35 host bridge and ICH9 LPC bridge.
+The [firmware checks](../q35/resources.c) accept one revision 3 FADT
+and, if supplied, a legacy 16550 SPCR, revisions 1–3. Both OVMF pairs
+omit the SPCR. In that case the board supplies the port, 1.8432 MHz
+clock, IRQ4 and byte spacing. A description of another UART, duplicate
+table or independent debug port stops startup. If an SPCR also names
+a global interrupt, the MADT must agree before any route is enabled.
+
+The [UART probe](../q35/uart_io.h) rejects a floating bus, checks the
+scratch register with two patterns, reads back the divisor and checks
+FIFO support. Dividing the input clock by 16 with divisor 1 gives
+115200 baud. It selects eight data bits, no parity and one stop bit,
+then discards firmware input. A fresh check after ACPI validation
+establishes the same port for reading, sending, BREAK, recovery and GO.
+
+Only the FADT's 8042 flag allows probing the keyboard at byte ports
+`60` and `64`. Even then a screen, a route and a bounded command
+exchange must all succeed. With no FADT the monitor stays on serial
+input and uses the emergency reset mechanism.
+
+Both tested FADTs request a byte write of `0F` to I/O port `CF9`
+for reset. This Q35 port also accepts `06`, the board's fallback before
+validation or when firmware supplies no reset register. An unsupported
+advertised reset is a startup error. If the transmitter sticks, the HAL
+requests reset directly. If that returns it halts with interrupts masked.
+
 ## Where the interrupt routes came from
 
 An ISA interrupt number, an I/O APIC pin and a CPU vector answer
@@ -347,7 +380,7 @@ and leaves the actual bytes for `console_read`.
 
 ### What comes out of the keyboard port?
 
-A **scan code** identifies a key position. At boot, [keyboard.c](../keyboard.c)
+A **scan code** identifies a key position. When authorized, [keyboard.c](../keyboard.c)
 disables both i8042 ports and discards queued bytes. It keeps the mouse
 disabled, selects keyboard scan set 2 and asks the controller to translate
 to [set 1](https://wiki.osdev.org/PS/2_Keyboard#Scan_Code_Set_1).

@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import subprocess
@@ -31,6 +32,7 @@ BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
 READY = b"READY LOAD\r\n"
 RUNNING = b"Running\r\n"
 NAK, ENQ, ACK_PROMPT = b"\x15", b"\x05", b"\x06*"
+COM1, COM1_BASE = "com1", 0x3f8
 
 
 class Console:
@@ -44,6 +46,12 @@ class Console:
         if "QMP" not in json.loads(control.readline()):
             raise RuntimeError("Missing QMP greeting")
         self.execute("qmp_capabilities")
+        # The launch command binds the COM1 chardev to the sole ISA UART.
+        # Confirm its byte ports before the adapter touches any register.
+        serial = self.io_regions().get("serial")
+        if serial != [(COM1_BASE, COM1_BASE + 7)]:
+            raise RuntimeError(f"Expected designated COM1 I/O range 3F8–3FF, got {serial!r}")
+        self.uart_base = serial[0][0]
 
     # The QEMU Machine Protocol (QMP) may send unsolicited events between
     # a request and its response. Keep one outstanding request at a time.
@@ -72,6 +80,35 @@ class Console:
 
     def hmp(self, command):
         return self.execute("human-monitor-command", **{"command-line": command})
+
+    def io_regions(self):
+        report = self.hmp("info mtree")
+        match = re.search(r"^address-space: I/O\r?\n(.*?)(?=^address-space:|\Z)", report, re.M | re.S)
+        if not match:
+            raise RuntimeError("Missing QEMU I/O address space")
+        regions = {}
+        for start, end, name in re.findall(
+                r"^ +([0-9a-f]+)-([0-9a-f]+) \(prio -?\d+, i/o\): ([^\r\n]+)", match[1], re.M):
+            regions.setdefault(name, []).append((int(start, 16), int(end, 16)))
+        if regions.get("io") != [(0, 0xffff)]:
+            raise RuntimeError("Invalid QEMU I/O address space")
+        return regions
+
+    def _uart_port(self, offset):
+        if not 0 <= offset < 8:
+            raise ValueError("UART register lies outside COM1")
+        return self.uart_base + offset
+
+    def uart_in(self, offset):
+        address = self._uart_port(offset)
+        reply = self.hmp(f"i /b {address:#x}")
+        match = re.search(r"= 0x([0-9a-f]{2})$", reply.strip())
+        if not match:
+            raise RuntimeError(f"Invalid COM1 read at {address:#x}: {reply!r}")
+        return int(match[1], 16)
+
+    def uart_out(self, offset, value):
+        self.hmp(f"o /b {self._uart_port(offset):#x} {value:#04x}")
 
     def write(self, data):
         if self.link:
@@ -118,7 +155,7 @@ class Console:
     def _wait_uart(self, value):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            if self.hmp("i /b 0x3ff").strip().endswith(f"= {ord(value):#04x}"):
+            if self.uart_in(7) == ord(value):
                 return
             time.sleep(0.005)
         raise RuntimeError(f"Guest did not reach COM1 recovery state {value}")
@@ -132,7 +169,7 @@ class Console:
             with peer:
                 self.execute("getfd", fdname="fresh", _fd=peer.fileno())
                 address = {"type": "fd", "data": {"str": "fresh"}}
-                self.execute("chardev-change", id="com1", backend={
+                self.execute("chardev-change", id=COM1, backend={
                     "type": "socket", "data": {"addr": address, "server": False}})
         except BaseException:
             link.close()
@@ -153,8 +190,8 @@ class Console:
         # before sending anything, even the synchronization enquiry.
         self._wait_uart("Q")
         self._replace_link()
-        self.hmp("o /b 0x3ff 0x43")  # C = changed
-        self.execute("chardev-send-break", id="com1")
+        self.uart_out(7, ord("C"))  # C = changed
+        self.execute("chardev-send-break", id=COM1)
         self._wait_uart("E")
 
     def recover(self):
@@ -227,7 +264,7 @@ class Console:
     # QMP acceptance proves only that QEMU received our request. Wait for
     # the guest's reply on COM1 to establish that the UART event arrived.
     def send_break(self):
-        self.execute("chardev-send-break", id="com1")
+        self.execute("chardev-send-break", id=COM1)
         return self.until(b"*")
 
 
@@ -252,7 +289,7 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                     "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
                     "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr={nvme_slot:#x},drive=d,bootindex=1",
-                    "-chardev", "stdio,id=com1,mux=off,signal=off", "-serial", "chardev:com1",
+                    "-chardev", f"stdio,id={COM1},mux=off,signal=off", "-serial", f"chardev:{COM1}",
                     "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
                     *extra]
             if resources:
@@ -343,6 +380,40 @@ def interactive(port, greeting, display=False):
         print()
 
 
+def checked_refusal(port, reason):
+    transcript, _ = port.proc.communicate(timeout=30)
+    stop = f"\r\nSTOP  {reason}\r\n".encode()
+    if (port.proc.returncode or BANNER in transcript or b"\r\n*" in transcript
+            or not transcript.endswith(stop)):
+        raise RuntimeError(f"Expected safe refusal, got {transcript[-256:]!r}")
+    print(f"STOP   {reason}, guest reset")
+
+
+def check_serial_firmware(base):
+    # QEMU supplies the SDT header and checksum. The SPCR payload describes
+    # a byte-spaced 16550 and the monitor's 115200 8N1 format.
+    body = bytearray(44)
+    body[4:8] = bytes((1, 8, 0, 1))  # System I/O, 8 bits, bit offset zero, byte access
+    body[16] = 1  # legacy PIC interrupt
+    body[22] = 7  # 115200 bps
+    body[24] = 1  # one stop bit
+    body[28:32] = b"\xff" * 4  # no PCI device or vendor ID
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "spcr"
+        extra = ("-acpitable", f"sig=SPCR,rev=2,data={path}")
+        for address, irq in ((COM1_BASE, 4), (0x2f8, 3)):
+            body[8:16] = address.to_bytes(8, "little")
+            body[17] = irq
+            path.write_bytes(body)
+            with guest(*base, extra=extra) as port:
+                if address == COM1_BASE:
+                    if not port.ready().endswith(b"COM1  BREAK armed\r\n*"):
+                        raise RuntimeError("Matching SPCR did not arm COM1")
+                    print("ACPI   matching SPCR, COM1 armed")
+                else:
+                    checked_refusal(port, "Q35 console resources")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -412,11 +483,9 @@ def main():
         serial = check(port, BUILD / "handoff.txt")
     print("\nExtra PCI device, same disk")
     with guest(*base, extra=("-device", "qemu-xhci,addr=0x3")) as port:
-        transcript, _ = port.proc.communicate(timeout=30)
-        if (port.proc.returncode or BANNER in transcript or b"\r\n*" in transcript
-                or not transcript.endswith(b"\r\nSTOP  unsupported PCI device\r\n")):
-            raise RuntimeError(f"Expected safe refusal, got {transcript[-256:]!r}")
-        print("STOP  unsupported PCI device, guest reset")
+        checked_refusal(port, "unsupported PCI device")
+    print("\nSPCR advertises COM1 and COM2 in separate boots, same disk")
+    check_serial_firmware(base)
     from check_screen import check_screen
     print("\nStandard VGA, same disk")
     with guest(*base, extra=vga) as port:
@@ -436,7 +505,7 @@ def main():
     with guest(*base, extra=(*vga, "-machine", "i8042=off")) as port:
         check_absent(port, BUILD)
         from check_apic import check_routes
-        check_routes(port, keyboard=False)
+        check_routes(port, keyboard=False, keyboard_present=False)
         if port.line(b"buffers").decode() != inventory(2097152):
             raise RuntimeError("Fresh guest inherited monitor buffers")
     from check_recovery import check_recovery

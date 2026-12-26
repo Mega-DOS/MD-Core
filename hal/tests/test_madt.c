@@ -82,9 +82,14 @@ static void relocated_q35_routes(void) {
     assert(q35_apic_pages(&limits, &m) && xapic_mode(&m, 0x31, 0xda111900));
     unsigned pins = apic_pins(&m, 0x31000000, 0x50014, 6u << 24, 0x130020);
     struct binding route;
-    assert(input_binding(&m, pins, UART_INPUT, &route));
+    struct console_resources console = {.irq = COM1_IRQ, .check_gsi = true};
+    // SPCR may additionally promise a particular APIC input. It
+    // cannot override a conflicting source mapping from the MADT.
+    assert(!input_binding(&m, pins, UART_INPUT, &console, &route));
+    console.check_gsi = false;
+    assert(input_binding(&m, pins, UART_INPUT, &console, &route));
     assert(route.index == 0x36 && route.entry == 0xa044 && route.destination == 0x31000000);
-    assert(input_binding(&m, pins, KEY_INPUT, &route));
+    assert(input_binding(&m, pins, KEY_INPUT, &console, &route));
     assert(route.index == 0x30 && route.entry == 0x41);
 }
 

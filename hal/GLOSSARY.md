@@ -34,6 +34,18 @@ The [UEFI device path](../boot/docs/README.md#which-controller-did-firmware-use)
 
 The PCI Express enhanced configuration access mechanism. The host bridge decodes a physical window with one 4 KiB page per function. The ACPI MCFG table describes its base, segment and buses. [Board discovery](docs/README.md#where-the-pcie-window-came-from) checks that description against the decoder.
 
+**FADT**
+
+The Fixed ACPI Description Table. Its boot architecture flags describe legacy hardware such as the keyboard controller. It can also describe a reset register and the value to write there.
+
+**SPCR**
+
+The Serial Port Console Redirection Table. It describes the firmware console, including how to access its serial registers and which interrupt it uses.
+
+**Designated console**
+
+The device authorized to carry developer commands. Being able to print an emergency diagnostic on a port is a separate capability.
+
 **APIC**
 
 An advanced programmable interrupt controller. The I/O APIC routes an external signal to the processor. The local APIC delivers it to the CPU and also supplies the one-shot timer.

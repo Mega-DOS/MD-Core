@@ -15,6 +15,7 @@
 volatile uint32_t *lapic, *apic_eoi;
 static volatile uint32_t *io;
 static const struct madt *wiring;
+static const struct console_resources *resources;
 static unsigned pins;
 enum { NMI = 4 << 8, REDIRECT = 0x10 };
 
@@ -50,15 +51,16 @@ static void mask_inputs(void) {
     }
 }
 
-void start_interrupts(const struct madt *m) {
+void start_interrupts(const struct madt *m, const struct console_resources *console) {
+    resources = console;
     wiring = m;
     lapic = (volatile uint32_t *)m->local;
     apic_eoi = lapic + 0xb0 / 4;
     io = (volatile uint32_t *)m->io;
     uint32_t id = read_io(0), version = read_io(1);
     pins = apic_pins(m, lapic[0x20/4], lapic[0x30/4], id, version);
-    unsigned pin;
-    if (!pins || !q35_pin(m, pins, 4, &pin)) stop("APIC topology");
+    struct binding serial;
+    if (!pins || !input_binding(m, pins, UART_INPUT, console, &serial)) stop("APIC topology");
     // Firmware confirmed the PC/AT pair. Keep both legacy PICs masked.
     out8(0x21, 0xff);
     out8(0xa1, 0xff);
@@ -78,7 +80,7 @@ static bool polling;
 
 bool keyboard_routable(void) {
     struct binding route;
-    return input_binding(wiring, pins, KEY_INPUT, &route);
+    return input_binding(wiring, pins, KEY_INPUT, resources, &route);
 }
 
 static void verify(const struct binding *r) {
@@ -90,7 +92,7 @@ static void verify(const struct binding *r) {
 
 void enable_input(enum console_input input) {
     struct binding *r = &routes[input];
-    if (!input_binding(wiring, pins, input, r)) stop("console IRQ");
+    if (!input_binding(wiring, pins, input, resources, r)) stop("console IRQ");
     // Write the destination while masked. The low word unmasks last.
     write_io(r->index + 1, r->destination);
     write_io(r->index, r->entry);

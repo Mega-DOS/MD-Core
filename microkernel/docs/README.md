@@ -18,11 +18,11 @@ operations. A failure such as an unknown device prevents the later calls.
 | --- | --- |
 | `serial_init` | Report a fatal error by polling the serial port before interrupts work. |
 | `install_exceptions` | Give the CPU a known place to go if an instruction faults. |
-| Check the handoff and call [`account_board`](../../hal/q35.c) | Verify the armed image, [discover the PCIe window](../../hal/docs/README.md#where-the-pcie-window-came-from) and reconcile the final map with installed RAM. |
+| Check the handoff and call [`account_board`](../../hal/q35.c) | Verify the armed image, [discover the PCIe window](../../hal/docs/README.md#where-the-pcie-window-came-from) reconcile the final map with installed RAM and [validate the console and reset path](../../hal/docs/README.md#which-port-can-arm-the-monitor). |
 | `contain_devices` | Stop the inherited disk controller and check the optional VGA window while the firmware map is active. |
 | `prove_dma` | [Check device permissions](../../hal/docs/dma.md) on a fresh admin queue and stop the controller again. |
 | `protect_image` | Map the image, interrupt controllers and any [validated framebuffer](../../hal/docs/README.md#which-video-pages-are-safe). |
-| `route_console` | Route COM1 and, with a mapped display and a responding keyboard, [PS/2 input](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu) to the waiting CPU. |
+| `route_console` | Route COM1 and, with firmware support, a mapped display and a responding keyboard, [PS/2 input](../../hal/docs/README.md#how-the-keyboard-wakes-the-cpu) to the waiting CPU. |
 | `monitor` | Hand the developer the console. The static `state` object holds the evidence for `STATUS`. |
 
 ## Follow a Process result

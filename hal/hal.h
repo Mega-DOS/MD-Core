@@ -9,6 +9,7 @@
 #include "console.h"
 #include "q35/msix.h"
 #include "q35/madt.h"
+#include "q35/resources.h"
 #include "q35/vtd_layout.h"
 #include "../microkernel/memory.h"
 #include "../display/surface.h"
@@ -27,6 +28,10 @@ struct dma_proof {
     char serial[7]; // The six significant bytes of the pinned serial and a NUL.
 };
 
+// Numeric extents only. Parse their contents before replacing the
+// firmware identity map. A zero length means the table was absent.
+struct acpi_tables { struct span dmar, madt, fadt, spcr; };
+
 // Startup writes this evidence in stages. CR3 identifies our page-table
 // root. nvme_bar is a historical register address, no longer mapped when
 // STATUS runs. The monitor reads the saved numbers without touching NVMe.
@@ -35,7 +40,7 @@ struct machine {
     struct msix_layout msix;
     struct ledger memory;
     struct madt apics;
-    struct span dmar, madt; // Retained ACPI extent, consumed before changing CR3.
+    struct acpi_tables acpi;
     struct span ecam; // Numeric PCI configuration extent, never a live pointer.
     uint32_t tables, nvme_cc;
     uint16_t pci_before, pci_after;
@@ -46,6 +51,7 @@ struct machine {
 };
 
 void serial_init(void);
+void bind_console(const struct console_resources *resources);
 uint64_t serial_interrupts(void);
 void install_exceptions(void);
 void account_board(const struct handoff *boot, struct machine *state);

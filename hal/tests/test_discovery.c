@@ -69,7 +69,7 @@ int main(void) {
     assert(machine.ecam.base == window && machine.ecam.bytes == 0x10000000);
     // Keep the checked DMAR extent until bus enumeration can match it.
     // Absence is distinct from a malformed directory or two descriptions.
-    assert(!machine.dmar.bytes);
+    assert(!machine.acpi.dmar.bytes);
     put(DIRECTORY + 4, 52, 4);
     put(DIRECTORY + 44, 0x4000, 8);
     seal(DIRECTORY, 52, 9);
@@ -78,7 +78,7 @@ int main(void) {
     ram[0x4008] = 1;
     seal(0x4000, 64, 9);
     assert(!discover(RAM_BYTES, window | 1));
-    assert(machine.dmar.base == 0x4000 && machine.dmar.bytes == 64);
+    assert(machine.acpi.dmar.base == 0x4000 && machine.acpi.dmar.bytes == 64);
     memcpy(ram + 0x4100, ram + 0x4000, 64);
     put(DIRECTORY + 4, 60, 4);
     put(DIRECTORY + 52, 0x4100, 8);
@@ -87,12 +87,30 @@ int main(void) {
     memcpy(ram + 0x4100, "APIC", 4);
     seal(0x4100, 64, 9);
     assert(!discover(RAM_BYTES, window | 1));
-    assert(machine.madt.base == 0x4100 && machine.madt.bytes == 64);
+    assert(machine.acpi.madt.base == 0x4100 && machine.acpi.madt.bytes == 64);
     memcpy(ram + 0x4000, "APIC", 4);
     seal(0x4000, 64, 9);
     assert(discover(RAM_BYTES, window | 1));
+    memcpy(ram + 0x4000, "FACP", 4);
+    memcpy(ram + 0x4100, "SPCR", 4);
+    seal(0x4000, 64, 9);
+    seal(0x4100, 64, 9);
+    assert(!discover(RAM_BYTES, window | 1));
+    assert(machine.acpi.fadt.base == 0x4000 && machine.acpi.spcr.base == 0x4100);
+    memcpy(ram + 0x4100, "FACP", 4);
+    seal(0x4100, 64, 9);
+    assert(discover(RAM_BYTES, window | 1));
+    memcpy(ram + 0x4000, "SPCR", 4);
+    memcpy(ram + 0x4100, "SPCR", 4);
+    seal(0x4000, 64, 9);
+    seal(0x4100, 64, 9);
+    assert(discover(RAM_BYTES, window | 1));
+    memcpy(ram + 0x4100, "DBG2", 4);
+    seal(0x4100, 64, 9);
+    assert(discover(RAM_BYTES, window | 1));
     fixture();
-    assert(!discover(RAM_BYTES, window | 1) && !machine.dmar.bytes);
+    assert(!discover(RAM_BYTES, window | 1) && !machine.acpi.dmar.bytes);
+    assert(!machine.acpi.fadt.bytes && !machine.acpi.spcr.bytes);
     assert(!outside_ecam(machine.ecam, window - PAGE, 4 * PAGE));
     assert(!outside_ecam(machine.ecam, window, 4 * PAGE));
     assert(outside_ecam(machine.ecam, window - 4 * PAGE, 4 * PAGE));

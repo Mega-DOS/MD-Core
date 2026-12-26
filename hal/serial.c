@@ -12,56 +12,45 @@
 #include "board.h"
 #include "cpu.h"
 #include "keyboard.h"
+#include "q35/uart_io.h"
 
-// COM1 uses consecutive I/O ports. Offset 2 reads Interrupt Identification
-// (IIR) but writes FIFO Control. LSR is Line Status. Only status() reads it.
-enum { DATA = 0x3f8, IER, IIR, LCR, MCR, LSR, MSR, SCR };
+// Only a checked binding can supply normal input. Until then the
+// designated port and the board reset are for emergency output only.
+static struct console_resources active = {
+    .port = COM1_PORT, .clock = COM1_CLOCK, .reset = EMERGENCY_RESET
+};
 static volatile int condition;
 static volatile uint64_t interrupts;
 
 // Every LSR read can acknowledge BREAK, including transmitter polling.
 // Only enable interrupts in the idle wait. No concurrent queue consumer.
 static uint8_t status(void) {
-    uint8_t sample = in8(LSR);
+    uint8_t sample = in8(active.port + LSR);
     condition = uart_condition(condition, sample);
     return sample;
 }
 
-// Select eight data bits, no parity and one stop bit. With the divisor
-// latch clear, offset 1 is the interrupt enable register. Setting bit 7 of
-// LCR temporarily makes offsets 0 and 1 the two halves of a baud divisor.
-void serial_init(void) {
-    out8(LCR, 3);
-    out8(IER, 0);
-    out8(LCR, 0x83);
-    // Divisor 1 selects 115200 baud on this UART. Clear the latch again
-    // before enabling the queues and the OUT2 interrupt gate.
-    out8(DATA, 1);
-    out8(IER, 0);
-    out8(LCR, 3);
-    out8(IIR, 7);
-    out8(MCR, 0x0b);
-    out8(SCR, 0);
-    status();
-}
-
 [[noreturn]] static void reset_board(void) {
-    // Q35 full system reset, -no-reboot in the test harness. If the
-    // reset fails we cannot safely resume the caller.
-    out8(0xcf9, 6);
+    // Only the board-approved byte can reach this fixed reset port.
+    // A missing device, stuck transmitter or failed reset cannot call
+    // STOP recursively or return to a command interpreter.
+    out8(RESET_PORT, active.reset);
     cpu_halt();
 }
 
+void serial_init(void) {
+    if (!uart_prepare(active.port, active.clock)) reset_board();
+}
+
+void bind_console(const struct console_resources *resources) {
+    if (!uart_prepare(resources->port, resources->clock)) reset_board();
+    active = *resources;
+    condition = 0;
+}
+
 void serial_write(uint8_t byte) {
-    // Bit 5 means the transmitter can accept a byte. STOP itself uses this
-    // path, so reset directly on timeout. Calling STOP here would recurse.
-    for (unsigned i = 0; i < 1000000; ++i) {
-        if (status() & 0x20) {
-            out8(DATA, byte);
-            return;
-        }
-    }
-    reset_board();
+    if (!uart_wait(active.port, 0x20, &condition)) reset_board();
+    out8(active.port + DATA, byte);
 }
 
 bool serial_write_data(uint8_t byte) {
@@ -86,7 +75,7 @@ void console_interrupt(void) {
     // nothing is pending. Either way, signal End Of Interrupt to the local
     // APIC at offset B0. A keyboard IRQ uses the same entry and wakes the
     // same loop. Leave both devices' data bytes for console_read.
-    if (!(in8(IIR) & 1)) {
+    if (!(in8(active.port + IIR) & 1)) {
         status();
         ++interrupts;
     }
@@ -106,10 +95,10 @@ struct input console_read(void) {
             // Test the saved line condition before fetching a data byte.
             int event = condition;
             condition = 0;
-            out8(IIR, 3); // discard uncertain receiver contents
+            out8(active.port + IIR, 3); // discard uncertain receiver contents
             return (struct input){COM1, event};
         }
-        if (sample & 1) return (struct input){COM1, in8(DATA)};
+        if (sample & 1) return (struct input){COM1, in8(active.port + DATA)};
         int key = keyboard_poll();
         if (key != NO_KEY) return (struct input){KEYBOARD, key};
         console_wake(true);
@@ -125,12 +114,12 @@ bool process_break(void) {
         uint8_t sample = status();
         if (condition == SERIAL_BREAK) {
             condition = 0;
-            out8(IIR, 3);
+            out8(active.port + IIR, 3);
             return true;
         }
         condition = 0;
         if (!(sample & 1)) break;
-        in8(DATA);
+        in8(active.port + DATA);
     }
     return false;
 }
@@ -151,28 +140,30 @@ int serial_after_reset(void) {
     // writes C (changed), then sends BREAK to wake the sleeping CPU.
     // The old connection can still deliver an entire, plausible dialogue
     // while we wait. Discard everything, even ENQ or another BREAK.
-    out8(SCR, 'Q');
-    while (serial_read() != SERIAL_BREAK || in8(SCR) != 'C') {}
+    out8(active.port + SCR, 'Q');
+    while (serial_read() != SERIAL_BREAK || in8(active.port + SCR) != 'C') {}
 
     // Only now can we discard the last on-device bytes without more old
     // traffic arriving. FIFO control bits 0, 1 and 2 enable the queues
     // and clear receive and transmit respectively. Clear saved errors
     // before inviting the host to send its first new byte.
-    out8(IIR, 7);
+    out8(active.port + IIR, 7);
     status();
     condition = 0;
-    out8(SCR, 'E');
+    out8(active.port + SCR, 'E');
     int first = serial_read();
-    out8(SCR, 0);
+    out8(active.port + SCR, 0);
     return first;
 }
 
 void route_console(const struct machine *state) {
-    start_interrupts(&state->apics);
-    if (state->screen.pixels && keyboard_routable() && keyboard_init()) enable_input(KEY_INPUT);
+    start_interrupts(&state->apics, &active);
+    if (active.keyboard && state->screen.pixels && keyboard_routable() && keyboard_init())
+        enable_input(KEY_INPUT);
     enable_input(UART_INPUT);
     // Enable received data (bit 0) and line status (bit 2, including BREAK).
-    out8(IER, 5);
+    out8(active.port + IER, 5);
+    if (in8(active.port + IER) != 5) stop("COM1 enable");
 }
 
 void quiesce_console(void) {
@@ -181,10 +172,8 @@ void quiesce_console(void) {
     // LCR still selects the data registers. Disable UART interrupts,
     // discard queued input and wait for both FIFO and shift register
     // empty (TEMT, bit 6). Leave the port ready for polled output.
-    out8(IER, 0);
-    if (in8(IER) || in8(LCR) != 3) stop("GO UART");
-    out8(IIR, 3);
-    for (unsigned i = 0; i < 1000000; ++i)
-        if (status() & 0x40) return;
-    stop("GO transmitter");
+    out8(active.port + IER, 0);
+    if (in8(active.port + IER) || in8(active.port + LCR) != 3) stop("GO UART");
+    out8(active.port + IIR, 3);
+    if (!uart_wait(active.port, 0x40, &condition)) reset_board();
 }

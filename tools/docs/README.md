@@ -429,6 +429,12 @@ Each denied 4 KiB write can produce many smaller faults. Expect two
 denied commands. Check the [saved records](../../hal/docs/dma.md) for
 their pages and requester. An emulator warning alone cannot pass the test.
 
+Run `make test-console` for the [firmware resource cases](../../hal/tests/test_resources.c)
+and a [scripted UART](../../hal/tests/test_uart_io.c). A stuck transmitter
+must time out. On Q35 the [host adapter](../q35.py) verifies the serial
+I/O range in QMP before using the scratch register. A checksummed SPCR
+pointing at COM2 must stop the guest before the first prompt.
+
 Run `make test-cpu` and `make test-windows` for
 [processor refusals](../../hal/tests/test_capabilities.c) and narrow
 [physical windows](../../hal/tests/test_window.c). These fixtures

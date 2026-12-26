@@ -34,7 +34,7 @@ static const uint8_t *table(const struct handoff *boot, uintptr_t bias, uint64_t
 }
 
 static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t base,
-                        struct span *dmar, struct span *madt) {
+                        struct acpi_tables *tables) {
     // ACPI 2+ root. Check the original 20 bytes and the extended record
     // separately. The XSDT address at +24 is physical, not a UEFI handle.
     uint64_t root = boot->platform_table;
@@ -66,15 +66,21 @@ static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t bas
             if (start < seen[j].base + seen[j].bytes && seen[j].base < start + length)
                 return false;
         seen[i] = (struct span){start, length};
-        // The requester is unknown until PCI containment. Keep only
-        // the retained extent. A missing unit has its own STOP reason.
-        if (read_le32(p) == 0x52414d44 /* DMAR */) {
-            if (dmar->bytes) return false;
-            *dmar = seen[i];
+        // The board admits one description of each resource. DBG2
+        // and DBGP can name independent debug ports. This profile
+        // cannot prove their ownership, so never assume them absent.
+        struct span *slot = NULL;
+        switch (read_le32(p)) {
+            case 0x52414d44: slot = &tables->dmar; break; // DMAR
+            case 0x43495041: slot = &tables->madt; break; // APIC
+            case 0x50434146: slot = &tables->fadt; break; // FACP
+            case 0x52435053: slot = &tables->spcr; break; // SPCR
+            case 0x32474244: // DBG2
+            case 0x50474244: return false; // DBGP
         }
-        if (read_le32(p) == 0x43495041 /* APIC */) {
-            if (madt->bytes) return false;
-            *madt = seen[i];
+        if (slot) {
+            if (slot->bytes) return false;
+            *slot = seen[i];
         }
         if (read_le32(p) != 0x4746434d /* MCFG */) continue;
         // Exactly one 16-byte allocation after the eight reserved bytes.
@@ -107,10 +113,9 @@ const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t ins
     struct span flash = profile.devices[1];
     if (!map_confirms(boot, base, ECAM_BYTES, RESERVED_WINDOW)
         || !map_confirms(boot, flash.base, flash.bytes, MMIO_WINDOW)) return "Q35 reservations";
-    struct span dmar = {0}, madt = {0};
-    if (!acpi_agrees(boot, bias, base, &dmar, &madt)) return "Q35 ACPI/MCFG";
-    state->dmar = dmar;
-    state->madt = madt;
+    struct acpi_tables tables = {0};
+    if (!acpi_agrees(boot, bias, base, &tables)) return "Q35 ACPI/MCFG";
+    state->acpi = tables;
     state->memory = sum;
     state->ecam = profile.devices[0];
     return NULL;

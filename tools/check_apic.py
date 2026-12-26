@@ -1,4 +1,4 @@
-"""tools/check_apic.py  |  Observe the Q35 APICs through QMP.
+"""tools/check_apic.py  |  Observe the Q35 interrupt and legacy resources through QMP.
 
 Compare firmware data read from physical RAM with QEMU's active interrupt
 state. The observer never writes an interrupt selector or touches guest I/O.
@@ -32,7 +32,7 @@ def apic_pages(port):
     return lapic, ioapic
 
 
-def _madt(port, memory_map):
+def _acpi_tables(port, memory_map):
     # The saved UEFI map narrows the scan to reclaim and NVS ranges. When
     # the test has not sent MAP, use the fixture's single RAM bank.
     if memory_map is None:
@@ -45,23 +45,26 @@ def _madt(port, memory_map):
                 and all(base % PAGE == 0 and 0 < size <= RAM_BYTES - base for base, size in ranges),
                 "Invalid retained ACPI ranges in MAP")
 
-    tables = {}
+    minimum = {b"APIC": 44, b"FACP": 129}  # MADT fixed fields; FADT through reset value.
+    tables = {tag: {} for tag in minimum}
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "ram"
         for base, size in ranges:
             port.execute("pmemsave", val=base, size=size, filename=str(path))
             data = path.read_bytes()
             require(len(data) == size, "Short physical RAM snapshot")
-            offset = data.find(b"APIC")
-            while offset >= 0:
-                length = int.from_bytes(data[offset + 4:offset + 8], "little")
-                if 44 <= length <= min(65536, size - offset):
-                    table = data[offset:offset + length]
-                    if sum(table) % 256 == 0:
-                        tables[base + offset] = table
-                offset = data.find(b"APIC", offset + 4)
-    require(len(tables) == 1, "Expected one checksummed MADT in physical RAM")
-    return next(iter(tables.values()))
+            for tag, shortest in minimum.items():
+                offset = data.find(tag)
+                while offset >= 0:
+                    length = int.from_bytes(data[offset + 4:offset + 8], "little")
+                    if shortest <= length <= min(65536, size - offset):
+                        table = data[offset:offset + length]
+                        if sum(table) % 256 == 0:
+                            tables[tag][base + offset] = table
+                    offset = data.find(tag, offset + 4)
+    for tag, matches in tables.items():
+        require(len(matches) == 1, f"Expected one checksummed {tag.decode()} in physical RAM")
+    return tuple(next(iter(tables[tag].values())) for tag in (b"APIC", b"FACP"))
 
 
 def _entries(table):
@@ -76,6 +79,29 @@ def _entries(table):
 
 def _u32(data, offset):
     return int.from_bytes(data[offset:offset + 4], "little")
+
+
+def _check_legacy(port, fadt, keyboard_present):
+    regions = port.io_regions()
+    # FADT boot architecture flags (109–110) bit 1 advertises i8042.
+    # It is independent of whether the guest enables the keyboard route.
+    require(fadt[8] >= 2, "Firmware FADT lacks boot architecture and reset evidence")
+    advertised = bool(fadt[109] & 2)
+    data = regions.get("i8042-data", [])
+    command = regions.get("i8042-cmd", [])
+    expected = ([(0x60, 0x60)], [(0x64, 0x64)]) if advertised else ([], [])
+    require((data, command) == expected and advertised == keyboard_present,
+            f"FADT i8042 flag {advertised} disagrees with expected presence {keyboard_present} "
+            f"or live I/O ports {(data, command)!r}")
+
+    # RESET_REG_SUP (flags bit 10) gives meaning to the GAS and reset byte.
+    # Legacy FADT leaves access size unspecified; explicit byte is also valid.
+    reset_port = int.from_bytes(fadt[120:128], "little")
+    require(_u32(fadt, 112) & (1 << 10) and fadt[116:119] == bytes((1, 8, 0))
+            and fadt[119] in (0, 1) and (reset_port, fadt[128]) == (0xcf9, 0x0f)
+            and regions.get("lpc-reset-control") == [(reset_port, reset_port)],
+            "FADT reset does not agree with the Q35 byte register at CF9")
+    print(f"QMP    FADT i8042 {'present' if advertised else 'absent'}, reset CF9 byte 0F")
 
 
 def _signal(flags):
@@ -177,10 +203,12 @@ def check_timer_running(port):
         time.sleep(0.001)
 
 
-def check_routes(port, *, keyboard, memory_map=None):
+def check_routes(port, *, keyboard, memory_map=None, keyboard_present=True):
+    madt, fadt = _acpi_tables(port, memory_map)
+    _check_legacy(port, fadt, keyboard_present)
     lapic, ioapic = apic_pages(port)
     live_id, pins = _pic(port)
-    io_id, routes, lint, nmi = _firmware_routes(_madt(port, memory_map), lapic, ioapic, keyboard, pins)
+    io_id, routes, lint, nmi = _firmware_routes(madt, lapic, ioapic, keyboard, pins)
     route_bits = (0xff << 56) | ROUTE_BITS
     active = {pin: value & route_bits for pin, value in pins.items() if not value & MASKED}
     require(live_id == io_id and active == routes,
