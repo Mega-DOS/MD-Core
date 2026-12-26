@@ -39,14 +39,16 @@ def execute(command, env, log, timeout):
                           stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
         try:
             status = proc.wait(timeout=timeout)
+            # Death by signal returns a negative status. The runner
+            # may have had no opportunity to stop its own child.
+            if status:
+                raise RuntimeError(f"command exited with status {status}")
         except BaseException:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             raise
-    if status:
-        raise RuntimeError(f"command exited with status {status}")
 
 
 def run_guest(port, args, record, log):

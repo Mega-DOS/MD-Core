@@ -14,6 +14,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+from typing import NamedTuple, Optional
 
 from ports import BUILD, ROOT
 
@@ -60,6 +61,13 @@ def adapter(arch, output, key):
     return wrapper
 
 
+class Engine(NamedTuple):
+    qemu: Path
+    resources: Optional[Path]
+    code: Path
+    variables: Path
+
+
 def resolve(arch, output, qemu=None, resources=None, code=None, variables=None):
     if arch not in ("x86_64", "aarch64"):
         raise ValueError(f"Unsupported QEMU architecture: {arch}")
@@ -95,7 +103,7 @@ def resolve(arch, output, qemu=None, resources=None, code=None, variables=None):
     if use_adapter or bundled in (code.parent, variables.parent):
         with (UTM / "Info.plist").open("rb") as stream:
             print("UTM bundle", plistlib.load(stream)["CFBundleShortVersionString"])
-    return Path(executable).resolve(), resources, code.resolve(), variables.resolve()
+    return Engine(Path(executable).resolve(), resources, code.resolve(), variables.resolve())
 
 
 def flash(work, code, variables):
@@ -118,15 +126,16 @@ def flash(work, code, variables):
     return fmt
 
 
-def describe(inputs, image, disk):
+def describe(engine, image, disk):
     """Identify the actual boot inputs before starting a disposable guest."""
-    qemu, resources, code, variables = inputs
-    version = subprocess.check_output([qemu, "--version"], text=True, timeout=10).splitlines()[0]
+    version = subprocess.check_output([engine.qemu, "--version"], text=True, timeout=10).splitlines()[0]
     print(version)
-    result = dict(qemu=str(qemu), version=version, resources=str(resources) if resources else None,
-                  code=str(code), variables=str(variables), qemu_sha256=sha256(qemu.read_bytes()).hexdigest())
-    for label, data in (("EFI", image), ("disk", disk), ("code", code.read_bytes()),
-                        ("vars", variables.read_bytes())):
+    result = dict(qemu=str(engine.qemu), version=version,
+                  resources=str(engine.resources) if engine.resources else None,
+                  code=str(engine.code), variables=str(engine.variables),
+                  qemu_sha256=sha256(engine.qemu.read_bytes()).hexdigest())
+    for label, data in (("EFI", image), ("disk", disk), ("code", engine.code.read_bytes()),
+                        ("vars", engine.variables.read_bytes())):
         digest = sha256(data).hexdigest()
         result[label.lower() + "_sha256"] = digest
         print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {digest}")
