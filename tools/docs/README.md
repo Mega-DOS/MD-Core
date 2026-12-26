@@ -381,17 +381,19 @@ also compare the framebuffer with COM1 after a keyboard continuation.
 `make native` runs a negative boot without NX and a VGA boot with process
 tests, two interruptions of an uploaded loop and driver teardown checks.
 See `.build/process.png` and `.build/read.png`. The [host](../check_storage.py)
-compares every byte from `READ 1`, `READ 2048` and `READ 135167` against
+compares every byte from `READ 0`, `READ 1`, `READ 2048` and `READ 135167` against
 the same in-memory disk used to start the guest. Each success transfers
 34 sectors of 512 bytes, covering the header, all 32 sectors of the
 partition array and the requested block. The independent alternate
 fixture selects namespace 7 and partition 7. It moves the primary array
-to LBA 8 and the ESP to LBA 4096 and changes both GUIDs and the serial. The first out-of-range block must cause zero media reads.
+to LBA 8 and the ESP to LBA 4096 and changes both GUIDs and the serial.
+The first out-of-range block must cause zero media reads.
 
 For the final test QMP adds an empty overlay to the temporary drive.
 Change its backing to a second read-only copy with a different disk GUID
 and recomputed primary and backup header CRCs. The same running guest
-must reject the next result. Check write and discard counters above the
+must reject the next result. Repeat in a fresh guest with an unchanged
+disk GUID and a damaged entry array. Check write and discard counters above the
 snapshot throughout. Comparing only the original host file would miss
 writes absorbed by the snapshot.
 
@@ -488,7 +490,7 @@ Changing the serial by itself is valid. The alternate storage boot repeats
 all three DMA checks with a 20-byte serial. The [storage checks](../check_storage.py)
 then compare reads against the host and replace the running default
 guest's backing with a changed disk GUID and a corrupted GPT entry array
-in turn. Each replacement must produce a boot identity mismatch with no
+in turn. Each replacement must name the conflict (disk GUID or invalid primary GPT) with no
 data, writes or discards.
 
 ## How to check the display

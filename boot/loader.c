@@ -40,6 +40,8 @@ uint64_t boot_services, runtime_services;
 static struct handoff info;
 struct stack bootstrap;
 
+// EFI_BLOCK_IO_MEDIA has five one-byte flags after MediaId. Padding
+// aligns BlockSize at 12, IoAlign at 16 and the 64-bit LastBlock at 24.
 struct media {
     uint32_t id;
     uint8_t removable, present, partition, read_only, caching;

@@ -658,7 +658,12 @@ def check_native(base, vga):
         save_screen(BUILD / "process.png", *capture(port))
         check_read(port, base[-1])
         save_screen(BUILD / "read.png", *capture(port))
-        check_mismatch(port, base[-1])
+        check_mismatch(port, base[-1], "disk-guid")
+    # QEMU unlinks its temporary snapshot after the first backing change.
+    # Give each replacement a fresh overlay and a live boot identity.
+    with guest(*base, extra=vga) as port:
+        port.ready()
+        check_mismatch(port, base[-1], "entry-crc")
 
 
 def check_cpus(base, vga):

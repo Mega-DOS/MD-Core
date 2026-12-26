@@ -52,7 +52,7 @@ UEFI = ("boot/loader.c", "boot/map.c")
 # points. The inventory tracks remaining Stage 0 dependencies in these units.
 CORE = ("microkernel/memory.c", "display/text.c", "hal/keys.c", "microkernel/start.c", "microkernel/process.c",
         "monitor/monitor.c", "monitor/stream.c", "monitor/transfer.c", "monitor/buffers.c",
-        "monitor/hex.c", "monitor/disk.c", "monitor/program.c")
+        "monitor/hex.c", "monitor/disk.c", "driver/gpt.c", "monitor/program.c")
 
 
 @dataclass(frozen=True)

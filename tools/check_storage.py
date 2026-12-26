@@ -98,7 +98,7 @@ def statistics(port):
     return block["rd_bytes"]
 
 
-def check_mismatch(port, disk):
+def check_mismatch(port, disk, replacement):
     """Keep the running guest, controller and namespace while changing the media."""
     esp = fixture_esp(disk)
     first, = unpack_from("<Q", disk, esp + 32)
@@ -110,32 +110,34 @@ def check_mismatch(port, disk):
                      "snapshot-node-name": "switch", "format": "qcow2"})
         node, = [n for n in port.execute("query-named-block-nodes")
                  if n["drv"] == "file" and n["file"] == overlay]
-        for replacement in ("disk-guid", "entry-crc"):
-            other = bytearray(disk)
-            if replacement == "disk-guid":
-                for start in (512, len(other) - 512):
-                    other[start + 56] ^= 1
-                    pack_into("<I", other, start + 16, 0)
-                    pack_into("<I", other, start + 16, crc32(other[start:start + 92]))
-            else:
-                # Change the name in the primary entry. Both GUIDs and
-                # the geometry still match, but the array CRC is stale.
-                other[esp + 56] ^= 1
-            path = Path(work) / f"{replacement}.raw"
-            path.write_bytes(other)
-            port.execute("blockdev-add", **{"node-name": replacement, "driver": "raw",
-                         "read-only": True, "file": {"driver": "file", "filename": str(path)}})
-            port.execute("blockdev-reopen", options=[{"node-name": "switch", "driver": "qcow2",
-                         "file": node["node-name"], "backing": replacement}])
-            before = statistics(port)
-            result = port.line(f"READ {first}".encode())
-            # QEMU can announce this host-side format on stdio. Only allow
-            # the notice naming this specific overlay, before the guest reply.
-            if result.startswith(f"Formatting '{overlay}', fmt=qcow2 ".encode()):
-                result = result.partition(b"\n")[2]
-            require(result == b"READ refused Boot identity mismatch\r\n*",
-                    f"Unexpected result for {replacement}: {result[:80]!r}")
-            require(statistics(port) > before and path.read_bytes() == other,
-                    "Backing disk changed or the driver did not read it")
-            check_driver_dma(port)
-            print(f"READ   replacement with changed {replacement} refused, no writes or discards")
+        other = bytearray(disk)
+        if replacement == "disk-guid":
+            for start in (512, len(other) - 512):
+                other[start + 56] ^= 1
+                pack_into("<I", other, start + 16, 0)
+                pack_into("<I", other, start + 16, crc32(other[start:start + 92]))
+        else:
+            # Change the name in the primary entry. Both GUIDs and
+            # the geometry still match, but the array CRC is stale.
+            other[esp + 56] ^= 1
+        path = Path(work) / f"{replacement}.raw"
+        path.write_bytes(other)
+        port.execute("blockdev-add", **{"node-name": replacement, "driver": "raw",
+                     "read-only": True, "file": {"driver": "file", "filename": str(path)}})
+        port.execute("blockdev-reopen", options=[{"node-name": "switch", "driver": "qcow2",
+                     "file": node["node-name"], "backing": replacement}])
+        before = statistics(port)
+        result = port.line(f"READ {first}".encode())
+        # QEMU can announce this host-side format on stdio. Only allow
+        # the notice naming this specific overlay, before the guest reply.
+        if result.startswith(f"Formatting '{overlay}', fmt=qcow2 ".encode()):
+            result = result.partition(b"\n")[2]
+        guid = 512 + 56  # Disk GUID in the primary header at LBA 1.
+        detail = (b"disk GUID byte 0 expected " + f"{disk[guid]:02X} observed {other[guid]:02X}".encode()
+                  if replacement == "disk-guid" else b"invalid primary GPT")
+        require(result == b"READ refused Boot identity mismatch  " + detail + b"\r\n*",
+                f"Unexpected result for {replacement}: {result[:80]!r}")
+        require(statistics(port) > before and path.read_bytes() == other,
+                "Backing disk changed or the driver did not read it")
+        check_driver_dma(port)
+        print(f"READ   replacement with changed {replacement} refused, no writes or discards")

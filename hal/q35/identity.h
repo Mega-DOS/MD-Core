@@ -18,16 +18,17 @@ static inline bool identity_field(const uint8_t *bytes, unsigned count) {
     return present;
 }
 
-static inline bool controller_reply(const volatile uint8_t *answer, uint16_t pci_vendor,
+static inline const char *controller_reply(const volatile uint8_t *answer, uint16_t pci_vendor,
                                     struct nvme_identity *out) {
     // Only the first 72 bytes describe the fixed-width identity. Take
     // one snapshot after completion before validating its contents.
     struct nvme_identity id;
     uint8_t *bytes = (uint8_t *)&id;
     for (unsigned i = 0; i < sizeof id; ++i) bytes[i] = answer[i];
-    if (id.vendor != pci_vendor || !identity_field(id.serial, sizeof id.serial)
+    if (!identity_field(id.serial, sizeof id.serial)
         || !identity_field(id.model, sizeof id.model)
-        || !identity_field(id.firmware, sizeof id.firmware)) return false;
+        || !identity_field(id.firmware, sizeof id.firmware)) return "DMA allowed write";
+    if (id.vendor != pci_vendor) return "NVMe controller identity";
     __builtin_memcpy_inline(out, &id, sizeof id);
-    return true;
+    return 0;
 }

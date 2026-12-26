@@ -171,8 +171,10 @@ static void setup_disk(uint32_t stride) {
     seal_gpt();
 }
 
+static struct disk_conflict why;
+
 static int matches_read(void) {
-    return boot_match(&handoff, &report, &controller, 4095, 24);
+    return boot_match(&handoff, &report, &controller, 4095, 24, &why);
 }
 
 static int accepts_moved_gpt(void) {
@@ -182,7 +184,7 @@ static int accepts_moved_gpt(void) {
 
 static int rejects_wrong_requester(void) {
     setup_disk(128);
-    return !boot_match(&handoff, &report, &controller, 4095, 25);
+    return !boot_match(&handoff, &report, &controller, 4095, 25, &why);
 }
 
 static void add_partition(uint32_t index, uint32_t stride, uint64_t first, uint64_t last) {
@@ -214,6 +216,11 @@ static int accepts_larger_entry_stride(void) {
 }
 
 static int rejects_invalid_entries(void) {
+    setup_disk(128);
+    report.entries[2 * 128 + 48] = 8; // GPT attribute bit 3 is reserved.
+    seal_gpt();
+    if (matches_read()) return 0;
+
     setup_disk(128);
     add_partition(0, 128, 1535, 2047); // One block overlaps the ESP.
     if (matches_read()) return 0;
@@ -254,7 +261,7 @@ static int accepts_identify_without_read(void) {
     report.mode = NVME_IDENTIFY;
     report.entries_bytes = 0;
     __builtin_memset(report.header, 0, sizeof report.header);
-    return identity_match(&handoff, &report, &controller, 24) && !matches_read();
+    return identity_match(&handoff, &report, &controller, 24, &why) && !matches_read();
 }
 
 static int rejects_identity_change(void) {
@@ -264,21 +271,23 @@ static int rejects_identity_change(void) {
     uint8_t *identity = (uint8_t *)&report.controller;
     for (size_t i = 0; i < sizeof report.controller; ++i) {
         identity[i] ^= 1;
-        if (identity_match(&handoff, &report, &controller, 24) || matches_read()) return 0;
+        if (identity_match(&handoff, &report, &controller, 24, &why) || matches_read()) return 0;
+        if (why.byte != i || why.observed != identity[i]
+            || why.expected != (identity[i] ^ 1)) return 0;
         identity[i] ^= 1;
     }
 
     report.nsid = 1;
-    if (identity_match(&handoff, &report, &controller, 24) || matches_read()) return 0;
+    if (identity_match(&handoff, &report, &controller, 24, &why) || matches_read()) return 0;
     report.nsid = 7;
     report.eui[7] ^= 1;
-    if (identity_match(&handoff, &report, &controller, 24) || matches_read()) return 0;
+    if (identity_match(&handoff, &report, &controller, 24, &why) || matches_read()) return 0;
     report.eui[7] ^= 1;
     report.blocks++;
-    if (identity_match(&handoff, &report, &controller, 24) || matches_read()) return 0;
+    if (identity_match(&handoff, &report, &controller, 24, &why) || matches_read()) return 0;
     report.blocks--;
     report.block_bytes = 4096;
-    return !identity_match(&handoff, &report, &controller, 24) && !matches_read();
+    return !identity_match(&handoff, &report, &controller, 24, &why) && !matches_read();
 }
 
 static int rejects_disk_or_partition_change(void) {
@@ -307,9 +316,9 @@ static int rejects_disk_or_partition_change(void) {
 
 static int rejects_invalid_read(void) {
     setup_disk(128);
-    if (boot_match(&handoff, &report, &controller, 1, 24)) return 0;
+    if (boot_match(&handoff, &report, &controller, 1, 24, &why)) return 0;
     report.lba = 4096;
-    if (boot_match(&handoff, &report, &controller, 4096, 24)) return 0;
+    if (boot_match(&handoff, &report, &controller, 4096, 24, &why)) return 0;
     report.lba = 4095;
     report.entries_bytes -= 512;
     if (matches_read()) return 0;

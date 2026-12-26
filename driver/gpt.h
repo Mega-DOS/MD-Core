@@ -9,20 +9,28 @@
 #include "nvme.h"
 #include <stdbool.h>
 
+struct gpt_geometry {
+    uint64_t lba;
+    uint32_t bytes, count, stride;
+};
+
+struct gpt_partition {
+    const uint8_t *disk_guid, *guid;
+    uint64_t first, sectors;
+};
+
+// Pointers in the decoded result borrow the retired report.
+bool gpt_esp(const struct nvme_report *, uint32_t number, struct gpt_partition *);
+
 static inline uint32_t gpt_u32(const uint8_t *p) {
-    uint32_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
+    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static inline uint64_t gpt_u64(const uint8_t *p) {
-    uint64_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
+    return gpt_u32(p) | ((uint64_t)gpt_u32(p + 4) << 32);
 }
 
-static inline bool gpt_array(const uint8_t *h, uint64_t blocks, uint64_t *table_lba,
-                             uint32_t *array_bytes) {
+static inline bool gpt_array(const uint8_t *h, uint64_t blocks, struct gpt_geometry *out) {
     // Revision 1.0, primary header at LBA 1, alternate at the final LBA.
     // Reject unknown extensions rather than interpreting a prefix as 1.0.
     if (blocks < 3 || gpt_u64(h) != 0x5452415020494645ULL
@@ -37,7 +45,6 @@ static inline bool gpt_array(const uint8_t *h, uint64_t blocks, uint64_t *table_
     // Leave room for both arrays outside the inclusive usable interval.
     if (first > last || last >= blocks - 1 || table < 2 || table > first
         || bytes / 512 > first - table || bytes / 512 > blocks - 2 - last) return false;
-    *table_lba = table;
-    *array_bytes = (uint32_t)bytes;
+    *out = (struct gpt_geometry){table, (uint32_t)bytes, count, stride};
     return true;
 }

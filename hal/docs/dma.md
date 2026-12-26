@@ -20,6 +20,11 @@ write the very same answer to the very same address. This time the
 hardware refused it. The monitor shows saved evidence from startup.
 You can ask for `STATUS` repeatedly without starting the disk.
 
+A missing or incomplete Identify reply gives `DMA allowed write`. A
+complete reply that contradicts the PCI vendor gives
+`NVMe controller identity`. The [host fixtures](../tests/test_identity.c)
+distinguish the two before the guest can reuse the answer page.
+
 ## Two sets of page tables
 
 A CPU instruction that writes memory goes through the CPU's page tables.

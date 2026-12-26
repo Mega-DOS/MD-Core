@@ -2,6 +2,8 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
+See the [storage terms](../GLOSSARY.md) and [publication rules](../../docs/adr/0002-boot-disk.md).
+
 Run `TEST NVME` on the default disposable Q35 guest. It should report
 serial MD0001 and namespace 1 should contain 135168 blocks of 512 bytes.
 Run `TEST DRIVERFAULT` and expect a fault at 40204000. Try `TEST NVME`
@@ -37,6 +39,11 @@ namespace. Identify Active Namespace List must return that ID when
 starting immediately before it. [Identify Namespace](../namespace.h)
 then supplies capacity, EUI-64 and the active block format. Only
 512-byte blocks without metadata or protection information are supported.
+Driver exit code 6 means the selected namespace could not be identified.
+Code 7 means unsupported format or inconsistent capacity. A read refused
+after retirement names the conflicting field and the first differing byte
+in the saved and observed evidence. Byte offsets start at zero. A corrupt
+primary table yields `invalid primary GPT` without exposing sector data.
 
 Mode 0 requests identification and normal shutdown. Mode 1 identifies
 the namespace, pauses briefly for the host to inspect the mapping and

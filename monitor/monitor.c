@@ -415,6 +415,16 @@ static void run(const struct machine *state, const char *name, const char *input
     result(event);
 }
 
+static void storage_conflict(const char *operation, const struct disk_conflict *why) {
+    text(operation); text(" refused Boot identity mismatch  "); text(why->field);
+    if (why->expected != why->observed) {
+        text(" byte "); number(why->byte, 10);
+        text(" expected "); hex_byte(why->expected);
+        text(" observed "); hex_byte(why->observed);
+    }
+    text("\r\n");
+}
+
 static void storage(const struct machine *state, const struct handoff *boot,
                     enum nvme_operation mode, uint64_t lba) {
     struct process_result event = process_driver(state, mode, lba);
@@ -427,10 +437,11 @@ static void storage(const struct machine *state, const struct handoff *boot,
     // The monitor still decides whether this is the intended boot disk.
     const struct nvme_report *r = event.data;
     if (!r) { cpu_print_driver_result(&event); return; }
+    struct disk_conflict why = {.field = "operation"};
     if (mode == NVME_READ_BLOCK) {
         if (!boot_match(boot, r, board_disk_controller(state), lba,
-                        board_disk_requester(state))) {
-            text("READ refused Boot identity mismatch\r\n");
+                        board_disk_requester(state), &why)) {
+            storage_conflict("READ", &why);
             return;
         }
         text("READ "); number(lba, 10); text(" OK 512 bytes\r\n");
@@ -438,8 +449,8 @@ static void storage(const struct machine *state, const struct handoff *boot,
         return;
     }
     if (r->mode != NVME_IDENTIFY
-        || !identity_match(boot, r, board_disk_controller(state), board_disk_requester(state))) {
-        text("NVMe refused Boot identity mismatch\r\n");
+        || !identity_match(boot, r, board_disk_controller(state), board_disk_requester(state), &why)) {
+        storage_conflict("NVMe", &why);
         return;
     }
     text("NVMe ");

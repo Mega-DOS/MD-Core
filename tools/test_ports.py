@@ -85,7 +85,10 @@ class PortSelection(unittest.TestCase):
         for unit in PORTABLE:
             if Path(unit).parts[0] in ("boot", "display", "hal", "microkernel", "monitor"):
                 self.assertIn(Path(unit), sources)
-        self.assertFalse(any(p.parts[0] in ("driver", "programs") for p in sources))
+        # The monitor needs only the pure parser after retirement. No
+        # driver entry point, queue operations or uploads may be linked.
+        self.assertEqual([p for p in sources if p.parts[0] in ("driver", "programs")],
+                         [Path("driver/gpt.c")])
 
     def test_selected_stubs_include_the_actual_boot_entry(self):
         from build import prepare_assembly

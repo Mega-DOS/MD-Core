@@ -111,19 +111,18 @@ static unsigned read_disk(struct nvme_report *report) {
 
     unsigned nsid = report->nsid;
     if (!read_blocks(nsid, 0, 1, 1, report->header)) return 13;
-    uint64_t table_lba;
-    uint32_t array_bytes;
-    if (!gpt_array(report->header, report->blocks, &table_lba, &array_bytes)) return 14;
+    struct gpt_geometry table;
+    if (!gpt_array(report->header, report->blocks, &table)) return 14;
 
     // The validated array is 16 KiB. Copy one DMA page at a time into the
     // private report. The monitor verifies both GPT CRCs before use.
     unsigned slot = 1;
-    for (unsigned offset = 0; offset < array_bytes; offset += PAGE) {
-        if (!read_blocks(nsid, slot++, table_lba + offset / BLOCK, BLOCKS_PER_PAGE,
+    for (unsigned offset = 0; offset < table.bytes; offset += PAGE) {
+        if (!read_blocks(nsid, slot++, table.lba + offset / BLOCK, BLOCKS_PER_PAGE,
                          report->entries + offset)) return 14;
     }
     if (!read_blocks(nsid, slot, report->lba, 1, report->data)) return 15;
-    report->entries_bytes = array_bytes;
+    report->entries_bytes = table.bytes;
     return 0;
 }
 

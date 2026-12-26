@@ -58,13 +58,13 @@ test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		hal/x86_64/presentation.c hal/q35/evidence.c display/tests/test_display.c display/text.c hal/video.c \
-		boot/map.c boot/route.c monitor/monitor.c monitor/hex.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
+		boot/map.c boot/route.c monitor/monitor.c monitor/hex.c monitor/disk.c driver/gpt.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-target:
 	python3 -B tools/program.py .build/fixtures
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		monitor/tests/test_target.c display/text.c boot/map.c boot/route.c monitor/monitor.c monitor/hex.c monitor/disk.c \
+		monitor/tests/test_target.c display/text.c boot/map.c boot/route.c monitor/monitor.c monitor/hex.c monitor/disk.c driver/gpt.c \
 		monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-target
 	.build/test-target .build/fixtures/EXIT.EXE
 	for enabled in 0 1; do \
@@ -107,7 +107,7 @@ test-route:
 	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_namespace.c -o .build/test-namespace
 	.build/test-namespace
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		boot/tests/test_route.c boot/route.c monitor/disk.c -o .build/test-route
+		boot/tests/test_route.c boot/route.c monitor/disk.c driver/gpt.c -o .build/test-route
 	.build/test-route
 
 test-console:

@@ -82,9 +82,10 @@ static const char *exercise(uintptr_t base, struct dma_proof *proof) {
     // A stale page or a vendor dword alone must never count as success.
     // Save the fixed-width identity before reusing this DMA answer page.
     for (unsigned i = 0; i < PAGE; ++i) pages.answer[i] = 0xa5;
-    if (!identify(base, 0, proof->answer) || !vtd_clean(&proof->unit)
-        || !controller_reply(pages.answer, proof->pci_vendor, &proof->controller))
+    if (!identify(base, 0, proof->answer) || !vtd_clean(&proof->unit))
         return "DMA allowed write";
+    const char *failure = controller_reply(pages.answer, proof->pci_vendor, &proof->controller);
+    if (failure) return failure;
     uintptr_t guard = (uintptr_t)pages.guard;
     if (!identify(base, 1, guard) || !vtd_denied(proof, &proof->outside, guard)
         || !intact(pages.guard, 0xa5)) return "DMA outside grant";

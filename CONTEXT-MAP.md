@@ -27,7 +27,7 @@ one component can serve several layers.
 the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
 its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
 and the [board matches the route](hal/q35/route.h). The driver decodes
-[namespace formats](driver/namespace.h) and bounds the [GPT array](driver/gpt.h).
+[namespace formats](driver/namespace.h), bounds the [GPT array](driver/gpt.h) and [validates partitions](driver/gpt.c).
 The HAL owns [controller evidence](hal/q35/identity.h),
 [x64 takeover](hal/x86_64/cpu.c), [capability checks](hal/x86_64/capabilities.h),
 [PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c),

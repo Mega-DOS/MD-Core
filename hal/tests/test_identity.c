@@ -13,19 +13,19 @@ int main(void) {
     uint8_t page[4096];
     struct nvme_identity id;
     memset(page, 0xa5, sizeof page);
-    assert(!controller_reply(page, 0x1b36, &id)); // no transfer
+    assert(!strcmp(controller_reply(page, 0x1b36, &id), "DMA allowed write")); // no transfer
     page[0] = 0x36;
     page[1] = 0x1b;
-    assert(!controller_reply(page, 0x1b36, &id)); // only the vendor arrived
+    assert(!strcmp(controller_reply(page, 0x1b36, &id), "DMA allowed write")); // only the vendor arrived
     memset(page + 4, ' ', 68);
     memcpy(page + 4, "MD0001-ALTERNATE-XYZ", 20);
     memcpy(page + 24, "QEMU NVMe Ctrl", 14);
     memcpy(page + 64, "9.0", 3);
-    assert(controller_reply(page, 0x1b36, &id));
+    assert(!controller_reply(page, 0x1b36, &id));
     assert(!memcmp(&id, page, sizeof id));
-    assert(!controller_reply(page, 0x8086, &id)); // PCI and Identify disagree
+    assert(!strcmp(controller_reply(page, 0x8086, &id), "NVMe controller identity")); // PCI and Identify disagree
     page[23] = 0;
-    assert(!controller_reply(page, 0x1b36, &id));
+    assert(!strcmp(controller_reply(page, 0x1b36, &id), "DMA allowed write"));
     memset(page + 4, ' ', 20);
-    assert(!controller_reply(page, 0x1b36, &id));
+    assert(!strcmp(controller_reply(page, 0x1b36, &id), "DMA allowed write"));
 }

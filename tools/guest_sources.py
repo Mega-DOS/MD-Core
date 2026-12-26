@@ -11,7 +11,7 @@ PORTABLE = (
     "boot/map.c", "boot/route.c",
     "microkernel/memory.c",
     "display/text.c",
-    "driver/nvme.c",
+    "driver/nvme.c", "driver/gpt.c",
     "microkernel/process.c",
     "hal/keys.c",
     "monitor/buffers.c",
@@ -173,10 +173,9 @@ EXCEPTIONS = {
         "Keep the Q35 startup sequence separate from shared physical accounting.",
     ),
     "monitor/disk.c": (
-        "Monitor boot identity, Q35/OVMF route and GPT protocol",
-        "Checks Q35 namespace geometry and reads GPT words in native little-endian order.",
-        "Generalize fixture geometry and decode little-endian fields explicitly. "
-        "Reject a mismatched disk on the Q35 fixture.",
+        "Monitor boot identity and Q35/OVMF route",
+        "Matches the observed PCI requester to the Q35 boot route.",
+        "Keep the board-specific path binding out of the common GPT validator.",
     ),
     "hal/x86_64/presentation.c": (
         "x64 CPU",
