@@ -99,7 +99,7 @@ The private record expires at the [bootstrap boundary](https://github.com/Mega-D
 when we load a startup process or try a separately built kernel.
 
 See [physical accounting](../../microkernel/docs/README.md#read-a-line-of-map)
-for the board ranges, coverage checks and host fixtures.
+for the [board memory profile and page ledger](../../microkernel/GLOSSARY.md), coverage checks and host fixtures.
 
 ## The first call on our own stack
 

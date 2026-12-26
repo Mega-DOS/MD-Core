@@ -6,17 +6,23 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "map.h"
+#include "../microkernel/memory.h"
 
 size_t map_count(const struct handoff *boot) {
+    // Keep each 64-bit physical address naturally aligned. Firmware
+    // padding may extend a descriptor by whole eight-byte slots.
     if (boot->map_version != 1 || boot->stride < sizeof(struct region)
         || (boot->stride & 7) || boot->map_bytes > sizeof boot->map
         || boot->map_bytes % boot->stride) return 0;
     return boot->map_bytes / boot->stride;
 }
 
-enum backing map_entry(const struct handoff *boot, size_t index, struct region *out) {
+void map_entry(const struct handoff *boot, size_t index, struct region *out) {
     // Caller limits index to map_count. Only copy the known prefix.
     __builtin_memcpy_inline(out, boot->map + index * boot->stride, sizeof *out);
+}
+
+static enum backing ownership(const struct region *out) {
     if (out->type == 11 || out->type == 12) return DEVICE;
     if (out->type == 0) return RESERVED; // May also describe a PCI aperture.
     // EFI_MEMORY_RUNTIME overrides a nominally available type.
@@ -24,4 +30,15 @@ enum backing map_entry(const struct handoff *boot, size_t index, struct region *
     if (out->type == 7) return CONVENTIONAL;
     if (out->type == 1 || out->type == 2) return LOADER;
     return RETAINED;
+}
+
+bool map_extent(const struct handoff *boot, size_t index, struct span *range, enum backing *owner) {
+    if (index >= map_count(boot)) return false;
+    struct region d;
+    map_entry(boot, index, &d);
+    // Validate both the page-to-byte conversion and the exclusive end.
+    if (d.base % PAGE || !d.pages || d.pages > (UINT64_MAX - d.base) / PAGE) return false;
+    *range = (struct span){d.base, d.pages * PAGE};
+    *owner = ownership(&d);
+    return true;
 }

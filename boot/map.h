@@ -10,4 +10,6 @@
 
 enum backing { CONVENTIONAL, LOADER, RETAINED, RESERVED, DEVICE };
 size_t map_count(const struct handoff *boot);
-enum backing map_entry(const struct handoff *boot, size_t index, struct region *out);
+struct span;
+void map_entry(const struct handoff *boot, size_t index, struct region *out);
+bool map_extent(const struct handoff *boot, size_t index, struct span *range, enum backing *owner);

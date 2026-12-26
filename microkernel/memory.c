@@ -69,11 +69,9 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
 
     uint64_t last = 0;
     for (size_t i = 0, n = map_count(boot); i < n; ++i) {
-        struct region d;
-        enum backing owner = map_entry(boot, i, &d);
-        if (d.pages > UINT64_MAX / PAGE) return false;
-        struct span s = {d.base, d.pages * PAGE};
-        if (!valid(s) || s.base < last) return false;
+        struct span s;
+        enum backing owner;
+        if (!map_extent(boot, i, &s, &owner) || s.base < last) return false;
         last = s.base + s.bytes;
         // A PCI aperture can be marked reserved or MMIO. Neither kind
         // contributes to installed memory when it is outside the banks.
@@ -85,8 +83,8 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
         if (owner == DEVICE) return false;
         for (unsigned j = 0; j < COUNT(p->holes); ++j)
             if (overlap(s, p->holes[j])) return false;
-        covered += d.pages;
-        if (owner == CONVENTIONAL) sum.free += d.pages;
+        covered += s.bytes / PAGE;
+        if (owner == CONVENTIONAL) sum.free += s.bytes / PAGE;
         if (owner == LOADER) sum.image += overlap(s, image) / PAGE;
     }
     // All counted extents are disjoint subsets of the declared banks.

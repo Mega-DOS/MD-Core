@@ -60,7 +60,7 @@ static void accept(void) {
     assert(counts.image == 16 && counts.retained == 1 + 2 + 3 + 3);
 }
 
-static void reject(void) {
+static void reject_and_reset(void) {
     struct ledger counts = {1, 2, 3, 4};
     assert(!memory_account(&boot, record, &profile, &counts));
     assert(counts.total == 1 && counts.free == 2 && counts.image == 3 && counts.retained == 4);
@@ -77,57 +77,57 @@ int main(void) {
     record = boot.image + boot.image_bytes - sizeof boot;
     accept();
     record += 8; // Only the tail of the embedded map falls outside.
-    reject();
+    reject_and_reset();
     record = boot.image - 8;
-    reject();
+    reject_and_reset();
     record = UINT64_MAX - 7;
-    reject();
+    reject_and_reset();
 
     boot.map_bytes--;
-    reject();
+    reject_and_reset();
     boot.map_bytes = (MAP_BYTES / boot.stride + 1) * boot.stride;
-    reject();
+    reject_and_reset();
     boot.stride = 0;
-    reject();
+    reject_and_reset();
     boot.stride = 32;
-    reject();
+    reject_and_reset();
     boot.stride = 42;
-    reject();
+    reject_and_reset();
     boot.map_version++;
-    reject();
+    reject_and_reset();
 
     boot.image_bytes = UINT64_MAX - boot.image + 1;
-    reject();
+    reject_and_reset();
     boot.image_bytes--;
-    reject();
+    reject_and_reset();
     profile.holes[1] = (struct span){9 * PAGE, PAGE};
     describe(2, (struct region){.type = 2, .base = 10 * PAGE, .pages = 12});
-    reject(); // Missing image page.
+    reject_and_reset(); // Missing image page.
     describe(2, (struct region){.type = 7, .base = 9 * PAGE, .pages = 13});
-    reject(); // Fully covered, wrong owner.
+    reject_and_reset(); // Fully covered, wrong owner.
     describe(2, (struct region){.type = 2, .base = 8 * PAGE, .pages = 14});
-    reject(); // Overlapping loader ranges.
+    reject_and_reset(); // Overlapping loader ranges.
     describe(6, (struct region){.type = 11, .base = UINT64_MAX - PAGE + 1, .pages = 1});
-    reject();
+    reject_and_reset();
     describe(6, (struct region){.type = 11, .base = device, .pages = UINT64_MAX / PAGE + 3});
-    reject();
+    reject_and_reset();
     describe(6, (struct region){.type = 11, .base = device + PAGE, .pages = 2});
-    reject(); // Starts inside the aperture but ends outside.
+    reject_and_reset(); // Starts inside the aperture but ends outside.
     describe(6, (struct region){.type = 7, .base = device, .pages = 2});
-    reject();
+    reject_and_reset();
 
     profile.devices[0].bytes = UINT64_MAX - device + 1;
-    reject();
+    reject_and_reset();
     profile.holes[0].bytes = PAGE;
-    reject();
+    reject_and_reset();
     profile.holes[0].bytes = 3 * PAGE;
-    reject();
+    reject_and_reset();
     profile.banks[0].bytes -= PAGE;
     describe(5, (struct region){.type = 7, .base = RAM_BYTES / 2, .pages = HALF - 1});
-    reject(); // Internally consistent, but short of 128 MiB.
+    reject_and_reset(); // Internally consistent, but short of 128 MiB.
     fixture(0, high);
     profile.banks[1].base = RAM_BYTES / 2 - PAGE;
     describe(5, (struct region){.type = 7, .base = profile.banks[1].base, .pages = HALF});
-    reject();
+    reject_and_reset();
     puts("startup memory accounting passed");
 }
