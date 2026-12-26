@@ -10,5 +10,5 @@
 #define PLATFORM_GUID_HIGH 0x81883cc7800022bcULL
 #define BOOT_MONITOR 1
 
-// The Q35 fixture records the ACPI root without following it.
+// The loader records the root. The board checks it against the final map.
 static inline bool platform_present(uint64_t address) { return address != 0; }

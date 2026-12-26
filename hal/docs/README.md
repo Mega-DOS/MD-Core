@@ -20,6 +20,41 @@ acknowledgement. The [UEFI adapter](../../boot/loader.c) has already
 finished. The [NVMe protocol](../../driver/docs/README.md) still runs
 in its own ring 3 program under a temporary binding.
 
+## Where the PCIe window came from
+
+Follow [account_board](../q35.c) after firmware exit. On this one-CPU
+Q35 the configuration ports at `CF8/CFC` can read the host bridge
+before we know any memory-mapped PCI address. The 64-bit
+[PCIEXBAR](https://github.com/qemu/qemu/blob/v10.0.0/include/hw/pci-host/q35.h#L89-L101)
+must enable 256 buses below the interrupt-controller area. Its base
+comes from the active decoder. A reserved descriptor alone grants
+no access.
+
+The PC [fw_cfg ports](https://www.qemu.org/docs/master/specs/fw_cfg.html)
+give us installed RAM separately. This fixture requires 128 MiB starting
+at zero, a 96-page gap at `A0000` and the final 4 MiB below 4 GiB for
+pflash. [Common accounting](../../microkernel/memory.c) checks exact
+coverage including the gap, image and handoff. The board requires a
+matching reserved ECAM descriptor and MMIO flash descriptor. It accepts
+no extra apertures.
+
+Under the inherited identity map, [discovery](../q35/discovery.c) reads
+the EFI-supplied ACPI root, XSDT and up to 32 children. A header and then
+the whole table must fit a retained ACPI reclaim or NVS descriptor.
+Each table is checksummed and limited to 64 KiB. One MCFG must agree
+with the decoder for segment zero, buses 0 through 255. We retain those
+pages but drop their mappings on the CR3 switch. `STATUS` prints the saved
+base and byte count in hexadecimal. Neither ACPI nor ECAM is needed to
+print it.
+
+Run `make test-discovery` for malformed inputs and the synthetic
+`D0000000` placement. On pc-q35-10.0 with QEMU 10.0.12, COM1 reported
+`PCIe ECAM E0000000  bytes 10000000` with the reference pair and
+`PCIe ECAM B0000000  bytes 10000000` with UTM 5.0.9. Each matched the
+inclusive range for `pcie-mmcfg-mmio` in QMP's `info mtree`. Each boot
+accounted for 32,768 pages. [Repeat the boots](../../tools/docs/README.md#prepare-the-host)
+and compare `MAP`, `STATUS` and `READ 1`.
+
 ## Where the CPU goes on a fault
 
 Suppose the CPU touches an unmapped address. A page fault interrupts the

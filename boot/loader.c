@@ -131,8 +131,9 @@ static bool boot_source(void *image, const struct system_table *system) {
     info.device_bytes = copy_path(info.device, value);
 
     // BootCurrent is an optional boot menu number. The paths above are
-    // still useful when that number is absent. Save the selected board table address
-    // as evidence only. No firmware table is dereferenced after handoff.
+    // still useful when that number is absent. Save only the physical
+    // board table address. Q35 checks its backing before reading ACPI
+    // after exit. The EFI configuration array itself expires at exit.
     uint64_t bytes = sizeof info.boot_current;
     info.have_current = !firmware_variable(current, &global, NULL, &bytes, &info.boot_current)
                         && bytes == sizeof info.boot_current;

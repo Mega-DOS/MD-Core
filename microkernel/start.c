@@ -22,7 +22,7 @@
         || boot->version != HANDOFF_VERSION || boot->armed != ARMED) stop("unarmed or invalid handoff");
     if (!boot->device_bytes || boot->device_bytes > sizeof boot->device
         || !boot->file_bytes || boot->file_bytes > sizeof boot->file) stop("boot source");
-    if (!memory_account(boot, (uintptr_t)boot, &board_memory, &state.memory)) stop("memory map");
+    account_board(boot, &state);
 
     // The controller registers are reachable through the inherited map.
     // Stop the device before we replace that map and lose those addresses.

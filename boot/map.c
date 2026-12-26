@@ -42,3 +42,20 @@ bool map_extent(const struct handoff *boot, size_t index, struct span *range, en
     *owner = ownership(&d);
     return true;
 }
+
+bool map_confirms(const struct handoff *boot, uint64_t base, uint64_t bytes, enum firmware_use use) {
+    for (size_t i = 0, count = map_count(boot); i < count; ++i) {
+        struct region d;
+        map_entry(boot, i, &d);
+        uint64_t size = d.pages * PAGE;
+        if (use == ACPI_TABLE) {
+            // ACPI reclaim and NVS remain intact throughout startup. Do
+            // not use a partial header at the edge of either descriptor.
+            if ((d.type == 9 || d.type == 10) && base >= d.base
+                && bytes <= size && base - d.base <= size - bytes) return true;
+        } else if (d.base == base && size == bytes) {
+            return use == RESERVED_WINDOW ? d.type == 0 : d.type == 11;
+        }
+    }
+    return false;
+}

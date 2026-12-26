@@ -29,6 +29,7 @@ struct dma_proof {
 struct machine {
     uint64_t cr3, nvme_bar;
     struct ledger memory;
+    struct span ecam; // Numeric PCI configuration extent, never a live pointer.
     uint32_t tables, nvme_cc;
     uint16_t pci_before, pci_after;
     struct dma_proof dma;
@@ -39,6 +40,7 @@ struct machine {
 void serial_init(void);
 uint64_t serial_interrupts(void);
 void install_exceptions(void);
+void account_board(const struct handoff *boot, struct machine *state);
 void contain_devices(struct machine *state);
 void prove_dma(struct machine *state);
 // Only the standard 16 MiB QEMU VGA window is eligible on this fixture.

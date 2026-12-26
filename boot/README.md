@@ -37,7 +37,7 @@ Only the [built-in driver](../driver/docs/README.md) can request a new NVMe bind
   to record the GPT disk GUID from the parent of the loaded ESP. Save the
   NVMe and partition device path, loaded file path, BootCurrent if present,
   ACPI root address and final memory map. These observations confer no disk
-  access. The HAL uses the pinned Q35 layout and does not parse ACPI yet.
+  access. The HAL checks the [ACPI directory and PCI window](../hal/docs/README.md#where-the-pcie-window-came-from) before device takeover.
 - Reserve the whole image including five physically backed guard slots. Keep
   firmware reservations, boot services storage, page tables and old queue
   memory outside the native mapping. The [Q35 profile](docs/README.md#what-survives-the-memory-map) supplies one 128 MiB bank

@@ -101,6 +101,11 @@ EXCEPTIONS = {
         "Installs x86 descriptors and translations for selected board windows.",
         "Keep page table and descriptor formats with the CPU.",
     ),
+    "hal/q35/discovery.c": (
+        "Q35 board",
+        "Reconciles Q35 PCIEXBAR and the PC memory layout with ACPI and UEFI.",
+        "Keep decoder and firmware agreement checks with the board.",
+    ),
     "hal/q35.c": (
         "Q35 board",
         "Uses PCI configuration ports and checks the Q35 host bridge.",

@@ -33,6 +33,15 @@ def physical(port, address, kind="g", count=1):
     return values
 
 
+def region_range(port, name):
+    # HMP reports inclusive ends, sometimes repeated under aliases.
+    hits = set(re.findall(r"^\s*([0-9a-f]+)-([0-9a-f]+) .*: " + re.escape(name) + r"\s*$",
+                          port.hmp("info mtree"), re.M))
+    require(len(hits) == 1, f"Ambiguous or missing {name}")
+    start, end = (int(v, 16) for v in hits.pop())
+    return start, end - start + 1
+
+
 def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
@@ -41,13 +50,9 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
     ram = set(range(base, base + pages * 4096, 4096))
     mmio = {0xfec00000, 0xfee00000}
-    tree = port.hmp("info mtree")
 
     def region(name):
-        hits = set(re.findall(r"^\s*([0-9a-f]+)-[0-9a-f]+ .*: " + re.escape(name) + r"\s*$",
-                              tree, re.M))
-        require(len(hits) == 1, f"Ambiguous or missing {name}")
-        return int(hits.pop(), 16)
+        return region_range(port, name)[0]
 
     # None means there is no card. Zero means a real card that the HAL
     # must leave unmapped. Get its address from QEMU independently of EFI.
@@ -109,6 +114,10 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
 
 def check_status(port, ready, status, video_bytes=None):
     require(re.search(r"COM1 IRQs [1-9]\d*", status), "No serial IRQ")
+    ecam, size = region_range(port, "pcie-mmcfg-mmio")
+    require(size == 256 * 1024 * 1024 and f"PCIe ECAM {ecam:X}  bytes {size:X}\r\n" in status,
+            "STATUS does not match QMP PCIe window")
+    print(f"QMP    PCIe ECAM {ecam:X}, {size} bytes")
     free, pages, retained = map(int, re.search(
         r"RAM pages 32768  conventional (\d+)  image (\d+)  retained (\d+)", status).groups())
     require(free + pages + retained == 32768 and f"  {free*4} KiB" in ready, "RAM ledger")

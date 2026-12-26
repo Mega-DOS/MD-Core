@@ -77,7 +77,7 @@ frames into descriptors. `memory_account` reads one descriptor at a time from th
 [handoff record](../../boot/stage0.h). It advances by the spacing firmware
 reported, which can exceed the part of the descriptor we understand.
 
-[The board](../../hal/q35.c) declares the RAM banks, holes and external
+[Board discovery](../../hal/q35/discovery.c) supplies the RAM banks, holes and external
 apertures. On Q35 the 96 pages between `A0000` and `100000` stay charged
 even though the firmware map skips them. PCI configuration space and
 flash sit outside RAM. [Startup accounting](../memory.c) adds bank lengths

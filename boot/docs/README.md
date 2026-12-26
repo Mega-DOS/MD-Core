@@ -92,9 +92,11 @@ runtime pages reserved even when a descriptor calls them conventional.
 The monitor reads the same saved bytes for `MAP`.
 
 The image owns the entire handoff, including the path copies and map
-buffer. It stays live for this boot. The Q35 ACPI root address is a
-record of discovery only. No later step follows firmware handles or
-reclaims tables, firmware stacks or queue storage based on that address.
+buffer. It stays live for this boot. The Q35 board follows the physical ACPI
+root only during [startup discovery](../../hal/docs/README.md#where-the-pcie-window-came-from),
+while the inherited map still covers retained tables. It never calls
+through expired firmware handles. No later step reclaims tables, firmware
+stacks or queue storage based on that address.
 The private record expires at the [bootstrap boundary](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/04-execution-abi.md#bootstrap-handoff)
 when we load a startup process or try a separately built kernel.
 

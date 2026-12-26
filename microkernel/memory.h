@@ -15,7 +15,6 @@ struct memory_profile {
     struct span devices[8];  // Permitted non-RAM apertures.
 };
 struct ledger { uint64_t total, free, image, retained; }; // Counts in pages.
-extern const struct memory_profile board_memory;
 
 // This single-image fixture retains the handoff inside its loader image.
 // A failed check must leave the caller's ledger unchanged.

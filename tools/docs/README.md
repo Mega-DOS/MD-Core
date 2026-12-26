@@ -30,11 +30,11 @@ engines from UTM 5.0.9.
    A missing requested executable or resource directory fails that guest.
 2. Prepare the [pinned OVMF pair and check the hashes](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/research/small-uefi.md#repeat-the-experiment).
    Place `edk2-x86_64-code.fd` and `edk2-i386-vars.fd` in `.build/firmware/`
-   or supply their paths. This applies even with UTM. Its bundled x86
-   firmware places the PCIe configuration window at `B0000000`. The
-   [Q35 board profile](../../hal/q35.c) expects `E0000000`. If you see
-   `STOP  memory map`, check the two hashes first. This stop comes from
-   [kernel entry](../../microkernel/start.c) after firmware exit.
+   or supply their paths. For an independent serial boot with UTM's
+   pair, set `fw=/Applications/UTM.app/Contents/Resources/qemu` and run
+   `make run Q35_ARGS="--code $fw/edk2-x86_64-code.fd --vars $fw/edk2-i386-vars.fd"`.
+   [Q35 discovery](../../hal/docs/README.md#where-the-pcie-window-came-from)
+   checks the PCIe window at startup for either pair.
 3. Supply the [ArmVirt pair](#boot-the-arm-checkpoint) or leave both
    local Arm files absent to use UTM's installed templates. Each guest
    gets a private variables copy and fresh GPT disk with a temporary

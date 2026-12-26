@@ -9,15 +9,7 @@
 #include "nvme_regs.h"
 #include "board.h"
 #include "cpu.h"
-
-// The 128 MiB bank includes the PC legacy gap absent from the UEFI map.
-// OVMF also describes PCI configuration space and flash above RAM.
-// Neither aperture provides backing for a kernel allocation.
-const struct memory_profile board_memory = {
-    .banks = {{0, RAM_BYTES}},
-    .holes = {{0xa0000, 0x60000}},
-    .devices = {{0xe0000000, 0x10000000}, {0xffc00000, 0x400000}}
-};
+#include "q35/discovery.h"
 
 enum { COMMAND = 4, MEMORY = 2 };
 
@@ -32,6 +24,27 @@ static void select_register(uint32_t function, unsigned offset) {
 static uint32_t config(uint32_t function, unsigned offset) {
     select_register(function, offset);
     return in32(0xcfc);
+}
+
+void account_board(const struct handoff *boot, struct machine *state) {
+    // Only the Q35 host bridge at 00:00.0 has this PCIEXBAR layout.
+    // Read both halves through CF8/CFC without assuming ECAM is usable.
+    if (config(0, 0) != 0x29c08086) stop("expected Q35");
+    uint64_t decoder = config(0, 0x60);
+    decoder |= (uint64_t)config(0, 0x64) << 32;
+
+    // The QEMU fw_cfg selector resets the read cursor. Verify item 0
+    // ("QEMU") before fetching item 3, the installed byte count, LE.
+    // Neither read uses firmware services or the DMA interface.
+    out16(0x510, 0);
+    for (unsigned i = 0; i < 4; ++i)
+        if (in8(0x511) != "QEMU"[i]) stop("Q35 fw_cfg");
+    out16(0x510, 3);
+    uint64_t installed = 0;
+    for (unsigned shift = 0; shift < 64; shift += 8)
+        installed |= (uint64_t)in8(0x511) << shift;
+    const char *reason = q35_memory(boot, (uintptr_t)boot, installed, decoder, 0, state);
+    if (reason) stop(reason);
 }
 
 static void write_command(uint32_t fn, uint16_t command) {
@@ -131,7 +144,6 @@ static uint32_t display_bar(uint32_t fn) {
 
 void contain_devices(struct machine *state) {
     // Single root bus, no bridges or hotplug in the supported fixture.
-    if (config(0, 0) != 0x29c08086) stop("expected Q35");
     for (unsigned fn = 0; fn < 256; ++fn) {
         uint32_t id = config(fn, 0);
         if (id == UINT32_MAX) continue;

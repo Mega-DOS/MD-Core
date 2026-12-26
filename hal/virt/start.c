@@ -10,7 +10,7 @@
 #include "cpu.h"
 
 enum { RAM_BASE = 0x40000000, UART = 0x09000000 };
-const struct memory_profile board_memory = {
+static const struct memory_profile board_memory = {
     .banks = {{RAM_BASE, RAM_BYTES}},
     // Flash and the low peripheral window are outside installed RAM.
     .devices = {{0, 0x08000000}, {0x08000000, 0x02000000}}

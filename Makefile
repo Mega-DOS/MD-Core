@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery
 
 build:
 	python3 -B tools/build.py
@@ -79,6 +79,12 @@ test-memory:
 		microkernel/tests/test_memory.c microkernel/memory.c boot/map.c -o .build/test-memory
 	.build/test-memory
 
+test-discovery:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_discovery.c hal/q35/discovery.c microkernel/memory.c boot/map.c -o .build/test-discovery
+	.build/test-discovery
+
 test-keys:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_keys.c hal/keys.c -o .build/test-keys
@@ -103,7 +109,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory
+test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif
