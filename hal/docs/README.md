@@ -25,16 +25,19 @@ in its own ring 3 program under a temporary binding.
 After setting up emergency output, [native startup](../x86_64/cpu.c)
 asks CPUID which leaves exist. It checks basic leaf 1 and extended
 leaves 80000001 and 80000008 before reading model-specific registers.
-Without MSRs, APIC, PAE, long mode, NX, SYSENTER, SYSCALL, SSE2 or
+Without MSRs, APIC, PAE, long mode, NX, PAT, SYSENTER, SYSCALL, SSE2 or
 CLFLUSH the CPU cannot run this port. The fast entry features matter
 because we disable their inherited entry points before running a user.
 SSE2 supplies the memory fence. A missing cache instruction stops here,
 before any VT-d table publication.
 
 The [checks](../x86_64/capabilities.h) admit four-level paging with
-4 KiB pages. The CPU must already be in paged long mode. Five-level
+4 KiB pages. The inherited page attribute table must give ordinary pages
+write-back memory and device pages uncached access through slots 0 and 3.
+`REGS` shows leaf 1 and extended leaf 80000001 EDX in hex, then the
+physical width and cache-line byte count in decimal. The CPU must already be in paged long mode. Five-level
 paging, PCID tags and user control of segment bases are unsupported.
-The first switch enables NX and supervisor write protection and clears
+The [first switch](adr/0001-untagged-translations.md) enables NX and supervisor write protection and clears
 global-page enable, flushing inherited global translations. Every root
 load checks the active root and protection bits. With global pages and
 tags off, the load retires the previous translations, including old

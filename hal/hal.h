@@ -59,6 +59,7 @@ void route_console(const struct machine *state);
 // REGS samples the running monitor. There is no interrupted user process.
 struct registers {
     uintptr_t cr0, cr3, cr4, rsp;
+    uint32_t features, extended, physical_bits, line_bytes;
     uint16_t cs;
 };
 void read_registers(struct registers *regs);

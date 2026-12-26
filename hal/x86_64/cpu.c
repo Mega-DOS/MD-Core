@@ -25,6 +25,8 @@ static struct leaf cpuid(uint32_t number) {
 }
 
 static uint64_t msr(uint32_t index) {
+    // ECX selects a model-specific register. RDMSR returns its 64 bits
+    // split between EDX (high) and EAX (low).
     uint32_t low, high;
     __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(index));
     return (uint64_t)high << 32 | low;
@@ -47,15 +49,31 @@ void cpu_start(void) {
         sample.features = features.d;
         sample.leaf1_ebx = features.b;
     }
+    // Structured leaf 7, subleaf zero, ECX bit 16 advertises LA57.
+    if (sample.basic_max >= 7) sample.la57 = (cpuid(7).c & (1u << 16)) != 0;
     if (sample.extended_max >= 0x80000001) sample.extended = cpuid(0x80000001).d;
     if (sample.extended_max >= 0x80000008) sample.widths = cpuid(0x80000008).a;
     const char *reason = cpu_features(&sample, &limits);
     if (reason) stop(reason);
-    // Only now are EFER and the APIC base MSR legal to sample.
+    // Only now are PAT, EFER and the APIC base MSR legal to sample.
+    // The kernel never rewrites IA32_PAT. Check its slots at takeover.
+    sample.pat = msr(0x277);
     if (!controls(false)) stop("inherited translation");
 }
 
+void read_registers(struct registers *regs) {
+    regs->features = sample.features;
+    regs->extended = sample.extended;
+    regs->physical_bits = limits.physical_bits;
+    regs->line_bytes = limits.line_bytes;
+    __asm__ volatile("mov %%cr0,%0; mov %%cr3,%1; mov %%cr4,%2; mov %%rsp,%3; mov %%cs,%4"
+                     : "=r"(regs->cr0), "=r"(regs->cr3), "=r"(regs->cr4),
+                       "=r"(regs->rsp), "=r"(regs->cs));
+}
+
 unsigned cpu_apic_id(uint64_t *base) {
+    // Reconcile IA32_APIC_BASE and the initial APIC ID from CPUID.1
+    // EBX bits 31–24 with the board's single enabled processor.
     *base = msr(0x1b);
     return sample.leaf1_ebx >> 24;
 }
@@ -73,13 +91,14 @@ bool cpu_root_active(uintptr_t root) {
 }
 
 void cpu_flush_lines(const void *table, size_t bytes) {
-    // CLFLUSH takes an address in each line. Tables start on a page,
+    // These identity-mapped tables start at a page boundary. CLFLUSH
+    // takes a virtual address in each physical line,
     // so stepping from the first byte covers every line exactly once.
     if (!cpu_addressable((uintptr_t)table, bytes) || (uintptr_t)table % limits.line_bytes)
         stop("DMA table span");
     size_t count = flush_count(&limits, bytes);
     for (size_t i = 0; i < count; ++i) {
-        const uint8_t *line = (const uint8_t *)table + i * limits.line_bytes;
+        const uint8_t *line = (const uint8_t *)table + flush_offset(&limits, i);
         __asm__ volatile("clflush (%0)" :: "r"(line) : "memory");
     }
 }

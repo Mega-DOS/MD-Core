@@ -254,7 +254,13 @@ def check(port, output):
     exchange("HELP", HELP)
     status = exchange("STATUS")
     lo, hi = check_status(port, ready, status)
-    require(exchange("regs").startswith("Monitor  CS 8  RSP "), "Register access")
+    registers = exchange("regs")
+    require(registers.startswith("Monitor  CS 8  RSP "), "Register access")
+    sample = re.search(r"CPUID EDX ([0-9A-F]+)  extended ([0-9A-F]+)  physical bits (\d+)  line bytes (\d+)", registers)
+    require(sample and int(sample[1], 16) & 0x4090a60 == 0x4090a60
+            and int(sample[2], 16) & 0x20100800 == 0x20100800
+            and 32 <= int(sample[3]) <= 52 and int(sample[4]) == 64,
+            "Missing reference CPU features, physical width or cache-line evidence")
     boot = exchange("MAP")
     disk, device, file, header, *regions = boot[:-3].split("\r\n")
     require(disk.endswith(UUID("220ca03b-e151-46ab-9a6b-9a2f752d2d99").bytes_le.hex().upper())

@@ -14,13 +14,14 @@ static struct cpu_sample supported(void) {
         .basic_max = 1,
         .extended_max = 0x80000008,
         .features = (1u << 5) | (1u << 6) | (1u << 9) | (1u << 11)
-            | (1u << 13) | (1u << 19) | (1u << 26),
+            | (1u << 13) | (1u << 16) | (1u << 19) | (1u << 26),
         .extended = (1u << 11) | (1u << 20) | (1u << 29),
         .leaf1_ebx = 8u << 8,
         .widths = 0x3020, // 48 linear bits, 32 physical bits.
         .cr0 = 0x80000001,
         .cr3 = 0xfffff018, // Final 4 KiB frame below 4 GiB, PCD and PWT set.
         .cr4 = 0xa0, // PAE and inherited PGE.
+        .pat = 0x0007040600070406ULL,
         .efer = 0x500, // LME and LMA.
     };
 }
@@ -47,7 +48,7 @@ static void missing_cpuid_leaves_stop_discovery(void) {
 }
 
 static void missing_features_stop_discovery(void) {
-    static const unsigned required_basic[] = {5, 6, 9, 11, 19, 26};
+    static const unsigned required_basic[] = {5, 6, 9, 11, 16, 19, 26};
     static const unsigned required_extended[] = {11, 20, 29};
     struct cpu_limits limits;
     for (unsigned i = 0; i < sizeof required_basic / sizeof *required_basic; ++i) {
@@ -67,7 +68,7 @@ static void missing_features_stop_discovery(void) {
 }
 
 static void inconsistent_cpuid_limits_stop_discovery(void) {
-    static const uint32_t invalid_widths[] = {0, 0x301f, 0x3035, 0x2f20, 0x3a20};
+    static const uint32_t invalid_widths[] = {0, 0x301f, 0x3035, 0x2f20, 0x3120, 0x3a20};
     struct cpu_limits limits;
     for (unsigned i = 0; i < sizeof invalid_widths / sizeof *invalid_widths; ++i) {
         struct cpu_sample cpu = supported();
@@ -79,6 +80,8 @@ static void inconsistent_cpuid_limits_stop_discovery(void) {
     assert(cpu_features(&cpu, &limits));
     cpu.leaf1_ebx = 3u << 8; // 24 bytes cannot tile a 4 KiB CPU page.
     assert(cpu_features(&cpu, &limits));
+    cpu.basic_max = 7;
+    cpu.la57 = true;
     cpu.widths = 0x3934; // A 57-bit capability does not imply active 5-level paging.
     cpu.leaf1_ebx = 16u << 8;
     assert(!cpu_features(&cpu, &limits));
@@ -107,10 +110,12 @@ static void cache_flushes_cover_the_last_partial_line(void) {
     assert(flush_count(&limits, 32) == 1);
     assert(flush_count(&limits, 33) == 2);
     assert(flush_count(&limits, 4096) == 128);
+    for (unsigned i = 0; i < 128; ++i) assert(flush_offset(&limits, i) == i * 32);
     cpu.leaf1_ebx = 16u << 8;
     assert(!cpu_features(&cpu, &limits));
     assert(flush_count(&limits, 65) == 1);
     assert(flush_count(&limits, 129) == 2);
+    for (unsigned i = 0; i < 32; ++i) assert(flush_offset(&limits, i) == i * 128);
     assert(flush_count(&limits, SIZE_MAX) == SIZE_MAX / 128 + 1);
 }
 
@@ -118,6 +123,8 @@ static void inherited_controls_require_four_level_long_mode(void) {
     static const unsigned unsupported_cr4[] = {12, 16, 17, 20, 21, 22, 23, 24, 28};
     struct cpu_sample cpu = supported();
     struct cpu_limits limits;
+    cpu.basic_max = 7;
+    cpu.la57 = true;
     cpu.widths = 0x3920; // Five-level capability with four active levels.
     assert(!cpu_features(&cpu, &limits));
     assert(cpu_controls(&cpu, &limits, false));
@@ -128,6 +135,13 @@ static void inherited_controls_require_four_level_long_mode(void) {
     }
 
     const struct cpu_sample compatible = cpu;
+    cpu.pat |= 6ULL << 24; // MMIO would select write-back.
+    assert(!cpu_controls(&cpu, &limits, false));
+    cpu = compatible;
+    cpu.la57 = false;
+    assert(cpu_features(&cpu, &limits));
+    cpu = compatible;
+    assert(!cpu_features(&cpu, &limits));
     cpu.cr0 &= ~1ULL;
     assert(!cpu_controls(&cpu, &limits, false));
     cpu = compatible;

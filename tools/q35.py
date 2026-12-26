@@ -536,7 +536,7 @@ def check_native(base, vga):
     from check_streams import check_streams
     with guest(*base, extra=vga) as port:
         check_streams(port, BUILD)
-    check_cpus(base)
+    check_cpus(base, vga)
     with guest(*base, extra=vga) as port:
         check_process(port)
         check_timer(port)
@@ -553,10 +553,10 @@ def check_native(base, vga):
         check_mismatch(port, base[-1])
 
 
-def check_cpus(base):
+def check_cpus(base, vga):
     """Check CPU refusals before VT-d use and run the same monitor on Westmere."""
     from check_process import check_refusal, check_process, check_timer
-    from check_dma import EVENTS
+    from check_dma import EVENTS, TAKEOVER_EVENTS
     from check_guest import require
 
     def refused(cpu, reason):
@@ -568,7 +568,7 @@ def check_cpus(base):
             check_refusal(port, reason)
         events = trace.read_text()
         require("pci_nvme_identify_ctrl" in events, "Missing firmware trace before CPU refusal")
-        require(not any(event in events for event in (*EVENTS[:4], "pci_nvme_mmio_stopped")),
+        require(not any(event in events for event in TAKEOVER_EVENTS),
                 f"{cpu} refusal reached native NVMe stop or VT-d translation")
         print(f"Trace  {cpu} refusal precedes native VT-d root and requester grants")
 
@@ -577,7 +577,6 @@ def check_cpus(base):
     for feature in ("sep", "syscall", "sse2"):
         refused(f"Nehalem,-{feature}", "CPU features unavailable")
 
-    vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
     with guest(*base, extra=("-cpu", "Westmere", *vga)) as port:
         check_process(port)
         check_timer(port)

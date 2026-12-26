@@ -242,12 +242,6 @@ void protect_image(const struct handoff *boot, struct machine *state) {
     if (!cpu_root_active(state->cr3)) stop("kernel translation");
 }
 
-void read_registers(struct registers *regs) {
-    __asm__ volatile("mov %%cr0,%0; mov %%cr3,%1; mov %%cr4,%2; mov %%rsp,%3; mov %%cs,%4"
-                     : "=r"(regs->cr0), "=r"(regs->cr3), "=r"(regs->cr4),
-                       "=r"(regs->rsp), "=r"(regs->cs));
-}
-
 // A second CR3 shares the supervisor-only subtrees. The one new branch
 // covers 1..2 GiB. Q35 RAM, VGA and the APICs lie outside that interval.
 struct cpu_frame user_cpu;

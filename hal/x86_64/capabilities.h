@@ -14,7 +14,8 @@ struct cpu_sample {
     uint32_t basic_max, extended_max;
     uint32_t features, extended; // Leaf 1 and 80000001 EDX.
     uint32_t leaf1_ebx, widths; // CLFLUSH field and leaf 80000008 EAX.
-    uint64_t cr0, cr3, cr4, efer;
+    uint64_t cr0, cr3, cr4, efer, pat;
+    bool la57;
 };
 
 struct cpu_limits {
@@ -28,9 +29,9 @@ static inline const char *cpu_features(const struct cpu_sample *s, struct cpu_li
     // covers IA32_SYSENTER_CS, and the extended leaf describes EFER.
     enum {
         MSR = 1u << 5, PAE = 1u << 6, APIC = 1u << 9, SEP = 1u << 11,
-        CLFSH = 1u << 19, SSE2 = 1u << 26,
+        PAT = 1u << 16, CLFSH = 1u << 19, SSE2 = 1u << 26,
         SYSCALL = 1u << 11, NX = 1u << 20, LM = 1u << 29,
-        BASIC = MSR | PAE | APIC | SEP | SSE2,
+        BASIC = MSR | PAE | APIC | SEP | PAT | SSE2,
         EXTENDED = SYSCALL | LM,
     };
     if (!(s->extended & NX)) return "NX unavailable";
@@ -40,7 +41,8 @@ static inline const char *cpu_features(const struct cpu_sample *s, struct cpu_li
 
     unsigned physical = s->widths & 0xffu;
     unsigned linear = (s->widths >> 8) & 0xffu;
-    if (physical < 32 || physical > 52 || linear < 48 || linear > 57)
+    if (physical < 32 || physical > 52 || (linear != 48 && linear != 57)
+        || (linear == 57 && (s->basic_max < 7 || !s->la57)))
         return "CPU address widths";
 
     // EBX reports eight-byte units. A nonzero power of two in this
@@ -66,6 +68,10 @@ static inline size_t flush_count(const struct cpu_limits *limits, size_t bytes) 
     return bytes / limits->line_bytes + (bytes % limits->line_bytes != 0);
 }
 
+static inline size_t flush_offset(const struct cpu_limits *limits, size_t line) {
+    return line * limits->line_bytes;
+}
+
 // The caller has already checked CPUID. Inherited firmware may still
 // use global translations and have WP or NXE clear before our CR3 load.
 static inline bool cpu_controls(const struct cpu_sample *s, const struct cpu_limits *limits,
@@ -79,6 +85,9 @@ static inline bool cpu_controls(const struct cpu_sample *s, const struct cpu_lim
         EFER_SCE = 1u << 0, EFER_LME = 1u << 8, EFER_LMA = 1u << 10, EFER_NXE = 1u << 11,
         PAGE_BYTES = 4096, CR3_CACHE = (1u << 3) | (1u << 4),
     };
+    // The port uses PAT slot zero for ordinary pages (write-back)
+    // and slot three, PCD | PWT, for uncached device registers.
+    if ((s->pat & 0xff0000ffULL) != 6) return false;
     const uint64_t long_mode = EFER_LME | EFER_LMA;
     const uint64_t known_efer = long_mode | EFER_SCE | EFER_NXE;
     static_assert((uint64_t)CR0_PG == 0x80000000ULL);

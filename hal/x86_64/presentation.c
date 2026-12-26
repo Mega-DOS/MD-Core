@@ -43,6 +43,10 @@ void cpu_registers(const struct cpu_diagnostics *parked) {
     text("  CR0 "); number(r.cr0, 16);
     text("  CR3 "); number(r.cr3, 16);
     text("  CR4 "); number(r.cr4, 16);
+    text("\r\nCPUID EDX "); number(r.features, 16);
+    text("  extended "); number(r.extended, 16);
+    text("  physical bits "); number(r.physical_bits, 10);
+    text("  line bytes "); number(r.line_bytes, 10);
     text("\r\n");
 }
 

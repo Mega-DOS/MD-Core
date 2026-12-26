@@ -8,15 +8,15 @@ The machine-specific part of the bootstrap core that controls privileged process
 
 **Physical address width**
 
-The number of address bits the CPU can put in a page-table entry for a physical frame. The memory ledger separately tells us which addresses carry RAM and who owns it.
+The number of address bits the CPU can put in a page-table entry for a physical frame. Installed RAM can occupy only part of that address space.
 
 **Cache line**
 
-The unit a CPU writes back and invalidates with one CLFLUSH. The HAL uses the advertised line size to cover a DMA translation table before publishing it.
+The unit a CPU writes back and invalidates with one CLFLUSH.
 
 **PCID**
 
-A process-context identifier lets a CPU retain translations from different address spaces across a page-table switch. This port requires that facility to stay disabled.
+A process-context identifier lets a CPU retain translations from different address spaces across a page-table switch.
 
 **CPU event**
 

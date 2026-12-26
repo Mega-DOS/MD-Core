@@ -13,8 +13,9 @@ from check_guest import (banner, check_status, check_vtd, nvme_requester, physic
 from check_screen import compare, video_bytes
 
 PAGE = 4096
-EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update", "vtd_reg_write",
-          "pci_nvme_identify_ctrl", "pci_nvme_enqueue_req_completion", "pci_nvme_mmio_stopped")
+TAKEOVER_EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update",
+                   "vtd_reg_write", "pci_nvme_mmio_stopped")
+EVENTS = (*TAKEOVER_EVENTS, "pci_nvme_identify_ctrl", "pci_nvme_enqueue_req_completion")
 
 
 def check_memory(port, status):
