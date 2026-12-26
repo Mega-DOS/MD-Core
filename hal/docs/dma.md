@@ -43,8 +43,42 @@ functions and hotplug are outside the fixture. On [this QEMU controller](https:/
 disabling the controller drains namespaces and retires its queues.
 Require CC, RDY and CFS clear and read back the cleared PCI bus-master bit.
 
-Follow [vtd_start](../vtd.c). On this machine the remapping unit is at
-`0xFED90000`. Its root table selects a bus. Each bus can have a context
+## Which unit checks this requester?
+
+The firmware describes a possible route. The first live check happens
+before the HAL allows the controller to use it.
+
+1. [Board discovery](../q35/discovery.c) verifies the XSDT children in
+   retained RAM and saves the extent of a single ACPI DMA remapping
+   table (DMAR). After PCI enumeration the [scope walk](../q35/dmar.c)
+   checks hardware unit definitions (DRHD) against the functions present
+   on segment zero, bus zero. An explicit endpoint wins. A final
+   include-all unit can cover an otherwise unmatched requester. QEMU's
+   separate I/O APIC scope cannot authorize a disk. Duplicate or missing
+   coverage, bridges and reserved memory requests (RMRR) stop the boot.
+   This port cannot safely preserve a device's identity mapping to RAM.
+2. Before reading a version, [check the whole page](../q35/bar.c).
+   This profile supports aligned register pages in the upper half of the
+   32-bit address space below the local APIC. Exclude ECAM, PCI decoders
+   and the chipset range from the I/O APIC through the LPC registers.
+   Both tested machines supplied `FED90000`. A host fixture moves the page
+   to `D1234000`, outside the I/O APIC's page table.
+3. [Read the capabilities](../q35/vtd_layout.c) on a version 1.0 unit.
+   The fault record offset in CAP and the invalidation offset in ECAP
+   count 16-byte blocks. The IOTLB command occupies the second eight
+   bytes of its block. Both blocks must fit the page and avoid each
+   other and the fixed registers. The measured `STATUS` line is
+   `VT-d unit FED90000  IOTLB F8  fault 220`. All three values are hex.
+4. [Start translation](../vtd.c) with a clear status, no inherited root,
+   no busy commands, masked faults and no pending record. Require legacy
+   three-level walks, one fault slot and read and write drains. This
+   fixture uses noncoherent walks, so the HAL writes back each table
+   and fences the batch before invalidation. It leaves queued
+   invalidation, pass-through and interrupt remapping off. The same
+   unit serves startup, [driver grants](driver-dma.md), faults, retirement
+   and `GO`. Only the supervisor can map the unit.
+
+Follow [vtd_start](../vtd.c). Its root table selects a bus. Each bus can have a context
 table that selects a device and function. The default PCI address `00:01.0`
 means bus zero, slot one, function zero. The [requester ID](../GLOSSARY.md)
 is `(bus << 8) | (slot << 3) | function`, which gives **8** by default.

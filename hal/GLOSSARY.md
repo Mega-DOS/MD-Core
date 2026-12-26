@@ -34,6 +34,14 @@ A PCI interrupt mechanism with a vector table and pending bits in device memory.
 
 The hardware identity attached to a direct memory access (DMA) request. The remapping unit uses it to select the device's permissions.
 
+**DMAR**
+
+The ACPI DMA remapping table. Each hardware unit definition (DRHD) describes an Intel VT-d register block and which devices it covers. The HAL [matches scopes to PCI functions](docs/dma.md#which-unit-checks-this-requester) before accessing the unit.
+
+**IOTLB**
+
+The remapping unit's cache of translations for device addresses. Removing an entry from a page table requires a matching cache invalidation before the HAL can rely on that change.
+
 **DMA mapping**
 
 A translation from a device address to physical memory with read or write permission for a **DMA requester**. It is distinct from a [process grant](../microkernel/GLOSSARY.md).

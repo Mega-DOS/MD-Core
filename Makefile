@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows test-remapping
 
 build:
 	python3 -B tools/build.py
@@ -91,6 +91,15 @@ test-windows:
 		hal/tests/test_window.c hal/x86_64/window.c -o .build/test-window
 	.build/test-window
 
+test-remapping:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_dmar.c hal/q35/dmar.c -o .build/test-dmar
+	.build/test-dmar
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_vtd.c hal/q35/vtd_layout.c -o .build/test-vtd
+	.build/test-vtd
+
 test-route:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
@@ -127,7 +136,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows
+test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows test-remapping
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif

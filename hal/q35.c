@@ -12,6 +12,7 @@
 #include "q35/discovery.h"
 #include "q35/route.h"
 #include "q35/bar.h"
+#include "q35/dmar.h"
 
 enum { COMMAND = 4, MEMORY = 2, DISABLE_INTX = 1 << 10 };
 
@@ -136,6 +137,7 @@ static void retire_nvme(struct machine *state, struct span video) {
         limits.ahci = config(0xfa, 0x24);
     struct span bar;
     if (!q35_bar(raw, mask, &limits, &bar)) stop("NVMe BAR");
+    if (!q35_remapper(state->dma.unit.base, &limits, bar)) stop("VT-d register page");
     if (!interrupts(fn, bar.bytes, &state->msix)) stop("NVMe interrupt mode");
     state->nvme_bar = bar.base;
     state->nvme_bytes = bar.bytes;
@@ -234,11 +236,13 @@ static bool is_vga(uint32_t id, uint32_t type) {
 void contain_devices(const struct handoff *boot, struct machine *state) {
     // Finish the scan even after finding an extra endpoint. Clear every
     // bus-master bit before accepting a route or touching a device BAR.
+    uint64_t present[4] = {0};
     unsigned nvme = 0, vga = 0;
     bool unsupported = false;
     for (unsigned fn = 0; fn < 256; ++fn) {
         uint32_t id = config(fn, 0);
         if (id == UINT32_MAX) continue;
+        present[fn / 64] |= 1ULL << (fn % 64);
         uint32_t type = config(fn, 8) >> 8;
         uint16_t before = config(fn, COMMAND);
         block_master(fn);
@@ -262,6 +266,12 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
     state->video_requester = vga;
+    // Read the bounded XSDT child under the inherited identity map.
+    // No pointer into ACPI survives this lookup. The selected register
+    // page still has to clear all PCI decoders before the first load.
+    if (!state->dmar.bytes) stop("VT-d missing or unsupported");
+    if (!q35_dmar((const uint8_t *)state->dmar.base, state->dmar.bytes, present,
+                  nvme, &state->dma.unit.base)) stop("VT-d routing");
     struct span video = {0};
     if (vga) state->video_bar = display_bar(vga, &video);
     retire_nvme(state, video);
@@ -295,7 +305,7 @@ void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io)
     if (CTRL32(CC) || (CTRL32(CSTS) & 3))
         stop("NVMe driver inherited state");
 
-    driver_grant(frames, io, state->dma.requester);
+    driver_grant(frames, io, &state->dma);
     enable_probe_master(state);
 }
 
@@ -309,7 +319,7 @@ static void retire_queues(const struct machine *state, bool mastering) {
         && !CTRL32(CC) && !(CTRL32(CSTS) & 3);
 
     if (!stopped) stop("NVMe queues still bound");
-    driver_revoke(state->dma.requester);
+    driver_revoke(&state->dma);
 }
 
 void driver_dma_stop(const struct machine *state) {
@@ -334,6 +344,6 @@ void quiesce_devices(const struct machine *state) {
                                 || !(config(video, COMMAND) & MEMORY)))))
         stop("GO VGA binding");
     check_driver_binding(state, false);
-    if (!vtd_clean()) stop("GO VT-d");
+    if (!vtd_clean(&state->dma.unit)) stop("GO VT-d");
     retire_queues(state, false);
 }

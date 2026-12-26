@@ -8,6 +8,7 @@
 #pragma once
 #include "console.h"
 #include "q35/msix.h"
+#include "q35/vtd_layout.h"
 #include "../microkernel/memory.h"
 #include "../display/surface.h"
 
@@ -18,6 +19,7 @@ struct dma_fault {
 };
 
 struct dma_proof {
+    struct vtd_unit unit;
     uint64_t root, answer;
     struct dma_fault outside, revoked;
     uint8_t requester; // One segment, bus zero. The low byte selects a context.
@@ -31,6 +33,7 @@ struct machine {
     uint64_t cr3, nvme_bar, nvme_bytes, nvme_cap;
     struct msix_layout msix;
     struct ledger memory;
+    struct span dmar; // Retained ACPI extent, consumed before changing CR3.
     struct span ecam; // Numeric PCI configuration extent, never a live pointer.
     uint32_t tables, nvme_cc;
     uint16_t pci_before, pci_after;

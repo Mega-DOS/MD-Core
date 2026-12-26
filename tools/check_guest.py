@@ -43,6 +43,48 @@ def region_range(port, name):
     return start, end - start + 1
 
 
+class VtdAperture(NamedTuple):
+    base: int
+    iotlb: int
+    fault: int
+
+
+def vtd_aperture(port):
+    """Locate the QEMU remapper and derive its capability-defined offsets."""
+    base, size = region_range(port, "intel_iommu")
+    require(base and base % 4096 == 0 and 0x40 <= size <= 4096,
+            "Invalid VT-d aperture")
+    cap, ecap = physical(port, base + 8, count=2)
+    # FRO and IRO name 16-byte register pairs. The IOTLB command is
+    # the second word of its pair. Accept only one fault record (NFR=0).
+    fault = 16 * ((cap >> 24) & 0x3ff)
+    iotlb = 16 * ((ecap >> 8) & 0x3ff)
+    require((cap >> 40) & 0xff == 0, "Expected one VT-d fault record")
+    require(all(0x40 <= offset <= size - 16 for offset in (fault, iotlb))
+            and fault != iotlb, "Invalid VT-d register ranges")
+    return VtdAperture(base, iotlb + 8, fault)
+
+
+def check_vtd(port, unit, *, retired=False):
+    """Read the active legacy root and check remapper state after the last flush."""
+    # These registers have architectural offsets in the fixed header.
+    status, = physical(port, unit.base + 0x1c, "w")
+    root, = physical(port, unit.base + 0x20)
+    require(status == 0xc0000000 and 0 < root < 128 * 1024 * 1024 and root % 4096 == 0,
+            "VT-d translation or legacy root is inactive")
+    # Bit 63 is the busy indicator. The actual scope in each result
+    # must be global (01), since a completed command can still fail.
+    for offset, shift in ((0x28, 59), (unit.iotlb, 57)):
+        value, = physical(port, unit.base + offset)
+        require(not value >> 63 and (value >> shift) & 3 == 1, "Unfinished VT-d invalidation")
+    faults, = physical(port, unit.base + 0x34, "w")
+    info, = physical(port, unit.base + unit.fault + 8)
+    require(not faults and not info >> 63, "VT-d still has a pending fault")
+    if retired:
+        require(not any(physical(port, root, count=512)), "VT-d root still grants access")
+    return root
+
+
 class PciFunction(NamedTuple):
     requester: int
     configuration: int

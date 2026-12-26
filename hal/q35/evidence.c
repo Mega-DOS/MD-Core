@@ -42,6 +42,9 @@ void board_status(const struct machine *state) {
     // The HAL checked these records before we got control. Display the
     // evidence without mapping device registers or repeating a transfer.
     const struct dma_proof *dma = &state->dma;
+    text("\r\nVT-d unit "); number(dma->unit.base, 16);
+    text("  IOTLB "); number(dma->unit.iotlb, 16);
+    text("  fault "); number(dma->unit.fault, 16);
     text("\r\nVT-d root "); number(dma->root, 16);
     text("  requester "); number(dma->requester, 16);
     text("  RAM mappings cleared\r\nIdentify "); text(dma->serial);

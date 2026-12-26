@@ -9,6 +9,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 PORTABLE = (
     "boot/map.c", "boot/route.c",
+    "hal/q35/dmar.c", "hal/q35/vtd_layout.c",
     "microkernel/memory.c",
     "display/text.c",
     "driver/nvme.c",

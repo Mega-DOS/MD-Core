@@ -8,7 +8,7 @@
 #pragma once
 #include "../hal.h"
 
-// Return a STOP reason or publish the checked ledger and numeric ECAM span.
+// Return a STOP reason or publish the checked ledger and numeric ECAM and DMAR spans.
 const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t installed,
                        uint64_t pciexbar, uintptr_t bias, struct machine *state);
 

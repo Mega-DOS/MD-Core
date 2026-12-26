@@ -1,13 +1,12 @@
 // hal/vtd.c  |  Give one Q35 requester directional DMA mappings.
 //
 // This is the pinned QEMU Intel IOMMU in legacy mode, with a single
-// fault slot and register invalidation. No ACPI discovery, device-side
+// fault slot and register invalidation. No device-side
 // translation caches or queued invalidation. See docs/dma.md and docs/driver-dma.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
-#include "board.h"
 #include "cpu.h"
 
 // The caller identity maps the chipset window. These
@@ -15,12 +14,11 @@
 enum {
     VERSION = 0, CAP = 8, ECAP = 0x10, COMMAND = 0x18, STATUS = 0x1c,
     ROOT = 0x20, CONTEXT = 0x28, FAULTS = 0x34, FAULT_CONTROL = 0x38,
-    IOTLB = 0xf8, FAULT_ADDRESS = 0x220, FAULT_INFO = 0x228,
     READ = 1, WRITE = 2, BOTH = READ | WRITE
 };
 static const uint32_t SET_ROOT = 1u << 30, TRANSLATE = 1u << 31;
-#define REG32(offset) (*(volatile uint32_t *)(VTD_BASE + (offset)))
-#define REG64(offset) (*(volatile uint64_t *)(VTD_BASE + (offset)))
+#define REG32(offset) (*(volatile uint32_t *)(unit->base + (offset)))
+#define REG64(offset) (*(volatile uint64_t *)(unit->base + (offset)))
 
 // Static zeroes deny everything by default. Root and context entries
 // use two 64-bit words each. The three levels below them use one each.
@@ -40,7 +38,7 @@ static void grant(uintptr_t address, unsigned rights) {
     *leaf(address) = address | rights;
 }
 
-static bool acknowledged(uint32_t status) {
+static bool acknowledged(const struct vtd_unit *unit, uint32_t status) {
     for (unsigned i = 0; i < 1000000; ++i) {
         if (REG32(STATUS) == status) return true;
         cpu_pause();
@@ -50,7 +48,7 @@ static bool acknowledged(uint32_t status) {
 
 // Bit 63 starts each command and clears on completion. The reported
 // scope must be global (01). A cleared busy bit alone can mean failure.
-static bool invalidate(unsigned reg, uint64_t request, unsigned scope) {
+static bool invalidate(const struct vtd_unit *unit, unsigned reg, uint64_t request, unsigned scope) {
     const uint64_t busy = 1ULL << 63;
     REG64(reg) = busy | request;
     for (unsigned i = 0; i < 1000000; ++i) {
@@ -67,7 +65,7 @@ static void publish(const uint64_t *table) {
     cpu_flush_lines(table, PAGE);
 }
 
-static bool flush(bool contexts) {
+static bool flush(const struct vtd_unit *unit, bool contexts) {
     publish(root);
     publish(context);
     publish(top);
@@ -78,26 +76,25 @@ static bool flush(bool contexts) {
     // First forget requester-to-domain bindings if they changed. Then
     // flush cached page translations. Bits 49 and 48 request draining
     // earlier reads and writes. Only the pinned model is supported.
-    if (contexts && !invalidate(CONTEXT, 1ULL << 61, 59)) return false;
-    return invalidate(IOTLB, (1ULL << 60) | (3ULL << 48), 57);
+    if (contexts && !invalidate(unit, CONTEXT, 1ULL << 61, 59)) return false;
+    return invalidate(unit, unit->iotlb, (1ULL << 60) | (3ULL << 48), 57);
 }
 
-bool vtd_clean(void) {
+bool vtd_clean(const struct vtd_unit *unit) {
     return REG32(STATUS) == (SET_ROOT | TRANSLATE) && REG64(ROOT) == (uintptr_t)root
-        && !REG32(FAULTS) && !(REG64(FAULT_INFO) >> 63);
+        && !REG32(FAULTS) && !(REG64(unit->fault + 8) >> 63);
 }
 
 void vtd_start(struct dma_proof *proof, const struct dma_pages *pages) {
+    struct vtd_unit *unit = &proof->unit;
     if (REG32(VERSION) != 0x10) stop("VT-d missing or unsupported");
-    uint64_t cap = REG64(CAP), ext = REG64(ECAP);
-    // Require 39-bit walks and both drains. Validate the advertised
-    // fault slot and IOTLB offsets in units of 16 bytes.
-    // The IOTLB command register follows its 8-byte address register.
-    if (!(cap & (1 << 9)) || ((cap >> 54) & 3) != 3
-        || ((cap >> 40) & 255) || ((cap >> 24) & 1023) * 16 != FAULT_ADDRESS
-        || ((ext >> 8) & 1023) * 16 + 8 != IOTLB) stop("VT-d capabilities");
-    if (REG32(STATUS) || REG32(FAULTS) || REG64(FAULT_INFO) >> 63
-        || !(REG32(FAULT_CONTROL) & (1u << 31))) stop("VT-d inherited state");
+    if (!q35_vtd_layout(REG64(CAP), REG64(ECAP), unit)) stop("VT-d capabilities");
+    // No inherited root, translation, queued invalidations, interrupt
+    // remapping, commands in flight or pending faults. Require masked
+    // fault delivery. Only now are the two computed blocks safe to read.
+    if (REG32(STATUS) || REG64(ROOT) || REG64(CONTEXT) >> 63 || REG64(unit->iotlb) >> 63
+        || REG32(FAULTS) || REG64(unit->fault + 8) >> 63
+        || REG32(FAULT_CONTROL) != (1u << 31)) stop("VT-d inherited state");
 
     // Only bus 0 has a context table. Only the matched endpoint is present.
     // Context high word: domain 1 in bits 23:8, address width code 1
@@ -117,33 +114,37 @@ void vtd_start(struct dma_proof *proof, const struct dma_pages *pages) {
     dma_fence();
     REG64(ROOT) = proof->root;
     REG32(COMMAND) = SET_ROOT;
-    if (!acknowledged(SET_ROOT) || !flush(true)) stop("VT-d root or invalidation");
+    if (!acknowledged(unit, SET_ROOT) || !flush(unit, true)) stop("VT-d root or invalidation");
     REG32(COMMAND) = TRANSLATE;
-    if (!acknowledged(SET_ROOT | TRANSLATE) || !vtd_clean()) stop("VT-d enable");
+    if (!acknowledged(unit, SET_ROOT | TRANSLATE) || !vtd_clean(unit)) stop("VT-d enable");
 }
 
-bool vtd_denied(struct dma_fault *fault, uintptr_t address, uint8_t requester) {
+bool vtd_denied(const struct dma_proof *proof, struct dma_fault *fault, uintptr_t address) {
+    const struct vtd_unit *unit = &proof->unit;
     // Exactly one pending fault, no overflow. No other device is active.
     // The NVMe completion orders the data attempt before this inspection.
     if (REG32(FAULTS) != 2) return false;
-    fault->info = REG64(FAULT_INFO);
-    fault->address = REG64(FAULT_ADDRESS);
+    fault->info = REG64(unit->fault + 8);
+    fault->address = REG64(unit->fault);
     // High word: valid (63), write (62 clear), reason 05 (39:32),
     // no process address space ID (31 clear), requester (15:0).
     // The low word contains the offending page.
     uint64_t info = fault->info;
     if (fault->address != address || (info >> 62) != 2
-        || (uint8_t)(info >> 32) != 5 || (info & (1u << 31)) || (uint16_t)info != requester) return false;
-    REG64(FAULT_INFO) = 1ULL << 63; // Write one to clear before the next attempt.
-    return vtd_clean();
+        || (uint8_t)(info >> 32) != 5 || (info & (1u << 31)) || (uint16_t)info != proof->requester) return false;
+    REG64(unit->fault + 8) = 1ULL << 63; // Write one to clear before the next attempt.
+    return vtd_clean(unit);
 }
 
-bool vtd_revoke(uintptr_t answer) {
-    *leaf(answer) = 0;
-    return flush(false) && vtd_clean();
+bool vtd_revoke(const struct dma_proof *proof) {
+    const struct vtd_unit *unit = &proof->unit;
+    *leaf(proof->answer) = 0;
+    return flush(unit, false) && vtd_clean(unit);
 }
 
-void vtd_retire(const struct dma_pages *pages, uint8_t requester) {
+void vtd_retire(const struct dma_pages *pages, const struct dma_proof *proof) {
+    const struct vtd_unit *unit = &proof->unit;
+    uint8_t requester = proof->requester;
     // Controller stopped and bus mastering off. Retire the two remaining
     // grants and detach the requester. Leave translation ON, with an empty
     // root, before allowing any of the pages to change owners.
@@ -151,7 +152,7 @@ void vtd_retire(const struct dma_pages *pages, uint8_t requester) {
     *leaf((uintptr_t)pages->complete) = 0;
     context[2 * requester] = 0;
     root[0] = 0;
-    if (!flush(true) || !vtd_clean()) stop("VT-d retirement");
+    if (!flush(unit, true) || !vtd_clean(unit)) stop("VT-d retirement");
 }
 
 // Five private pages in the retained, identity-mapped image. A separate
@@ -173,8 +174,10 @@ static void clear_buffers(void) {
     dma_fence();
 }
 
-void driver_grant(uintptr_t frames[5], bool io, uint8_t requester) {
-    if (!vtd_clean() || !empty_root()) stop("VT-d inherited binding");
+void driver_grant(uintptr_t frames[5], bool io, const struct dma_proof *proof) {
+    const struct vtd_unit *unit = &proof->unit;
+    uint8_t requester = proof->requester;
+    if (!vtd_clean(unit) || !empty_root()) stop("VT-d inherited binding");
     // Retire any startup directory pointers while the empty root blocks
     // all walks. Identify needs only admin queues and a result page.
     // Leave the I/O slots empty in both views unless READ needs them.
@@ -193,16 +196,18 @@ void driver_grant(uintptr_t frames[5], bool io, uint8_t requester) {
     publish(driver_table);
     dma_fence();
     root[0] = (uintptr_t)context | 1;
-    if (!flush(true) || !vtd_clean()) stop("VT-d driver activation");
+    if (!flush(unit, true) || !vtd_clean(unit)) stop("VT-d driver activation");
 }
 
-void driver_revoke(uint8_t requester) {
+void driver_revoke(const struct dma_proof *proof) {
+    const struct vtd_unit *unit = &proof->unit;
+    uint8_t requester = proof->requester;
     root[0] = 0;
     context[2 * requester] = 0;
     directory[DRIVER_SLOT] = 0;
     for (unsigned i = 0; i < 5; ++i) driver_table[i] = 0;
     publish(driver_table);
-    if (!flush(true) || !vtd_clean() || !empty_root())
+    if (!flush(unit, true) || !vtd_clean(unit) || !empty_root())
         stop("NVMe driver retirement");
     clear_buffers();
 }

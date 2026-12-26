@@ -15,3 +15,4 @@ struct bar_limits {
 };
 
 bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struct span *bar);
+bool q35_remapper(uint64_t base, const struct bar_limits *limits, struct span nvme);

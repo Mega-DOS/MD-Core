@@ -331,8 +331,8 @@ alignas(PAGE) static uint64_t driver_pt[512];
 static_assert(WINDOW_PAGE == PAGE && WINDOW_REGISTER_PAGES == NVME_REGISTER_PAGES);
 
 static void open_device_window(const struct machine *state) {
-    if (state->nvme_bar < RAM_BYTES || VTD_BASE < RAM_BYTES
-        || !device_window_open(&devices, tables[0], state->nvme_bar, VTD_BASE))
+    if (state->nvme_bar < RAM_BYTES || state->dma.unit.base < RAM_BYTES
+        || !device_window_open(&devices, tables[0], state->nvme_bar, state->dma.unit.base))
         stop("driver mapping conflict");
     switch_root(state->cr3);
 }

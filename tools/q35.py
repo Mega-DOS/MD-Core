@@ -512,9 +512,9 @@ def check_moved(base):
                         "Expected an alternate NVMe BAR and larger MSI-X allocation")
                 print(f"BAR    alternate {aperture[0]:X} size {aperture[1]:X} private {len(private)}")
             compare(port, BUILD / f"{name}.png", ready + "STATUS\r\n" + status)
-            answer = check_memory(port, status)
+            answer, unit = check_memory(port, status)
             # Capture just the native probe before any driver commands.
-            check_trace(trace.read_text(), answer, sid)
+            check_trace(trace.read_text(), answer, sid, unit)
             memory_map = port.line(b"MAP").decode()
             require("UEFI type" in memory_map and "Device path " in memory_map, "Missing boot map")
             print(name, status, memory_map)

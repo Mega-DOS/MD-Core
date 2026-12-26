@@ -67,6 +67,25 @@ int main(void) {
     fixture();
     assert(!discover(RAM_BYTES, window | 1));
     assert(machine.ecam.base == window && machine.ecam.bytes == 0x10000000);
+    // Keep the checked DMAR extent until bus enumeration can match it.
+    // Absence is distinct from a malformed directory or two descriptions.
+    assert(!machine.dmar.bytes);
+    put(DIRECTORY + 4, 52, 4);
+    put(DIRECTORY + 44, 0x4000, 8);
+    seal(DIRECTORY, 52, 9);
+    memcpy(ram + 0x4000, "DMAR", 4);
+    put(0x4004, 64, 4);
+    ram[0x4008] = 1;
+    seal(0x4000, 64, 9);
+    assert(!discover(RAM_BYTES, window | 1));
+    assert(machine.dmar.base == 0x4000 && machine.dmar.bytes == 64);
+    memcpy(ram + 0x4100, ram + 0x4000, 64);
+    put(DIRECTORY + 4, 60, 4);
+    put(DIRECTORY + 52, 0x4100, 8);
+    seal(DIRECTORY, 60, 9);
+    assert(discover(RAM_BYTES, window | 1));
+    fixture();
+    assert(!discover(RAM_BYTES, window | 1) && !machine.dmar.bytes);
     assert(!outside_ecam(machine.ecam, window - PAGE, 4 * PAGE));
     assert(!outside_ecam(machine.ecam, window, 4 * PAGE));
     assert(outside_ecam(machine.ecam, window - 4 * PAGE, 4 * PAGE));

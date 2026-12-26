@@ -429,16 +429,24 @@ Each denied 4 KiB write can produce many smaller faults. Expect two
 denied commands. Check the [saved records](../../hal/docs/dma.md) for
 their pages and requester. An emulator warning alone cannot pass the test.
 
+Run `make test-remapping` for [DMAR routing](../../hal/tests/test_dmar.c)
+and [register layout](../../hal/tests/test_vtd.c) fixtures. These cover
+relocation, reservations, ambiguous scopes and unsafe offsets. Live
+machines can agree on one address while the host tests exercise others.
+
 The [host check](../check_dma.py) compares three observations.
 
 1. Read `STATUS` over COM1 and compare the framebuffer with that transcript.
    See `.build/dma.png`.
-2. Through QMP, inspect the retired queue entries, both marker pages,
+2. Through QMP, [find the remapper](../check_guest.py) by its
+   `intel_iommu` memory region. Derive the two offsets from its registers
+   and compare all three numbers with the guest's report. Inspect the
+   retired queue entries, both marker pages,
    the controller, the root table and invalidation results. The device
    must be offline with bus mastering off and translation still enabled.
 3. Open `.build/dma.trace` at `vtd_dmar_enable enable 1`. Earlier Identify
    commands belong to OVMF. Check which translations QEMU used, the
-   three Identify commands, each reported write fault and the invalidation
+   three Identify commands, each fault and its acknowledgement, and the invalidation
    between the second and third commands. The parser expects the pinned
    QEMU event names and text format.
 

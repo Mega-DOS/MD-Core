@@ -87,6 +87,10 @@ its old work queues. [q35.c](../q35.c) finds the controller through PCI
 configuration ports, reads its register address and asks it to disable
 itself. It checks the result and clears permission to initiate bus transfers.
 
+The [DMAR walk](dma.md#which-unit-checks-this-requester) matches the
+boot requester to a remapping unit. The HAL validates its register page
+and derives the fault and invalidation offsets from the unit itself.
+
 Before switching page tables, the HAL [tests device memory permissions](dma.md)
 with three NVMe admin commands. Follow the same page from a permitted
 write to a denied retry, then see why the controller stops a second time.

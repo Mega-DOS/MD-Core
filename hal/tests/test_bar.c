@@ -21,6 +21,18 @@ int main(void) {
     assert(q35_bar(0x820008004, mask, &limits, &bar));
     assert(bar.base == 0x820008000ULL && bar.bytes == 16384);
 
+    // A remapper can live in a different 2 MiB window from the I/O
+    // APIC. Check an alternate assignment and every competing decoder.
+    assert(q35_remapper(0xd1234000, &limits, bar));
+    assert(q35_remapper(0xfed90000, &limits, bar));
+    const uint64_t unsafe[] = {0, 0x200000, 0x40000000, 0xb0000000, 0xc0001000,
+                               0xc1000000, 0xc1001000, 0xd1234001, 0xfec00000,
+                               0xfed00000, 0xfed1f000, 0xfee00000, 0xffc01000,
+                               1ULL << 32, UINT64_MAX - 4095};
+    for (unsigned i = 0; i < sizeof unsafe / sizeof *unsafe; ++i)
+        assert(!q35_remapper(unsafe[i], &limits, bar));
+    assert(!q35_remapper(0xd1234000, &limits, (struct span){0xd1230000, 0x8000}));
+
     // Reject nonmemory, 32-bit and prefetchable forms, a non-contiguous
     // size mask or alignment, address wrap and any unrepresentable end.
     assert(!q35_bar(0xc1014001, mask, &limits, &bar));

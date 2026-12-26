@@ -52,7 +52,8 @@ static const uint8_t *table(const struct handoff *boot, uintptr_t bias, uint64_t
     return p;
 }
 
-static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t base) {
+static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t base,
+                        struct span *dmar) {
     // ACPI 2+ root. Check the original 20 bytes and the extended record
     // separately. The XSDT address at +24 is physical, not a UEFI handle.
     uint64_t root = boot->platform_table;
@@ -84,6 +85,12 @@ static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t bas
             if (start < seen[j].base + seen[j].bytes && seen[j].base < start + length)
                 return false;
         seen[i] = (struct span){start, length};
+        // The requester is unknown until PCI containment. Keep only
+        // the retained extent. A missing unit has its own STOP reason.
+        if (read_le32(p) == 0x52414d44 /* DMAR */) {
+            if (dmar->bytes) return false;
+            *dmar = seen[i];
+        }
         if (read_le32(p) != 0x4746434d /* MCFG */) continue;
         // Exactly one 16-byte allocation after the eight reserved bytes.
         // Segment 0, first bus 0 and last bus 255 form one LE dword.
@@ -115,7 +122,9 @@ const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t ins
     struct span flash = profile.devices[1];
     if (!map_confirms(boot, base, ECAM_BYTES, RESERVED_WINDOW)
         || !map_confirms(boot, flash.base, flash.bytes, MMIO_WINDOW)) return "Q35 reservations";
-    if (!acpi_agrees(boot, bias, base)) return "Q35 ACPI/MCFG";
+    struct span dmar = {0};
+    if (!acpi_agrees(boot, bias, base, &dmar)) return "Q35 ACPI/MCFG";
+    state->dmar = dmar;
     state->memory = sum;
     state->ecam = profile.devices[0];
     return NULL;

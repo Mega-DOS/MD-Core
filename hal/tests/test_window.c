@@ -43,7 +43,12 @@ static void remapper_and_bar_are_retired_together(void) {
     assert(translate(0xfed90000) == (0xfed90000 | PRESENT | WRITE | DEVICE | NX));
     assert(!translate(0xfed91000));
     device_window_close(&window);
+    assert(device_window_open(&window, root, BAR, 0xd1234000));
+    assert(translate(0xd1234000) == (0xd1234000 | PRESENT | WRITE | DEVICE | NX));
+    assert(!translate(VTD));
+    device_window_close(&window);
     assert(!translate(BAR));
+    assert(!translate(0xd1234000));
     assert(!translate(VTD));
     assert(device_window_open(&window, root, BAR, VTD));
     device_window_close(&window);

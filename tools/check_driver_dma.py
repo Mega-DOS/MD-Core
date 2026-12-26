@@ -9,7 +9,8 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import re
 import time
 
-from check_guest import pci_function, physical, region_range, nvme_requester, require
+from check_guest import (check_vtd, nvme_requester, pci_function, physical, region_range,
+                         require, vtd_aperture)
 
 
 PAGE = 4096
@@ -92,7 +93,7 @@ def leaf_entry(port, root, address):
         entry, = physical(port, table + 8 * ((address >> shift) & 0x1ff))
         if not entry & PRESENT:
             return None
-        require(not entry & 0x80, "Unexpected large page in NVMe mapping")
+        require(not entry & 0x80, "Unexpected large page in device mapping")
         table = entry & 0xffffffffff000
     entry, = physical(port, table + 8 * ((address >> 12) & 0x1ff))
     return entry if entry & PRESENT else None
@@ -145,21 +146,22 @@ def check_active_bar(port, root):
           f"{len(private)} private pages; two driver pages and supervisor aliases checked")
 
 
-def check_retired_bar(port, function, base, size):
+def check_retired_bar(port, function, base, size, unit):
     pci = function.configuration
     _, _, private = msix_pages(port, pci, base, size)
     regs = port.hmp("info registers")
     root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
-    for address in (0x40200000, 0x40201000, base, base + PAGE):
+    for address in (0x40200000, 0x40201000, base, base + PAGE, unit.base):
         require(leaf_entry(port, root, address) is None,
-                f"Retired guest retains NVMe mapping at {address:#x}")
+                f"Retired guest retains a device mapping at {address:#x}")
     require_private_frames_unmapped(port, root, private)
-    print("QMP    retired driver and BAR aliases are absent, including MSI-X pages")
+    print("QMP    retired driver, NVMe BAR, MSI-X and VT-d mappings are absent")
 
 
 def check_live_binding(port, *, interrupt=False, read=False):
     """Freeze the running driver and walk the CPU and device views."""
     sid = nvme_requester(port)
+    unit = vtd_aperture(port)
     if read:
         # Space out the three disk reads so QMP can stop the real driver
         # in ring 3 without a timing loop in the guest or a modified image.
@@ -187,11 +189,17 @@ def check_live_binding(port, *, interrupt=False, read=False):
         # roots. Both should lead to the same physical DMA pages.
         root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
         check_active_bar(port, root)
+        alias = leaf_entry(port, root, unit.base)
+        require(alias is not None and alias & 0xffffffffff000 == unit.base
+                and alias & (PRESENT | WRITE | USER | DEVICE | NX) ==
+                (PRESENT | WRITE | DEVICE | NX),
+                "Live VT-d CPU mapping must be a supervisor-only device page")
+        print(f"QMP    live VT-d supervisor mapping at {unit.base:X}")
         for slot in (0, 1, 1):
             root = descend(root, slot)
         cpu = physical(port, root, count=512)
-        unit, = physical(port, 0xfed90020)
-        root_entries = physical(port, unit, count=512)
+        dma_root = check_vtd(port, unit)
+        root_entries = physical(port, dma_root, count=512)
         # Legacy root entries index the bus; each context table indexes
         # the requester within that bus. Entries in both tables are 16 bytes.
         require(root_entries[0] & 1 and not any(root_entries[1:]),
@@ -201,10 +209,10 @@ def check_live_binding(port, *, interrupt=False, read=False):
                 "Expected only the NVMe requester in the live VT-d context table")
         require(contexts[2 * sid] & 0xfff == 1 and contexts[2 * sid + 1] == 0x101,
                 "Wrong VT-d context type, depth or domain")
-        unit = contexts[2 * sid] & 0xffffffffff000
+        table = contexts[2 * sid] & 0xffffffffff000
         for slot in (0, 256):
-            unit = descend(unit, slot)
-        dma = physical(port, unit, count=512)
+            table = descend(table, slot)
+        dma = physical(port, table, count=512)
         slots = [0, 1, 2, 3, 4] if read else [0, 1, 4]
         require([i for i, p in enumerate(cpu) if p] == [0, 1, *(2 + i for i in slots), 7],
                 "Unexpected CPU grant during driver run")
@@ -242,13 +250,6 @@ def check_driver_dma(port):
             and physical(port, base + 0x1c, "w")[0] & 3 == 0, "NVMe still running")
     require(physical(port, base + 0x24, "w", 5) == [0]*5, "NVMe still names old admin queues")
 
-    unit = 0xfed90000
-    root, = physical(port, unit + 0x20)
-    require(physical(port, unit + 0x1c, "w") == [0xc0000000]
-            and 0 < root < 128*1024*1024 and root % 4096 == 0
-            and physical(port, root, count=512) == [0]*512, "VT-d root still grants access")
-    for offset, shift in ((0x28, 59), (0xf8, 57)):
-        value, = physical(port, unit + offset)
-        require(not value >> 63 and (value >> shift) & 3 == 1, "Unfinished invalidation")
-    require(physical(port, unit + 0x34, "w") == [0], "VT-d still has a pending fault")
-    check_retired_bar(port, function, base, size)
+    unit = vtd_aperture(port)
+    check_vtd(port, unit, retired=True)
+    check_retired_bar(port, function, base, size, unit)

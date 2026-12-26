@@ -15,7 +15,7 @@ enum { DEPTH = 4, SQ_TAIL = DOORBELLS, CQ_HEAD = DOORBELLS + 4 };
 #define REG32(offset) (*(volatile uint32_t *)(base + (offset)))
 #define REG64(offset) (*(volatile uint64_t *)(base + (offset)))
 
-static bool start_admin(uintptr_t base) {
+static bool start_admin(uintptr_t base, const struct vtd_unit *unit) {
     if (!nvme_queue_supported(REG64(CAP), DEPTH)) return false;
     REG32(INTMS) = UINT32_MAX;
     REG32(AQA) = nvme_admin_size(DEPTH);
@@ -31,7 +31,7 @@ static bool start_admin(uintptr_t base) {
     for (unsigned i = 0; i < 1000000; ++i) {
         uint32_t status = REG32(CSTS);
         if (status & 2) return false;
-        if (status & 1) return vtd_clean();
+        if (status & 1) return vtd_clean(unit);
         cpu_pause();
     }
     return false;
@@ -87,22 +87,22 @@ static bool intact(const volatile uint8_t *page, uint8_t marker) {
 }
 
 static const char *exercise(uintptr_t base, struct dma_proof *proof) {
-    if (!start_admin(base)) return "NVMe admin queues";
-    if (!identify(base, 0, proof->answer) || !vtd_clean() || !known_controller())
+    if (!start_admin(base, &proof->unit)) return "NVMe admin queues";
+    if (!identify(base, 0, proof->answer) || !vtd_clean(&proof->unit) || !known_controller())
         return "DMA allowed write";
     for (unsigned i = 0; i < sizeof proof->serial - 1; ++i)
         proof->serial[i] = pages.answer[i + 4];
     proof->serial[sizeof proof->serial - 1] = 0;
     uintptr_t guard = (uintptr_t)pages.guard;
-    if (!identify(base, 1, guard) || !vtd_denied(&proof->outside, guard, proof->requester)
+    if (!identify(base, 1, guard) || !vtd_denied(proof, &proof->outside, guard)
         || !intact(pages.guard, 0xa5)) return "DMA outside grant";
 
     // No request is outstanding. Remove only the answer mapping and
     // wait for invalidation. Keep the page quarantined. A fresh marker
     // makes a second copy of the same identity observable if it leaks.
-    if (!vtd_revoke(proof->answer)) return "DMA invalidation";
+    if (!vtd_revoke(proof)) return "DMA invalidation";
     for (unsigned i = 0; i < PAGE; ++i) pages.answer[i] = 0x5a;
-    if (!identify(base, 2, proof->answer) || !vtd_denied(&proof->revoked, proof->answer, proof->requester)
+    if (!identify(base, 2, proof->answer) || !vtd_denied(proof, &proof->revoked, proof->answer)
         || !intact(pages.answer, 0x5a)) return "DMA after revocation";
     return NULL;
 }
@@ -117,6 +117,6 @@ void prove_dma(struct machine *state) {
     // based on the passage of time.
     state->pci_after = stop_nvme(state, true);
     if (error) stop(error);
-    vtd_retire(&pages, state->dma.requester);
+    vtd_retire(&pages, &state->dma);
     if (!intact(pages.answer, 0x5a) || !intact(pages.guard, 0xa5)) stop("DMA late write");
 }

@@ -19,7 +19,6 @@
 // Keep physical addresses pointer-sized. A signed 32-bit value would
 // sign-extend 0xfee00000 to 0xfffffffffee00000 and miss the mapping.
 static const uintptr_t IO_APIC = 0xfec00000, LOCAL_APIC = APIC_EOI_ADDRESS - 0xb0;
-static const uintptr_t VTD_BASE = 0xfed90000;
 enum { KEYBOARD_VECTOR = 0x41, SERIAL_VECTOR = 0x44, SPURIOUS_VECTOR = 0xff };
 
 // BAR0 exposes registers and doorbells before private MSI-X state.

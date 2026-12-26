@@ -8,6 +8,30 @@
 #include "bar.h"
 #include "board.h"
 
+static bool clear_of_peers(const struct bar_limits *limits, uint64_t base, uint64_t bytes) {
+    if (!outside_ecam(limits->ecam, base, bytes)) return false;
+    if (limits->video.bytes && base < limits->video.base + limits->video.bytes
+        && limits->video.base < base + bytes) return false;
+    // VGA BAR2 and the empty SATA controller each occupy a single
+    // aligned page. Reject malformed peer ranges before comparing them.
+    uint64_t peers[] = {limits->vga_regs, limits->ahci};
+    for (unsigned i = 0; i < 2; ++i)
+        if ((peers[i] & (PAGE - 1)) || (peers[i] >= base && peers[i] < base + bytes))
+            return false;
+    return true;
+}
+
+bool q35_remapper(uint64_t base, const struct bar_limits *limits, struct span nvme) {
+    // This port admits one 4 KiB register page in the upper 32-bit
+    // MMIO hole. Exclude the I/O APIC and the HPET and LPC register
+    // areas, then the entire MSI and flash area from the local APIC up.
+    // A DRHD outside these limits cannot justify even a version read.
+    if (base < (2ULL << 30) || base >= LOCAL_APIC || (base & (PAGE - 1))
+        || (base >= IO_APIC && base < 0xfed20000)) return false;
+    if (base >= nvme.base && base - nvme.base < nvme.bytes) return false;
+    return clear_of_peers(limits, base, PAGE);
+}
+
 bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struct span *bar) {
     uint64_t base = raw & ~15ULL, bytes = -(mask & ~15ULL);
     // Type 10b means a 64-bit BAR. I/O and prefetchable apertures
@@ -25,15 +49,7 @@ bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struc
     // interrupt controllers through pflash and every active peer BAR.
     if (base < RAM_BYTES || (base < (2ULL << 30) && base + bytes > (1ULL << 30))
         || (base < (1ULL << 32) && base + bytes > IO_APIC)
-        || !outside_ecam(limits->ecam, base, bytes)) return false;
-    if (limits->video.bytes && base < limits->video.base + limits->video.bytes
-        && limits->video.base < base + bytes) return false;
-    // VGA BAR2 and the empty SATA controller each occupy a single
-    // aligned page. Reject malformed peer ranges before comparing them.
-    uint64_t peers[] = {limits->vga_regs, limits->ahci};
-    for (unsigned i = 0; i < 2; ++i)
-        if ((peers[i] & (PAGE - 1)) || (peers[i] >= base && peers[i] < base + bytes))
-            return false;
+        || !clear_of_peers(limits, base, bytes)) return false;
     *bar = (struct span){base, bytes};
     return true;
 }
