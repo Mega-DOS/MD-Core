@@ -429,6 +429,16 @@ Each denied 4 KiB write can produce many smaller faults. Expect two
 denied commands. Check the [saved records](../../hal/docs/dma.md) for
 their pages and requester. An emulator warning alone cannot pass the test.
 
+Run `make test-cpu` and `make test-windows` for
+[processor refusals](../../hal/tests/test_capabilities.c) and narrow
+[physical windows](../../hal/tests/test_window.c). These fixtures
+supply register values. Q35 executes the real instructions and the
+[guest checks](../check_guest.py) read CR0, CR4 and EFER through QMP.
+Alongside Nehalem, Westmere runs the protected exit, fault and timer
+tests. Five Nehalem boots separately hide NX, CLFLUSH, SEP, SYSCALL
+and SSE2. Each trace must show firmware Identify and no native NVMe
+retirement, VT-d register writes, translations or faults.
+
 Run `make test-apic` for [alternate wiring](../../hal/tests/test_madt.c)
 and [controller checks](../../hal/tests/test_apic.c). The [QMP checks](../check_apic.py)
 compare the firmware records with the guest page tables and the controllers

@@ -529,15 +529,14 @@ def check_moved(base):
 
 
 def check_native(base, vga):
-    from check_process import check_process, check_no_nx, check_timer
+    from check_process import check_process, check_timer
     from check_program_image import (check_program_image, check_exit, check_control,
                                      check_unsafe, check_output, check_diagnostics)
     from check_storage import check_driver, check_read, check_mismatch
     from check_streams import check_streams
     with guest(*base, extra=vga) as port:
         check_streams(port, BUILD)
-    with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
-        check_no_nx(port)
+    check_cpus(base)
     with guest(*base, extra=vga) as port:
         check_process(port)
         check_timer(port)
@@ -552,6 +551,37 @@ def check_native(base, vga):
         check_read(port, base[-1])
         save_screen(BUILD / "read.png", *capture(port))
         check_mismatch(port, base[-1])
+
+
+def check_cpus(base):
+    """Check CPU refusals before VT-d use and run the same monitor on Westmere."""
+    from check_process import check_refusal, check_process, check_timer
+    from check_dma import EVENTS
+    from check_guest import require
+
+    def refused(cpu, reason):
+        trace = BUILD / f"cpu-{cpu.replace(',', '-')}.trace"
+        extra = ["-cpu", cpu, "-D", str(trace)]
+        for event in EVENTS:
+            extra.extend(("-trace", event))
+        with guest(*base, extra=tuple(extra)) as port:
+            check_refusal(port, reason)
+        events = trace.read_text()
+        require("pci_nvme_identify_ctrl" in events, "Missing firmware trace before CPU refusal")
+        require(not any(event in events for event in (*EVENTS[:4], "pci_nvme_mmio_stopped")),
+                f"{cpu} refusal reached native NVMe stop or VT-d translation")
+        print(f"Trace  {cpu} refusal precedes native VT-d root and requester grants")
+
+    refused("Nehalem,-nx", "NX unavailable")
+    refused("Nehalem,-clflush", "CLFLUSH unavailable")
+    for feature in ("sep", "syscall", "sse2"):
+        refused(f"Nehalem,-{feature}", "CPU features unavailable")
+
+    vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
+    with guest(*base, extra=("-cpu", "Westmere", *vga)) as port:
+        check_process(port)
+        check_timer(port)
+    print("CPU    Westmere passed ring 3 exits and timer preemption with VGA")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ one component can serve several layers.
 the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
 its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
 and the [board matches the route](hal/q35/route.h). The HAL owns
+[x64 takeover](hal/x86_64/cpu.c), [capability checks](hal/x86_64/capabilities.h),
 [PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c),
 [ACPI fields](hal/q35/acpi.h), [interrupt topology](hal/q35/madt.c),
 [APIC programming](hal/q35/apic.c), [DMAR routing](hal/q35/dmar.c), [VT-d register validation](hal/q35/vtd_layout.c)
@@ -89,6 +90,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does RAM get counted? | [Map walkthrough](microkernel/docs/README.md#read-a-line-of-map) | [UEFI ranges](boot/map.c) → [Board profile](hal/q35.c) → [Shared ledger](microkernel/memory.c) · [Fixtures](microkernel/tests/test_memory.c) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |
 | Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
+| Which inherited CPU modes can run? | [Before using the CPU](hal/docs/README.md#before-using-the-cpu) | [Native samples](hal/x86_64/cpu.c) → [Checks](hal/x86_64/capabilities.h) → [Root switches](hal/protection.c) |
 | How does a key wake the monitor? | [Interrupt wiring](hal/docs/README.md#where-the-interrupt-routes-came-from) | [MADT](hal/q35/madt.c) → [Controllers](hal/q35/apic.c) → [Serial and keyboard](hal/serial.c) → [QMP observations](tools/check_apic.py) |
 | Which unit translates a device address? | [Match the requester](hal/docs/dma.md#which-unit-checks-this-requester) | [XSDT](hal/q35/discovery.c) → [DMAR scopes](hal/q35/dmar.c) → [Register page](hal/q35/bar.c) → [Capabilities](hal/q35/vtd_layout.c) |
 | Can NVMe still write a page after we revoke access? | [Three DMA attempts](hal/docs/dma.md) | [Takeover](hal/q35.c) → [VT-d tables](hal/vtd.c) → [Identify](hal/nvme_probe.c) → [QEMU evidence](tools/check_dma.py) |

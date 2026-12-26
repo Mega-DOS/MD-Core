@@ -1,7 +1,7 @@
 // hal/x86_64/cpu.h  |  Execute native instructions for the selected board.
 //
 // The caller chooses the device register, transfer width and ordering
-// point. Assume one Nehalem CPU. See ../docs/README.md and ../docs/dma.md.
+// point. One checked long-mode CPU. See ../docs/README.md and ../docs/dma.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
@@ -37,29 +37,12 @@ static inline uint32_t in32(uint16_t port) {
     return value;
 }
 
-// Read IA32_APIC_BASE only with both MSR and APIC support.
-static inline unsigned cpu_apic_id(uint64_t *base) {
-    uint32_t leaf = 0, ebx, edx;
-    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
-    if (!leaf) return 256;
-    leaf = 1;
-    __asm__ volatile("cpuid" : "+a"(leaf), "=b"(ebx), "=d"(edx) :: "rcx");
-    if ((edx & 0x220) != 0x220) return 256;
-    __asm__ volatile("rdmsr" : "=a"(leaf), "=d"(edx) : "c"(0x1b));
-    *base = (uint64_t)edx << 32 | leaf;
-    return ebx >> 24;
-}
-
-// The extended leaf limit must cover the physical-width leaf before
-// using its low byte to bound a firmware-assigned register aperture.
-static inline unsigned cpu_physical_bits(void) {
-    uint32_t leaf = 0x80000000u;
-    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
-    if (leaf < 0x80000008u) return 0;
-    leaf = 0x80000008u;
-    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
-    return leaf & 255;
-}
+// Established once during native takeover, before device or table use.
+void cpu_start(void);
+unsigned cpu_apic_id(uint64_t *base);
+unsigned cpu_physical_bits(void);
+bool cpu_addressable(uintptr_t base, size_t bytes);
+bool cpu_root_active(uintptr_t root);
 
 static inline void cpu_pause(void) {
     __asm__ volatile("pause");
@@ -86,9 +69,5 @@ static inline void dma_fence(void) {
     __asm__ volatile("mfence" ::: "memory");
 }
 
-// Caller supplies a cache-line-aligned table. CLFLUSH writes back and
-// invalidates one line. Follow the last table with a fence before use.
-static inline void cpu_flush_lines(const void *table, size_t bytes) {
-    for (size_t i = 0; i < bytes; i += 64) // Nehalem cache line
-        __asm__ volatile("clflush (%0)" :: "r"((const uint8_t *)table + i) : "memory");
-}
+// Only aligned DMA tables. The CPU chooses its advertised stride.
+void cpu_flush_lines(const void *table, size_t bytes);

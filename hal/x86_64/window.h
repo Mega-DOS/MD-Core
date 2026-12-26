@@ -23,5 +23,5 @@ struct device_window {
 // An open window owns its added entries until close. A failed open
 // leaves the root and any existing grant as they were at entry.
 bool device_window_open(struct device_window *window, uint64_t *root,
-                        uintptr_t bar, uintptr_t remapper);
+                        unsigned bits, uintptr_t bar, uintptr_t remapper);
 void device_window_close(struct device_window *window);

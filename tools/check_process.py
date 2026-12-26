@@ -12,11 +12,12 @@ from check_screen import video_bytes
 from check_guest import HELP, banner, check_status, physical, require
 
 
-def check_no_nx(port):
+def check_refusal(port, reason):
     output, _ = port.proc.communicate(timeout=30)
     require(port.proc.returncode == 0 and b"MEGA-DOS MACHINE MONITOR" not in output
-            and output.endswith(b"\r\nSTOP  NX unavailable\r\n"), "Guest continued without NX")
-    print("STOP   NX missing, reset before user code")
+            and output.endswith(f"\r\nSTOP  {reason}\r\n".encode()),
+            f"Guest did not refuse before user code: {output[-160:]!r}")
+    print(f"STOP   {reason}, reset before user code")
 
 
 def check_process(port):

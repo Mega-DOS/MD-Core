@@ -101,6 +101,10 @@ EXCEPTIONS = {
         "Installs x86 descriptors and translations for selected board windows.",
         "Keep page table and descriptor formats with the CPU.",
     ),
+    "hal/x86_64/cpu.c": (
+        "x64 CPU", "Validates CPUID, MSRs and four-level paging before flushing tables.",
+        "Native register encodings and cache maintenance stay with the CPU.",
+    ),
     "hal/x86_64/window.c": (
         "x64 CPU", "Walks four-level x86 page tables and sets MMIO access bits.",
         "Keep descriptors and transient page ownership in the CPU adapter.",

@@ -8,6 +8,7 @@
 #include "user.h"
 #include "dma.h"
 #include "board.h"
+#include "cpu.h"
 #include "x86_64/window.h"
 
 // The CPU expects a two-byte limit followed immediately by an eight-byte
@@ -70,6 +71,7 @@ static void ist(unsigned index, struct stack *stack) {
 }
 
 void install_exceptions(void) {
+    cpu_start();
     // GDT slots 5 and 6 hold user data and 64-bit code. Setting DPL
     // to three makes 0x2b and 0x33 valid selectors for an IRETQ to user.
     gdt[5] = 0x00cff3000000ffff;
@@ -140,6 +142,7 @@ alignas(PAGE) static uint64_t tables[TABLES][512];
 static unsigned used = 1;
 
 static void map(uintptr_t address, uint64_t flags) {
+    if (!cpu_addressable(address, PAGE)) stop("page width");
     // Identity mapping keeps a virtual address equal to its physical one.
     // Walk three sets of nine bits to find or allocate the leaf table.
     // One more set selects the frame. Bits 0..11 are the byte offset.
@@ -172,12 +175,6 @@ static bool guard(uintptr_t address) {
 
 extern const uint8_t __ImageBase[];
 void protect_image(const struct handoff *boot, struct machine *state) {
-    // CPUID extended leaf 1, EDX bit 20 advertises execute-disable.
-    // Check before installing any NX entries. An unsupported bit in a
-    // live table can itself fault while the CPU fetches the fault handler.
-    uint32_t features;
-    __asm__ volatile("cpuid" : "=d"(features) : "a"(0x80000001u) : "rbx", "rcx");
-    if (!(features & (1u << 20))) stop("NX unavailable");
     // Only the trusted, linked EFI image. Do not accept external modules.
     if (boot->image != (uintptr_t)__ImageBase || boot->image < PAGE
         || boot->image >= RAM_BYTES || boot->image_bytes < PAGE
@@ -228,7 +225,7 @@ void protect_image(const struct handoff *boot, struct machine *state) {
     state->tables = used;
     state->cr3 = (uintptr_t)tables;
 
-    // Four operations, in order, on the pinned Nehalem CPU. BTS sets one
+    // Four operations, in order, on the checked bootstrap CPU. BTS sets one
     // bit and BTR clears one. RDMSR/WRMSR read and write the special
     // register selected by ECX. The final "memory" clobber keeps the
     // compiler from moving table writes past the switch.
@@ -242,6 +239,7 @@ void protect_image(const struct handoff *boot, struct machine *state) {
         // Install the new root. Even the next instruction must be mapped.
         "mov %0, %%cr3"
         :: "r"(state->cr3) : "rax", "rcx", "rdx", "cc", "memory");
+    if (!cpu_root_active(state->cr3)) stop("kernel translation");
 }
 
 void read_registers(struct registers *regs) {
@@ -259,18 +257,16 @@ static uint64_t *code_alias;
 static const uint64_t USER = 4;
 
 bool user_ready(const struct machine *state) {
-    struct registers r;
-    read_registers(&r);
-    uint32_t efer;
-    __asm__ volatile("rdmsr" : "=a"(efer) : "c"(0xc0000080) : "rdx");
-    return r.cr3 == (uintptr_t)tables && r.cr3 == state->cr3
-        && (r.cr0 & (1 << 16)) && (efer & (1 << 11))
+    return state->cr3 == (uintptr_t)tables && cpu_root_active(state->cr3)
         && state->dma.root && state->dma.revoked.address == state->dma.answer
         && state->dma.answer && !(state->pci_after & BUS_MASTER);
 }
 
 static void switch_root(uintptr_t root) {
+    // Every root lives in the checked kernel image. No global pages
+    // or PCID tags may retain an old grant across this serializing load.
     __asm__ volatile("mov %0, %%cr3" :: "r"(root) : "memory");
+    if (!cpu_root_active(root)) stop("translation change");
 }
 
 void user_map(const struct machine *state, const void *record, uintptr_t stack) {
@@ -332,7 +328,8 @@ static_assert(WINDOW_PAGE == PAGE && WINDOW_REGISTER_PAGES == NVME_REGISTER_PAGE
 
 static void open_device_window(const struct machine *state) {
     if (state->nvme_bar < RAM_BYTES || state->dma.unit.base < RAM_BYTES
-        || !device_window_open(&devices, tables[0], state->nvme_bar, state->dma.unit.base))
+        || !device_window_open(&devices, tables[0], cpu_physical_bits(),
+                               state->nvme_bar, state->dma.unit.base))
         stop("driver mapping conflict");
     switch_root(state->cr3);
 }
@@ -376,11 +373,9 @@ void driver_unbind(const struct machine *state) {
 [[noreturn]] void raw_handoff(const struct machine *state, uintptr_t page, uintptr_t entry) {
     if ((page & (PAGE - 1)) || entry - page >= PAGE) stop("GO entry");
     quiesce_console();
-    struct registers r;
-    read_registers(&r);
     // One CPU, no global translations (PGE) or tagged contexts (PCIDE).
     // The process window and driver aperture must already be detached.
-    if (!user_ready(state) || (r.cr4 & ((1 << 7) | (1 << 17)))
+    if (!user_ready(state)
         || pages[1] || pages[3] || pages[5] || directory[1]) stop("GO protection");
     open_device_window(state);
     quiesce_devices(state);

@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-apic test-route test-windows test-remapping
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-apic test-cpu test-route test-windows test-remapping
 
 build:
 	python3 -B tools/build.py
@@ -106,6 +106,11 @@ test-route:
 		boot/tests/test_route.c boot/route.c monitor/disk.c -o .build/test-route
 	.build/test-route
 
+test-cpu:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_capabilities.c -o .build/test-capabilities
+	.build/test-capabilities
+
 test-apic:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
@@ -145,7 +150,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-apic test-route test-windows test-remapping
+test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-apic test-cpu test-route test-windows test-remapping
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif

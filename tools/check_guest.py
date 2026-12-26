@@ -132,8 +132,11 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
     require("CPL=0" in regs, "monitor must be privileged")
-    reg = {k: int(v, 16) for k, v in re.findall(r"(CR0|CR3|EFER|RIP|RSP)=([0-9a-f]+)", regs)}
+    reg = {k: int(v, 16) for k, v in re.findall(
+        r"(CR0|CR3|CR4|EFER|RIP|RSP)=([0-9a-f]+)", regs)}
     require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
+    require(not reg["CR4"] & ((1 << 12) | (1 << 7) | (1 << 17)),
+            "LA57, PGE or PCIDE enabled")
     ram = set(range(base, base + pages * 4096, 4096))
     mmio = set(apic_pages(port))
 
@@ -186,7 +189,8 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     require(scratch in (executable if handoff else writable), "Incorrect scratch permissions")
     require(tables | mmio | {stack & ~4095} <= writable and (reg["RIP"] & ~4095) in executable
             and not writable & executable, "Incorrect mapping rights")
-    print(f"QMP    ring 0, WP, NX, {len(tables)} tables, {len(guards)} guards, no W+X")
+    print(f"QMP    ring 0, WP, NX, CR4 LA57/PGE/PCIDE off, {len(tables)} tables, "
+          f"{len(guards)} guards, no W+X")
 
     nvme = region("nvme-bar0")
     pci = pci_function(port, "NVMe").configuration

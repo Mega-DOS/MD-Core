@@ -31,6 +31,10 @@ static uint32_t config(uint32_t function, unsigned offset) {
 }
 
 void account_board(const struct handoff *boot, struct machine *state) {
+    // Every Q35 region except the NVMe BAR is bounded by this 32-bit
+    // envelope. The board still checks each against its own narrower
+    // decoder. This test says nothing about installed memory.
+    if (!cpu_addressable(0, 1ULL << 32)) stop("Q35 address width");
     // Only the Q35 host bridge at 00:00.0 has this PCIEXBAR layout.
     // Read both halves through CF8/CFC without assuming ECAM is usable.
     if (config(0, 0) != 0x29c08086) stop("expected Q35");
@@ -277,7 +281,7 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
                                         &state->apics)) stop("Q35 MADT");
     uint64_t apic_base;
     unsigned id = cpu_apic_id(&apic_base);
-    if (id > 255 || !xapic_mode(&state->apics, id, apic_base)) stop("xAPIC mode");
+    if (!xapic_mode(&state->apics, id, apic_base)) stop("xAPIC mode");
     if (vga) state->video_bar = display_bar(vga, &bus.peers.video);
     retire_nvme(state, &bus);
 }

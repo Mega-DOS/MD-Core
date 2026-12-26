@@ -6,6 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "window.h"
+#include "capabilities.h"
 
 enum { PRESENT = 1, WRITE = 2, DEVICE = 24, ACCESSED = 32, INDEX = 511 };
 static const uint64_t ADDRESS = 0x000ffffffffff000ULL, NX = 1ULL << 63;
@@ -39,17 +40,18 @@ static bool map_identity(struct device_window *window, uint64_t *table, uintptr_
     return link_slot(window, leaf, address | NX | DEVICE | WRITE | PRESENT);
 }
 
-static bool register_span(uintptr_t base, unsigned bytes) {
+static bool register_span(unsigned bits, uintptr_t base, unsigned bytes) {
     // The Process root shares the supervisor branches of PML4 slot 0
     // except for the private 1..2 GiB window.
-    return base && !(base & (WINDOW_PAGE - 1)) && base <= (1ULL << 39) - bytes
+    return base && !(base & (WINDOW_PAGE - 1)) && cpu_span(bits, base, bytes)
+        && base <= (1ULL << 39) - bytes
         && (base >= 0x80000000 || base + bytes <= 0x40000000);
 }
 
 bool device_window_open(struct device_window *window, uint64_t *root,
-                        uintptr_t bar, uintptr_t remapper) {
-    if (window->count || !register_span(bar, WINDOW_REGISTER_PAGES * WINDOW_PAGE)
-        || !register_span(remapper, WINDOW_PAGE)) return false;
+                        unsigned bits, uintptr_t bar, uintptr_t remapper) {
+    if (window->count || !register_span(bits, bar, WINDOW_REGISTER_PAGES * WINDOW_PAGE)
+        || !register_span(bits, remapper, WINDOW_PAGE)) return false;
     if (map_identity(window, root, bar) &&
         map_identity(window, root, bar + WINDOW_PAGE) &&
         map_identity(window, root, remapper)) return true;

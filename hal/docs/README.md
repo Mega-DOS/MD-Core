@@ -20,6 +20,35 @@ acknowledgement. The [UEFI adapter](../../boot/loader.c) has already
 finished. The [NVMe protocol](../../driver/docs/README.md) still runs
 in its own ring 3 program under a temporary binding.
 
+## Before using the CPU
+
+After setting up emergency output, [native startup](../x86_64/cpu.c)
+asks CPUID which leaves exist. It checks basic leaf 1 and extended
+leaves 80000001 and 80000008 before reading model-specific registers.
+Without MSRs, APIC, PAE, long mode, NX, SYSENTER, SYSCALL, SSE2 or
+CLFLUSH the CPU cannot run this port. The fast entry features matter
+because we disable their inherited entry points before running a user.
+SSE2 supplies the memory fence. A missing cache instruction stops here,
+before any VT-d table publication.
+
+The [checks](../x86_64/capabilities.h) admit four-level paging with
+4 KiB pages. The CPU must already be in paged long mode. Five-level
+paging, PCID tags and user control of segment bases are unsupported.
+The first switch enables NX and supervisor write protection and clears
+global-page enable, flushing inherited global translations. Every root
+load checks the active root and protection bits. With global pages and
+tags off, the load retires the previous translations, including old
+writable aliases. The process window remains at 1–2 GiB.
+
+The CPU supplies a physical width of 32 to 52 bits. All RAM, firmware
+tables and Q35 device ranges apart from BAR0 fit below 4 GiB on this
+profile. The complete BAR and its temporary mappings must fit both the
+CPU width and the first 39 address bits shared across roots. VT-d uses
+three levels and all its own tables live inside the low image.
+For cache maintenance, bits 15–8 of leaf 1 EBX count eight-byte units.
+A nonzero power-of-two stride divides every aligned page. Each table
+gets one flush per line followed by a fence for the batch.
+
 ## Where the PCIe window came from
 
 Follow [account_board](../q35.c) after firmware exit. On this one-CPU
