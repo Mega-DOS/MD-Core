@@ -189,8 +189,8 @@ at the target's own FAT fallback path.
 to their exact contracts and checks direct calls in IR before optimization
 passes and in the actual assembly. Both passes use the same preprocessing
 flags. BL sets X30. Clang's static frame report includes any spill, so
-there is no x64 return-address charge. The measured EFI bound was 2,000 of
-4,096 bytes excluding firmware internals. The native bound was 256 of
+there is no x64 return-address charge. The measured EFI bound was 2,224 of
+4,096 bytes excluding firmware internals. The native bound was 240 of
 16,384 bytes. See the [serial transcript and input hashes](../../boot/docs/README.md#armvirt-serial-checkpoint).
 
 ## Check guest portability

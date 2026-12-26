@@ -26,7 +26,7 @@ from ports import CPUS, check_efi, selected
 SUCCESS = b"MD-CORE ARM POST-UEFI OK\r\n"
 REFUSAL = b"MD-CORE ARM HANDOFF REFUSED\r\n"
 PAGE_BYTES = 4096
-RAM_PAGES = 32768
+RAM_PAGES = MACHINES["virt"].ram_mib * 1024 * 1024 // PAGE_BYTES
 HEX_ADDRESS = rb"(0|[1-9A-F][0-9A-F]{0,15})"
 CHECKPOINT = re.compile(
     rb"UEFI revision [0-9]{1,10} firmware [0-9]{1,10}\r\n"
@@ -227,7 +227,7 @@ def main():
 
     engine = resolve(port.cpu.arch, port.output, args.qemu,
                      args.resources, args.code, args.vars)
-    markers, machine_maps = [], []
+    boots = []
     for path, data in images_to_boot:
         negative = path.name == "invalid.efi"
         disk = disk_image(data, port.cpu.arch)
@@ -241,9 +241,11 @@ def main():
         for attempt in range(1 if negative else 2):
             print(f"Boot {attempt + 1} of {path.name}")
             serial, mtree = boot(*engine, disk, args.timeout, negative)
-            markers.append(serial.decode("ascii"))
-            if mtree is not None:
-                machine_maps.append(mtree)
+            boots.append((serial.decode("ascii"), mtree))
+    # Keep evidence paired until serialization. All runner reports expose
+    # ordered markers, but only successful Arm boots have a matching map.
+    markers = [serial for serial, _ in boots]
+    machine_maps = [mtree for _, mtree in boots if mtree is not None]
     evidence(args.record, dict(inputs, machine_maps=machine_maps), markers)
     for marker in markers:
         print(marker, end="")

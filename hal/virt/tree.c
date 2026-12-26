@@ -13,7 +13,7 @@
 enum {
     DT_BEGIN = 1, DT_CLOSE = 2, DT_PROP = 3, DT_NOP = 4, DT_END = 9,
     DT_HEADER = 40, DT_LIMIT = 2 * 1024 * 1024, DT_NODES = 128, DT_DEPTH = 16,
-    DT_PROPS = 64, DT_NAME = 127, DT_RANGES = 64, DT_NONE = UINT16_MAX
+    DT_PROPS = 64, DT_NAME = 127, DT_RANGES = 64, DT_BANK_TUPLES = 16, DT_NONE = UINT16_MAX
 };
 
 struct dt_bytes { const uint8_t *data; uint32_t size; };
@@ -24,11 +24,11 @@ struct dt_index {
     unsigned count;
 };
 struct dt_prop { struct dt_bytes name, value; };
-struct dt_cells { uint32_t address, size; };
+struct dt_cells { uint32_t address_cells, size_cells; };
 struct dt_regs {
     struct dt_bytes values;
     struct dt_cells cells;
-    unsigned bus, next;
+    unsigned bus, byte_at;
 };
 
 static uint32_t dt_u32(const uint8_t *p) {
@@ -41,12 +41,16 @@ static uint64_t dt_u64(const uint8_t *p) {
 
 static bool dt_header(const uint8_t *tree, size_t available, struct dt_index *dt) {
     if (!tree || available < DT_HEADER || dt_u32(tree) != 0xd00dfeed) return false;
+    // The ten big-endian header words start with magic, total size,
+    // then byte offsets from the blob start. Skip boot_cpuid_phys at
+    // byte 28. The last two words (32 and 36) bound strings and tokens.
     uint32_t total = dt_u32(tree + 4), structure = dt_u32(tree + 8);
     uint32_t strings = dt_u32(tree + 12), reserve = dt_u32(tree + 16);
     uint32_t version = dt_u32(tree + 20), compatible = dt_u32(tree + 24);
     uint32_t strings_size = dt_u32(tree + 32), structure_size = dt_u32(tree + 36);
-    // v17 gives independent lengths for both blocks. The reservation
-    // terminator must be found before the structure block starts.
+    // Each reserve tuple contains two 64-bit numbers aligned to eight.
+    // Structure tokens occupy four-byte cells. In this ordered v17
+    // layout the reserve terminator must precede the first token.
     if (version != 17 || (compatible != 16 && compatible != 17)
         || total > DT_LIMIT || total > available
         || reserve < DT_HEADER || reserve % 8 || structure % 4 || structure_size % 4
@@ -127,30 +131,44 @@ static unsigned dt_child(const struct dt_index *dt, unsigned parent, struct dt_b
     return DT_NONE;
 }
 
-static bool dt_string(struct dt_bytes value, uint32_t limit, struct dt_bytes *text) {
-    if (!value.size || value.size > limit) return false;
-    uint32_t n = 0;
-    while (n < value.size && value.data[n]) ++n;
-    if (!n || n + 1 != value.size) return false;
-    *text = (struct dt_bytes){value.data, n};
+static bool dt_next_text(struct dt_bytes value, uint32_t *at, struct dt_bytes *item) {
+    uint32_t start = *at;
+    while (*at < value.size && value.data[*at]) ++*at;
+    if (*at == start || *at == value.size) return false;
+    *item = (struct dt_bytes){value.data + start, *at - start};
+    ++*at;
     return true;
 }
 
+static bool dt_string(struct dt_bytes value, uint32_t limit, struct dt_bytes *text) {
+    uint32_t at = 0;
+    return value.size <= limit && dt_next_text(value, &at, text) && at == value.size;
+}
+
+static bool dt_valid_status(struct dt_bytes text) {
+    return dt_equal(text, DT_TEXT("okay")) || dt_equal(text, DT_TEXT("ok"))
+        || dt_equal(text, DT_TEXT("disabled")) || dt_equal(text, DT_TEXT("reserved"))
+        || dt_equal(text, DT_TEXT("fail"))
+        || (text.size > 5 && dt_equal((struct dt_bytes){text.data, 5}, DT_TEXT("fail-")));
+}
+
 static bool dt_valid_property(struct dt_prop prop) {
-    if (dt_equal(prop.name, DT_TEXT("status")) || dt_equal(prop.name, DT_TEXT("device_type"))) {
+    if (dt_equal(prop.name, DT_TEXT("status"))) {
+        struct dt_bytes text;
+        return dt_string(prop.value, DT_NAME, &text) && dt_valid_status(text);
+    }
+    if (dt_equal(prop.name, DT_TEXT("device_type"))) {
         struct dt_bytes text;
         return dt_string(prop.value, DT_NAME, &text);
     }
     if (dt_equal(prop.name, DT_TEXT("#address-cells")) || dt_equal(prop.name, DT_TEXT("#size-cells")))
         return prop.value.size == 4;
     if (dt_equal(prop.name, DT_TEXT("compatible"))) {
-        uint32_t start = 0;
-        for (uint32_t i = 0; i < prop.value.size; ++i) {
-            if (prop.value.data[i]) continue;
-            if (i == start) return false;
-            start = i + 1;
-        }
-        return start && start == prop.value.size;
+        uint32_t at = 0;
+        struct dt_bytes entry;
+        do {
+            if (!dt_next_text(prop.value, &at, &entry)) return false;
+        } while (at < prop.value.size);
     }
     return true;
 }
@@ -269,25 +287,25 @@ static unsigned dt_stdout(const struct dt_index *dt) {
 }
 
 static bool dt_compatible(struct dt_bytes value, struct dt_bytes name) {
-    bool found = false;
-    uint32_t first = 0;
-    for (uint32_t i = 0; i < value.size; ++i) {
-        if (value.data[i]) continue;
-        if (i == first) return false;
-        if (dt_equal((struct dt_bytes){value.data + first, i - first}, name)) found = true;
-        first = i + 1;
-    }
-    return found && first == value.size;
+    uint32_t at = 0;
+    struct dt_bytes entry;
+    while (dt_next_text(value, &at, &entry))
+        if (dt_equal(entry, name)) return true;
+    return false;
 }
 
-static bool dt_cells(const struct dt_index *dt, unsigned id, struct dt_cells *cells) {
+static struct dt_cells dt_bus_cells(const struct dt_index *dt, unsigned id) {
     struct dt_bytes address = DT_PROPERTY(dt, id, "#address-cells");
     struct dt_bytes size = DT_PROPERTY(dt, id, "#size-cells");
-    if ((address.data && address.size != 4) || (size.data && size.size != 4)) return false;
-    // The cell sizes belong to the bus and apply to its direct children.
-    cells->address = address.data ? dt_u32(address.data) : 2;
-    cells->size = size.data ? dt_u32(size.data) : 1;
-    return cells->address >= 1 && cells->address <= 2 && cells->size >= 1 && cells->size <= 2;
+    // The cell counts belong to the bus and apply to its direct children.
+    // Every explicit cell-count property has already been checked for size.
+    return (struct dt_cells){address.data ? dt_u32(address.data) : 2,
+                             size.data ? dt_u32(size.data) : 1};
+}
+
+static bool dt_plain_cells(struct dt_cells cells) {
+    return cells.address_cells >= 1 && cells.address_cells <= 2
+        && cells.size_cells >= 1 && cells.size_cells <= 2;
 }
 
 static uint64_t dt_number(const uint8_t *p, unsigned cells) {
@@ -307,36 +325,43 @@ static bool dt_contains(struct span outer, struct span inner) {
     return inner.base >= outer.base && inner.base + inner.bytes <= outer.base + outer.bytes;
 }
 
+static struct span dt_range_target(const uint8_t *p, struct dt_cells child, struct dt_cells host) {
+    p += 4 * child.address_cells;
+    return (struct span){dt_number(p, host.address_cells),
+                         dt_number(p + 4 * host.address_cells, child.size_cells)};
+}
+
 static bool dt_translate(const struct dt_index *dt, unsigned bus, struct span *span) {
     while (bus) {
         unsigned parent = dt->nodes[bus].parent;
         struct dt_bytes ranges = DT_PROPERTY(dt, bus, "ranges");
-        struct dt_cells child, host;
-        if (!ranges.data || !dt_cells(dt, bus, &child) || !dt_cells(dt, parent, &host)) return false;
+        struct dt_cells child = dt_bus_cells(dt, bus), host = dt_bus_cells(dt, parent);
+        if (!ranges.data || !dt_plain_cells(child) || !dt_plain_cells(host)) return false;
         if (!ranges.size) {
             // An explicitly empty range list means identity translation.
-            if (!dt_fits(*span, host.address)) return false;
+            if (!dt_fits(*span, host.address_cells)) return false;
         } else {
-            uint32_t stride = 4 * (child.address + host.address + child.size);
+            uint32_t stride = 4 * (child.address_cells + host.address_cells + child.size_cells);
             if (ranges.size % stride || ranges.size / stride > DT_RANGES) return false;
+            uint32_t matched_at = ranges.size;
             uint64_t translated = 0;
-            bool matched = false;
             for (uint32_t at = 0; at < ranges.size; at += stride) {
                 const uint8_t *p = ranges.data + at;
-                uint64_t base = dt_number(p, child.address);
-                p += child.address * 4;
-                uint64_t target = dt_number(p, host.address);
-                p += host.address * 4;
-                uint64_t length = dt_number(p, child.size);
-                struct span from = {base, length}, to = {target, length};
-                if (!dt_fits(from, child.address) || !dt_fits(to, host.address)) return false;
+                struct span to = dt_range_target(p, child, host);
+                struct span from = {dt_number(p, child.address_cells), to.bytes};
+                if (!dt_fits(from, child.address_cells) || !dt_fits(to, host.address_cells)) return false;
                 if (!dt_overlaps(from, *span)) continue;
-                if (matched || !dt_contains(from, *span)) return false;
-                translated = target + (span->base - base);
-                matched = true;
+                if (matched_at != ranges.size || !dt_contains(from, *span)) return false;
+                translated = to.base + (span->base - from.base);
+                matched_at = at;
             }
-            if (!matched) return false;
+            if (matched_at == ranges.size) return false;
             span->base = translated;
+            // Distinct child windows cannot both decode the same
+            // register range at their destination on the parent bus.
+            for (uint32_t at = 0; at < ranges.size; at += stride)
+                if (at != matched_at && dt_overlaps(dt_range_target(ranges.data + at, child, host), *span))
+                    return false;
         }
         bus = parent;
     }
@@ -344,21 +369,22 @@ static bool dt_translate(const struct dt_index *dt, unsigned bus, struct span *s
 }
 
 static bool dt_registers(const struct dt_index *dt, unsigned id, struct dt_regs *regs) {
-    struct dt_cells cells;
     unsigned bus = dt->nodes[id].parent;
-    if (bus == DT_NONE || !dt_cells(dt, bus, &cells)) return false;
+    if (bus == DT_NONE) return false;
+    struct dt_cells cells = dt_bus_cells(dt, bus);
+    if (!dt_plain_cells(cells)) return false;
     struct dt_bytes values = DT_PROPERTY(dt, id, "reg");
-    if (!values.size || values.size % (4 * (cells.address + cells.size))) return false;
+    if (!values.size || values.size % (4 * (cells.address_cells + cells.size_cells))) return false;
     *regs = (struct dt_regs){values, cells, bus, 0};
     return true;
 }
 
 static bool dt_next_reg(const struct dt_index *dt, struct dt_regs *regs, struct span *s) {
-    const uint8_t *p = regs->values.data + regs->next;
-    *s = (struct span){dt_number(p, regs->cells.address),
-                       dt_number(p + 4 * regs->cells.address, regs->cells.size)};
-    regs->next += 4 * (regs->cells.address + regs->cells.size);
-    return dt_fits(*s, regs->cells.address) && dt_translate(dt, regs->bus, s);
+    const uint8_t *p = regs->values.data + regs->byte_at;
+    *s = (struct span){dt_number(p, regs->cells.address_cells),
+                       dt_number(p + 4 * regs->cells.address_cells, regs->cells.size_cells)};
+    regs->byte_at += 4 * (regs->cells.address_cells + regs->cells.size_cells);
+    return dt_fits(*s, regs->cells.address_cells) && dt_translate(dt, regs->bus, s);
 }
 
 static bool dt_page_span(struct span s) {
@@ -372,6 +398,108 @@ static bool dt_insert_span(struct span *slots, unsigned count, struct span s) {
         || dt_overlaps(slots[at], s)) return false;
     for (unsigned i = count - 1; i > at; --i) slots[i] = slots[i - 1];
     slots[at] = s;
+    return true;
+}
+
+static bool dt_type(const struct dt_index *dt, unsigned id, struct dt_bytes type) {
+    struct dt_bytes value = DT_PROPERTY(dt, id, "device_type");
+    return value.data && dt_equal((struct dt_bytes){value.data, value.size - 1}, type);
+}
+
+static bool dt_memory_banks(const struct dt_index *dt, struct memory_profile *memory) {
+    // Sort the advertised tuples before coalescing so the result does
+    // not depend on the node order or consume a slot for adjacent RAM.
+    struct span raw[DT_BANK_TUPLES];
+    unsigned count = 0;
+    for (unsigned id = 1; id < dt->count; ++id) {
+        if (!dt_type(dt, id, DT_TEXT("memory")) || !dt_enabled(dt, id)) continue;
+        struct dt_regs regs;
+        if (!dt_registers(dt, id, &regs)) return false;
+        while (regs.byte_at < regs.values.size) {
+            struct span bank;
+            if (count == DT_BANK_TUPLES || !dt_next_reg(dt, &regs, &bank) || !dt_page_span(bank))
+                return false;
+            unsigned at = count;
+            while (at && raw[at - 1].base > bank.base) {
+                raw[at] = raw[at - 1];
+                --at;
+            }
+            raw[at] = bank;
+            ++count;
+        }
+    }
+    unsigned used = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        struct span bank = raw[i];
+        if (used) {
+            struct span *last = &memory->banks[used - 1];
+            uint64_t end = last->base + last->bytes;
+            if (bank.base < end) return false;
+            if (bank.base == end) {
+                last->bytes += bank.bytes;
+                continue;
+            }
+        }
+        if (used == DT_COUNT(memory->banks)) return false;
+        memory->banks[used++] = bank;
+    }
+    return used != 0;
+}
+
+static bool dt_physical_bus(const struct dt_index *dt, unsigned bus) {
+    // A bus with no ranges property has no translation to its parent.
+    // PCI addresses contain space and configuration flags. Its host
+    // bridge's ranges, checked separately, describe the CPU apertures.
+    for (; bus; bus = dt->nodes[bus].parent)
+        if (dt_type(dt, bus, DT_TEXT("pci")) || !DT_PROPERTY(dt, bus, "ranges").data) return false;
+    return true;
+}
+
+static bool dt_uart_regs_clear(const struct dt_index *dt, unsigned id, struct span uart) {
+    if (!DT_PROPERTY(dt, id, "reg").data) return true;
+    // A zero size-cell count describes identifiers such as CPU IDs.
+    if (!dt_bus_cells(dt, dt->nodes[id].parent).size_cells) return true;
+    struct dt_regs regs;
+    if (!dt_registers(dt, id, &regs)) return false;
+    while (regs.byte_at < regs.values.size) {
+        struct span claim;
+        if (!dt_next_reg(dt, &regs, &claim) || dt_overlaps(claim, uart)) return false;
+    }
+    return true;
+}
+
+static bool dt_uart_ranges_clear(const struct dt_index *dt, unsigned bus, struct span uart) {
+    struct dt_bytes ranges = DT_PROPERTY(dt, bus, "ranges");
+    if (!ranges.size) return true;
+    unsigned parent = dt->nodes[bus].parent;
+    struct dt_cells child = dt_bus_cells(dt, bus), host = dt_bus_cells(dt, parent);
+    bool pci = dt_type(dt, bus, DT_TEXT("pci"));
+    if (!dt_plain_cells(host) || child.size_cells < 1 || child.size_cells > 2
+        || (pci ? child.address_cells != 3 : !dt_plain_cells(child))) return false;
+    uint32_t stride = 4 * (child.address_cells + host.address_cells + child.size_cells);
+    if (ranges.size % stride || ranges.size / stride > DT_RANGES) return false;
+    for (uint32_t at = 0; at < ranges.size; at += stride) {
+        const uint8_t *p = ranges.data + at;
+        struct span claim = dt_range_target(p, child, host);
+        if (!pci && !dt_fits((struct span){dt_number(p, child.address_cells), claim.bytes},
+                             child.address_cells)) return false;
+        if (!dt_fits(claim, host.address_cells) || !dt_translate(dt, parent, &claim)
+            || dt_overlaps(claim, uart)) return false;
+    }
+    return true;
+}
+
+static bool dt_uart_unclaimed(const struct dt_index *dt, unsigned console, struct span uart) {
+    for (unsigned id = 1; id < dt->count; ++id) {
+        if (!dt_physical_bus(dt, dt->nodes[id].parent)) continue;
+        // A disabled node can still describe firmware-owned MMIO.
+        if (id != console && !dt_uart_regs_clear(dt, id, uart)) return false;
+        // The selected device legitimately occupies its own ancestor
+        // windows. The translation already checked those windows.
+        unsigned ancestor = console;
+        while (ancestor && ancestor != id) ancestor = dt->nodes[ancestor].parent;
+        if (ancestor != id && !dt_uart_ranges_clear(dt, id, uart)) return false;
+    }
     return true;
 }
 
@@ -431,17 +559,17 @@ static bool dt_reserved_memory(const struct dt_index *dt, struct memory_profile 
     unsigned reserved = dt_child(dt, 0, DT_TEXT("reserved-memory"));
     if (reserved == DT_NONE || !dt_enabled(dt, reserved)) return true;
     struct dt_bytes ranges = DT_PROPERTY(dt, reserved, "ranges");
-    struct dt_cells root, cells;
+    struct dt_cells root = dt_bus_cells(dt, 0), cells = dt_bus_cells(dt, reserved);
     if (!ranges.data || ranges.size || !DT_PROPERTY(dt, reserved, "#address-cells").data
         || !DT_PROPERTY(dt, reserved, "#size-cells").data
-        || !dt_cells(dt, 0, &root) || !dt_cells(dt, reserved, &cells)
-        || root.address != cells.address || root.size != cells.size) return false;
+        || !dt_plain_cells(root) || !dt_plain_cells(cells)
+        || root.address_cells != cells.address_cells || root.size_cells != cells.size_cells) return false;
     for (unsigned id = reserved + 1; id < dt->count; ++id) {
         if (dt->nodes[id].parent != reserved || !dt_enabled(dt, id)) continue;
         struct dt_regs regs;
         // This checkpoint cannot allocate a dynamic reservation.
         if (!dt_registers(dt, id, &regs)) return false;
-        while (regs.next < regs.values.size) {
+        while (regs.byte_at < regs.values.size) {
             struct span s;
             if (!dt_next_reg(dt, &regs, &s) || !dt_reserve_ram(memory, s)) return false;
         }
@@ -462,10 +590,10 @@ static bool dt_device_evidence(const struct dt_index *dt, struct memory_profile 
         // Only the selected, enabled console can authorize register I/O.
         struct dt_regs regs;
         if (!dt_registers(dt, id, &regs)) return false;
-        while (regs.next < regs.values.size) {
+        while (regs.byte_at < regs.values.size) {
             struct span s;
             if (!dt_next_reg(dt, &regs, &s) || !dt_page_span(s) || dt_overlaps(uart, s)
-                || (rtc && regs.next != regs.values.size)) return false;
+                || (rtc && regs.byte_at != regs.values.size)) return false;
             for (unsigned i = 0; i < DT_COUNT(memory->banks); ++i)
                 if (dt_overlaps(memory->banks[i], s)) return false;
             if (!dt_insert_span(memory->devices, DT_COUNT(memory->devices), s)) return false;
@@ -483,26 +611,16 @@ bool virt_tree(const uint8_t *tree, size_t available, struct virt_resources *out
     if (console == DT_NONE || !dt_enabled(&dt, console)
         || !dt_compatible(DT_PROPERTY(&dt, console, "compatible"), DT_TEXT("arm,pl011"))) return false;
 
-    for (unsigned id = 1; id < dt.count; ++id) {
-        struct dt_bytes type;
-        if (!dt_string(DT_PROPERTY(&dt, id, "device_type"), DT_NAME, &type)
-            || !dt_equal(type, DT_TEXT("memory")) || !dt_enabled(&dt, id)) continue;
-        struct dt_regs regs;
-        if (!dt_registers(&dt, id, &regs)) return false;
-        while (regs.next < regs.values.size) {
-            struct span bank;
-            if (!dt_next_reg(&dt, &regs, &bank) || !dt_page_span(bank)
-                || !dt_insert_span(out->memory.banks, DT_COUNT(out->memory.banks), bank)) return false;
-        }
-    }
+    if (!dt_memory_banks(&dt, &out->memory)) return false;
     struct dt_regs regs;
     struct span uart;
-    if (!out->memory.banks[0].bytes || !dt_registers(&dt, console, &regs)
-        || !dt_next_reg(&dt, &regs, &uart) || regs.next != regs.values.size
+    if (!dt_registers(&dt, console, &regs)
+        || !dt_next_reg(&dt, &regs, &uart) || regs.byte_at != regs.values.size
         || !uart.base || !dt_page_span(uart) || uart.base + uart.bytes > UINTPTR_MAX) return false;
     for (unsigned i = 0; i < DT_COUNT(out->memory.banks); ++i)
         if (dt_overlaps(out->memory.banks[i], uart)) return false;
     if (!dt_reserve_map(&dt, &out->memory) || !dt_reserved_memory(&dt, &out->memory)
+        || !dt_uart_unclaimed(&dt, console, uart)
         || !dt_device_evidence(&dt, &out->memory, uart)) return false;
     out->uart = uart;
     return true;

@@ -78,6 +78,7 @@ static bool matches_boot_source(const struct handoff *boot) {
         || sp < bottom || sp >= bottom + sizeof bootstrap.data) cpu_halt();
     // The loader proved this console independently of the handoff version.
     // No address from a rejected record is ever used as a device pointer.
+    if (!cpu_device_page(board->uart.base)) cpu_halt();
     console = (volatile uint32_t *)board->uart.base;
     struct ledger sum;
     if (boot->magic != STAGE0 || boot->version != HANDOFF_VERSION

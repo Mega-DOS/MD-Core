@@ -62,6 +62,8 @@ bool map_confirms(const struct handoff *boot, uint64_t base, uint64_t bytes, enu
 
 size_t map_tree_bytes(const struct handoff *boot) {
     uint64_t base = boot->platform_table;
+    // The firmware must put the FDT on an eight-byte boundary so its
+    // aligned 64-bit reservation map stays aligned in physical memory.
     if (!base || base % 8) return 0;
     size_t count = map_count(boot), found = count;
     struct span tree = {};
@@ -73,7 +75,8 @@ size_t map_tree_bytes(const struct handoff *boot) {
         struct region d;
         map_entry(boot, i, &d);
         // ArmVirt supplies EfiBootServicesData. Also accept an ACPI
-        // reclaim allocation. Neither may be kept by the runtime.
+        // reclaim allocation. Bit 63 (EFI_MEMORY_RUNTIME) keeps memory
+        // under runtime ownership, outside this temporary contract.
         if ((d.type != 4 && d.type != 9) || d.attributes >> 63 || found != count) return 0;
         found = i;
         tree = (struct span){base, s.bytes - (base - s.base)};

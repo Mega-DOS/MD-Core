@@ -30,7 +30,8 @@ and the [board matches the route](hal/q35/route.h). The driver decodes
 [namespace formats](driver/namespace.h), bounds the [GPT array](driver/gpt.h) and [validates partitions](driver/gpt.c).
 On ArmVirt the [UEFI bounds check](boot/map.c) precedes the
 [device tree walk](hal/virt/tree.c). The [board binding](hal/virt/binding.c)
-keeps only numeric ranges for accounting and [PL011 output](hal/virt/pl011.h).
+keeps only numeric ranges for accounting. Before [PL011 output](hal/virt/pl011.h),
+the [Arm CPU](hal/aarch64/cpu.h) checks the inherited [device mapping](hal/aarch64/translation.h).
 The HAL owns [controller evidence](hal/q35/identity.h),
 [x64 takeover](hal/x86_64/cpu.c), [capability checks](hal/x86_64/capabilities.h),
 [PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c),

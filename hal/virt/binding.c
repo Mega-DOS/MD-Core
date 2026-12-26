@@ -22,9 +22,8 @@ bool platform_prepare(struct handoff *boot, bool retry) {
     if (!retry) {
         prepared = false;
         size_t available = map_tree_bytes(boot);
-        // Limit work even if firmware supplied a much larger allocation.
-        enum { MAX_TREE_BYTES = 2 * 1024 * 1024 };
-        if (available > MAX_TREE_BYTES) available = MAX_TREE_BYTES;
+        // The decoder bounds the declared length independently of how
+        // much firmware storage surrounds the blob.
         if (!available || !virt_tree((const uint8_t *)boot->platform_table, available, &board))
             return false;
         boot->platform_table = 0;

@@ -183,7 +183,11 @@ from the upstream EDK II pair used for the experiment's main table.
    with the discovered RAM banks and reservations. Firmware retains the
    second flash bank and the PL031 clock. Their disabled nodes bound
    the external MMIO descriptors. Neither device is touched.
-4. Native code [polls the selected PL011](../../hal/virt/pl011.h) up to
+4. The [Arm CPU](../../hal/aarch64/cpu.h) uses the current exception
+   level's address translation instructions to check read and write
+   access without touching the UART. Both [PAR_EL1 results](https://support.arm.com/documentation/ddi0601/2022-06/AArch64-Registers/PAR-EL1--Physical-Address-Register)
+   must name the original page with Device attributes.
+5. Native code [polls the selected PL011](../../hal/virt/pl011.h) up to
    100,000 times for each byte. A full FIFO at the limit ends the attempt.
    An unsafe binding never reaches a register. The guest prints and parks
    with WFE. It retains the inherited translations, storage queues and
@@ -194,22 +198,25 @@ from the upstream EDK II pair used for the experiment's main table.
 The [tree reader](../../hal/virt/tree.c) accepts FDT version 17 up to
 2 MiB. It follows absolute paths and aliases from `/chosen/stdout-path`,
 checks each parent bus translation and requires an enabled PL011.
-Only one aligned 4 KiB UART page outside RAM and firmware ownership is
-supported. Four banks and eight page-rounded board reservations fit
+Only one aligned 4 KiB UART page outside RAM, firmware ownership and
+other devices' address ranges is supported. The reader bounds work at
+128 nodes, 16 levels, 64 properties per node and 16 RAM tuples. Adjacent
+tuples combine so a UEFI descriptor may cross the join. Dynamic reservations
+are unsupported. Four banks and eight page-rounded board reservations fit
 the [memory profile](../../microkernel/memory.h). The 128 MiB total,
 NVMe boot fixture and CPU model remain requirements of this test.
 The addresses below come from the guest's tree. The host independently
 checks each successful report against the CPU view of QEMU's memory map.
 
-Both measured boots gave this serial report. The 80 bytes are the stack
+Both measured boots gave this serial report. The 64 bytes are the stack
 depth sampled in native entry. The static maximum includes its callees.
 
 ```text
 UEFI revision 131142 firmware 65536
-Native EL1  stack used 80
+Native EL1  stack used 64
 MD-CORE AArch64 virt-10.0 DT PL011 base 9000000 bytes 4096
 Boot NVMe GPT EFI/BOOT/BOOTAA64.EFI
-RAM base 40000000 pages 32768 conventional 24996 image 20 retained 7752
+RAM base 40000000 pages 32768 conventional 24995 image 21 retained 7752
 MD-CORE ARM POST-UEFI OK
 ```
 
@@ -229,5 +236,5 @@ no network. The host log records the full invocation and SHA-256 values.
 | UTM Arm engine | `f224276c2c1900979c82c588295edb131421d86add5513374026362fcc8a1337` |
 | ArmVirt code | `ee769c4bf42a5350d33345fc1b16d00156fe0c25fb3c68debd003bd844e4e3fa` |
 | Private variables template | `7b0a7f26192011e6e98c770694269b40f8b70620ca58fc4973a232fb223600d5` |
-| Native EFI application | `3f619acac243ff0f2f22d1ace886c7bed2257735909c18093ede4152127b0ec9` |
-| GPT disk before boot | `914e681807ccc2a798bc2d61753a1994dba48949fbc865d72f70d685cf09abdc` |
+| Native EFI application | `a6f70d9eddda8198ef34d7a0331c719af90456f41c4c9521c14c006f54ebf926` |
+| GPT disk before boot | `a66cdbf31a959e8155524f1fcf863a412027cae1b00653dcca212febcfd7ec4a` |

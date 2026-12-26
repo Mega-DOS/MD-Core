@@ -108,10 +108,11 @@ static void moved_console_and_memory(void) {
 
 
 enum translated_case {
-    TRANSLATED, DISABLED_CONSOLE, DISABLED_BUS, MISSING_RANGES, PARTIAL_RANGE,
+    TRANSLATED, ADJACENT_BANKS, DISABLED_CONSOLE, DISABLED_BUS, MISSING_RANGES, PARTIAL_RANGE,
     AMBIGUOUS_RANGE, OVERFLOW_RANGE, OVERLAP_UART, INVALID_COMPATIBLE, MISSING_ALIAS,
     DUPLICATE_NODE, DUPLICATE_PROPERTY, MALFORMED_STATUS, OUTSIDE_RESERVE,
-    DYNAMIC_RESERVE, BAD_CELLS, BAD_REG
+    DYNAMIC_RESERVE, BAD_CELLS, BAD_REG, BAD_RESERVE_STATUS,
+    OVERLAP_SIBLING_REG, OVERLAP_ROOT_REG, OVERLAP_PCI_RANGE, OVERLAP_BUS_RANGE
 };
 
 static size_t translated_fixture(struct fixture *f, enum translated_case variant) {
@@ -122,9 +123,10 @@ static size_t translated_fixture(struct fixture *f, enum translated_case variant
     node(f, "");
     CELLS(f, "#address-cells", 2);
     CELLS(f, "#size-cells", 2);
-    node(f, "memory@ae000000");
+    node(f, variant == ADJACENT_BANKS ? "memory@88000000" : "memory@ae000000");
     string(f, "device_type", "memory");
-    CELLS(f, "reg", 0, 0xae000000, 0, 0x04000000, 0, 0x84000000, 0, 0x04000000);
+    CELLS(f, "reg", 0, variant == ADJACENT_BANKS ? 0x88000000 : 0xae000000,
+          0, 0x04000000, 0, 0x84000000, 0, 0x04000000);
     end(f);
     node(f, "memory@60000000");
     string(f, "device_type", "memory");
@@ -169,12 +171,39 @@ static size_t translated_fixture(struct fixture *f, enum translated_case variant
     else
         CELLS(f, "reg", 0x12000, 0x1000);
     end(f);
+    if (variant == OVERLAP_SIBLING_REG) {
+        node(f, "timer@12400");
+        CELLS(f, "reg", 0x12400, 0x400);
+        end(f);
+    }
     if (variant == DUPLICATE_NODE) {
         node(f, "uart@12000");
         end(f);
     }
     end(f);
     end(f);
+    if (variant == OVERLAP_ROOT_REG) {
+        node(f, "smmuv3@171000000");
+        string(f, "compatible", "arm,smmu-v3");
+        CELLS(f, "reg", 1, 0x71000000, 0, 0x10000);
+        end(f);
+    }
+    if (variant == OVERLAP_PCI_RANGE) {
+        node(f, "pcie@31000000");
+        string(f, "device_type", "pci");
+        CELLS(f, "#address-cells", 3);
+        CELLS(f, "#size-cells", 2);
+        CELLS(f, "reg", 0, 0x31000000, 0, 0x100000);
+        CELLS(f, "ranges", 0x02000000, 0, 0x10000000, 1, 0x71000000, 0, 0x10000);
+        end(f);
+    }
+    if (variant == OVERLAP_BUS_RANGE) {
+        node(f, "platform-bus@171000000");
+        CELLS(f, "#address-cells", 1);
+        CELLS(f, "#size-cells", 1);
+        CELLS(f, "ranges", 0, 1, 0x71000000, 0x10000);
+        end(f);
+    }
     node(f, "aliases");
     if (variant != MISSING_ALIAS) string(f, "serial5", "/fabric@0/bridge/uart@12000");
     end(f);
@@ -183,6 +212,7 @@ static size_t translated_fixture(struct fixture *f, enum translated_case variant
     CELLS(f, "#size-cells", 2);
     property(f, "ranges", NULL, 0);
     node(f, "boot-data@84001800");
+    if (variant == BAD_RESERVE_STATUS) string(f, "status", "enabeld");
     if (variant == DYNAMIC_RESERVE)
         CELLS(f, "size", 0, 0x2000);
     else
@@ -226,8 +256,18 @@ static void translated_alias_and_reservations(void) {
     assert(!resources.memory.devices[3].bytes);
 }
 
+static void adjacent_ram_banks(void) {
+    struct fixture f = {.next = STRUCTURE};
+    size_t length = translated_fixture(&f, ADJACENT_BANKS);
+    struct virt_resources resources;
+    assert(virt_tree(f.blob, length, &resources));
+    assert(resources.memory.banks[0].base == 0x84000000);
+    assert(resources.memory.banks[0].bytes == 0x08000000);
+    assert(!resources.memory.banks[1].bytes);
+}
+
 static void unsafe_bindings(void) {
-    for (enum translated_case variant = DISABLED_CONSOLE; variant <= BAD_REG; ++variant) {
+    for (enum translated_case variant = DISABLED_CONSOLE; variant <= OVERLAP_BUS_RANGE; ++variant) {
         struct fixture f = {.next = STRUCTURE};
         size_t length = translated_fixture(&f, variant);
         struct virt_resources resources;
@@ -288,6 +328,7 @@ int main(int argc, char **argv) {
     moved_console_and_memory();
     translated_alias_and_reservations();
     unsafe_bindings();
+    adjacent_ram_banks();
     invalid_blob();
     for (int i = 1; i < argc; ++i) captured_virt(argv[i]);
 }

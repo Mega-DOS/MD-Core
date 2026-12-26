@@ -10,6 +10,7 @@
 #include <string.h>
 #include "../virt/firmware.h"
 #include "../virt/pl011.h"
+#include "../aarch64/translation.h"
 
 static unsigned calls;
 static struct handoff boot;
@@ -48,8 +49,20 @@ int main(void) {
     assert(platform_prepare(&boot, true) && calls == 1);
     describe(1, 0, facts.uart.base, 1);
     assert(!platform_prepare(&boot, true) && calls == 1);
+    assert(!virt_board());
+    boot.platform_table = 0x50000008;
+    describe(0, 4, 0x50000000, 2);
     describe(1, 7, facts.uart.base, 1);
-    assert(!platform_prepare(&boot, true) && calls == 1);
+    assert(!platform_prepare(&boot, false) && calls == 2 && !virt_board());
+    // PAR_EL1 must prove a successful identity translation with Device
+    // attributes. A normal cacheable alias is unsafe for a polled UART.
+    uint64_t address = facts.uart.base;
+    assert(arm_device_page(address, address | 0x900));
+    assert(!arm_device_page(address, 1)); // Translation fault.
+    assert(!arm_device_page(address, address + PAGE));
+    assert(!arm_device_page(address, address | (0xffULL << 56)));
+    assert(!arm_device_page(1ULL << 52, 0));
+    assert(!arm_device_page(address, address | (1ULL << 56))); // Non-Device ATTR.
     uint32_t uart[7] = {[6] = 32};
     assert(!pl011_put(uart, 'A') && !uart[0]);
     uart[6] = 0;

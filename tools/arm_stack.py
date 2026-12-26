@@ -45,7 +45,7 @@ def check_stub(asm):
 def early_calls(ir, graph):
     # An indirect call or cycle can disappear during optimization. Inspect
     # the original calls too, including assembly that bypasses Clang's
-    # frame accounting. Allow only the three operations in cpu.h.
+    # frame accounting. Allow only the checked instructions in cpu.h.
     for line in ir.splitlines():
         if entry := re.match(r"define .*?@(\w+)\(", line):
             current = graph.setdefault(entry[1], set())
@@ -55,6 +55,11 @@ def early_calls(ir, graph):
             continue
         if re.search(r'call (void asm sideeffect "wfe", "~\{memory\}"|'
                      r'i64 asm sideeffect "(mov \$0, sp|mrs \$0, CurrentEL)", "=r")\(\)', line):
+            continue
+        # A stage-one translation probe uses one register input/output,
+        # synchronizes PAR_EL1 and never touches the stack or transfers control.
+        if re.search(r'call i64 asm sideeffect "at s1e[12][rw], \$1\\0Aisb\\0Amrs \$0, par_el1", '
+                     r'"=r,r,~\{memory\}"\(i64 %\w+\)', line):
             continue
         # A symbol in a quoted assembly string is never a direct call.
         target = re.search(r'\bcall [^(@"%]*@([\w.]+)\(', line)
