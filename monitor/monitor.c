@@ -523,6 +523,9 @@ static void command(struct line *editor, const struct handoff *boot, const struc
             buffer_result(put_hex(buffer_find(word[1]), line));
             return;
         }
+        // Even surplus arguments commit a recognized GO. Never route
+        // this command through a recoverable syntax error or RUN.
+        if (count == 2 && equal(word[0], "GO")) stop("GO entry");
         if (count == 5 || (count == 3 && !equal(word[0], "RUN"))) {
             text("Too many arguments\r\n");
             return;
@@ -533,10 +536,19 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     }
     if (!count) return;
     const char *op = word[0];
+    if (equal(op, "GO")) {
+        uintptr_t entry;
+        if (count != 2 || !parse_hex(word[1], &entry)) stop("GO entry");
+        // A suspended process has already lost its CPU and device views.
+        // Discard the parked frame without scheduling it again.
+        process_abort();
+        raw_handoff(state, (uintptr_t)scratch, entry);
+    }
     if (count == 1 && equal(op, "HELP")) {
         text("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
              "EXAM address  EXAM name offset  (hex, up to 64 bytes)  PLACE name [address]\r\n"
+             "GO address  (hex, scratch, privileged, no return or BREAK)\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name 48 31 C0  (or 4831C0, - for zero bytes)  PEEK name offset\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"

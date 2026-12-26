@@ -177,10 +177,7 @@ void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io)
     enable_probe_master();
 }
 
-void driver_dma_stop(const struct machine *state) {
-    // The driver is off CPU. Disable even on an exception, including
-    // a fault before CC.EN was set. Do not trust a completion as a fence.
-    check_driver_binding(state, true);
+static void retire_queues(const struct machine *state) {
     stop_nvme(state->nvme_bar);
     check_driver_binding(state, false);
     CTRL64(ASQ) = 0;
@@ -191,4 +188,26 @@ void driver_dma_stop(const struct machine *state) {
 
     if (!stopped) stop("NVMe queues still bound");
     driver_revoke();
+}
+
+void driver_dma_stop(const struct machine *state) {
+    // The driver is off CPU. Disable even on an exception, including
+    // a fault before CC.EN was set. Do not trust a completion as a fence.
+    check_driver_binding(state, true);
+    retire_queues(state);
+}
+
+void quiesce_devices(const struct machine *state) {
+    // The monitor runs between driver invocations. Nothing may still be
+    // mastering the bus. Recheck all functions on this single-bus board
+    // before repeating the controller reset and VT-d drain with DMA off.
+    for (unsigned fn = 0; fn < 256; ++fn) {
+        if (config(fn, 0) != UINT32_MAX && (config(fn, COMMAND) & BUS_MASTER)) {
+            block_master(fn);
+            stop("GO active bus master");
+        }
+    }
+    check_driver_binding(state, false);
+    if (!vtd_clean()) stop("GO VT-d");
+    retire_queues(state);
 }

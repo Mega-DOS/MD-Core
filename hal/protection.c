@@ -379,3 +379,39 @@ void driver_unbind(const struct machine *state) {
     driver_dma_stop(state);
     device_window(state, false);
 }
+
+[[noreturn]] void raw_enter(uintptr_t entry, uintptr_t stack_top);
+
+[[noreturn]] void raw_handoff(const struct machine *state, uintptr_t page, uintptr_t entry) {
+    if ((page & (PAGE - 1)) || entry - page >= PAGE) stop("GO entry");
+    quiesce_console();
+    struct registers r;
+    read_registers(&r);
+    // One CPU, no global translations (PGE) or tagged contexts (PCIDE).
+    // The process window and driver aperture must already be detached.
+    if (!user_ready(state) || (r.cr4 & ((1 << 7) | (1 << 17)))
+        || pages[1] || pages[3] || pages[5] || directory[1]) stop("GO protection");
+    device_window(state, true);
+    quiesce_devices(state);
+    device_window(state, false);
+
+    // map() creates only supervisor identity mappings. Walk the existing
+    // path without allocating. Only accessed/dirty bits may have changed.
+    uint64_t *table = tables[0];
+    for (int shift = 39; shift >= 21; shift -= 9) {
+        uint64_t link = table[(page >> shift) & 511];
+        if ((link & (NX | USER | 0x80 | PRESENT)) != PRESENT) stop("GO page table");
+        table = (uint64_t *)(link & ~(uint64_t)(PAGE - 1));
+    }
+    volatile uint64_t *leaf = table + ((page >> 12) & 511);
+    if ((*leaf & ~0x60ULL) != (page | NX | WRITE | PRESENT)) stop("GO scratch");
+
+    // First publish read-only, still NX. Reload CR3 to retire every
+    // cached writable translation before granting execute permission.
+    // Flush again so the first fetch sees the new leaf.
+    *leaf = page | NX | PRESENT;
+    switch_root(state->cr3);
+    *leaf = page | PRESENT;
+    switch_root(state->cr3);
+    raw_enter(entry, (uintptr_t)(bootstrap.data + STACK_BYTES));
+}

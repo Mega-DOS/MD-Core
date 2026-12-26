@@ -126,6 +126,9 @@ struct process_result process_driver(const struct machine *s, enum nvme_operatio
 bool process_snapshot(const struct machine *s, struct process_result *out) {
     (void)s; (void)out; return false;
 }
+[[noreturn]] void raw_handoff(const struct machine *s, uintptr_t page, uintptr_t entry) {
+    (void)s; (void)page; (void)entry; abort();
+}
 bool process_abort(void) { abort(); }
 struct process_result process_continue(const struct machine *s) { (void)s; abort(); }
 struct process_result process_run(const struct machine *s, const uint8_t *code,

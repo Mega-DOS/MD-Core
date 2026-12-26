@@ -8,7 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 import unittest
 
-from build import bounds, calls
+from build import ROOT, bounds, calls, check_handoff
 
 
 class StackChecks(unittest.TestCase):
@@ -31,6 +31,13 @@ class StackChecks(unittest.TestCase):
         graph = calls("a: # @a\n\tcallq\tmissing", False)
         with self.assertRaisesRegex(ValueError, "missing"):
             bounds(graph, {"a": 32})
+
+    def test_handoff_has_one_terminal_jump(self):
+        source = (ROOT / "hal/handoff.S").read_text()
+        check_handoff(source)
+        for edit in ("call *%rcx", "jmp *%rdx", "push %rax\n    jmp *%rcx", ".byte 0xc3"):
+            with self.assertRaisesRegex(ValueError, "raw handoff"):
+                check_handoff(source.replace("jmp *%rcx", edit))
 
     def test_unknown_target(self):
         for code in ("\tcallq\t*%rax", "\tjmp\t*%rdx", "\tjmp\ttail"):

@@ -118,6 +118,7 @@ class Window:
         self.pending = bytearray()
         self.loading = False
         self.running = False
+        self.handed_off = False
         self.tail = b""
         self.refresh = True
         self.retry = None
@@ -125,6 +126,9 @@ class Window:
     def command(self, line):
         if line == ":quit":
             self.view.closed = True
+            return
+        if self.handed_off:
+            print("GO submitted. Type :quit to end QEMU.", flush=True)
             return
         if self.running and line != ":break":
             print("Program running. Type :break or :quit", flush=True)
@@ -152,6 +156,11 @@ class Window:
             return
         else:
             reply = self.port.operator(line)
+            if reply is None:
+                # update() continues to copy unsolicited COM1 bytes.
+                self.handed_off = True
+                self.refresh = True
+                return
         self.show(reply)
 
     def show(self, reply):

@@ -32,6 +32,7 @@ Commands and flat buffer names use case-insensitive ASCII. Addresses and memory 
 | `PEEK SOURCE 1` | Read one produced byte by hexadecimal offset. |
 | `EXAM SOURCE 0` | Display up to 64 produced bytes in hex and ASCII from the specified offset. |
 | `place SOURCE [address]` | Copy a complete nonempty source into physical scratch at the base or a hexadecimal origin. Report inclusive bounds and decimal byte count. |
+| `go address` | [Surrender the guest](README.md#give-up-the-machine). End with a single CR. Successful transfer produces no monitor reply or prompt. Treat all later bytes as raw output. |
 | `EXAM address` | Display up to 64 bytes in the physical scratch range from `STATUS`. |
 | `LOAD SOURCE` | Host sends one artifact into an empty reserved buffer. Publish only after verification. |
 | `SAVE OBJECT` | Monitor sends exactly the recorded bytes of a complete artifact. Reject empty, in-use or incomplete buffers. |

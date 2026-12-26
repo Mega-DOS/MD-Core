@@ -42,6 +42,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `SAVE name [FRAMES]` | Export exactly the produced bytes of a complete buffer. |
 | `DUMP name [FRAMES]` | Extract incomplete bytes for diagnosis. The buffer remains incomplete. |
 | `place name [address]` | [Copy the complete buffer to scratch](#place-bytes-in-scratch) and report its physical range. |
+| `go address` | [Give up the machine](#give-up-the-machine) at a hexadecimal entry in physical scratch. Enter ends every recovery guarantee. |
 | `PEEK name offset` | Read one byte at a hexadecimal offset from the start of the buffer. |
 | `EXAM name offset` | [Show up to 64 bytes](#examine-memory) from a hexadecimal buffer offset. |
 | `EXAM address` | Show up to 64 bytes starting at a physical address in the scratch range printed by `STATUS`. |
@@ -208,6 +209,41 @@ The [two-console check](../tools/check_billy.py) in `make billy` starts
 typing `ex` over COM1, submits the patch from the keyboard, then finishes
 `am 36e020` over COM1. Both consoles show the new byte. Compare
 `.build/patch-keyboard.png` and `.build/patch-serial.png`.
+
+## Give up the machine
+
+**Use only the disposable developer guest.** From MD-Core run `make run`.
+The moment you submit a recognized `go`, even with a bad address, you
+give up the monitor. There is no confirmation. Expect to lose the prompt,
+BREAK, all buffers and any parked program. The destination runs with
+kernel privileges. For a protected program, use [`run`](#run-an-uploaded-program).
+
+Enter `status` first. For a scratch base of `36E000`, try this exact
+sequence. Otherwise substitute your base plus the same hex offsets.
+The first halt catches an accidental start at the base.
+
+```text
+poke 36e000 f4
+poke 36e041 66
+poke 36e042 ba
+poke 36e043 f8
+poke 36e044 03
+poke 36e045 b0
+poke 36e046 21
+poke 36e047 ee
+poke 36e048 f4
+go 36e041
+```
+
+The first four bytes load COM1's data port `03F8` into DX. `B0 21` puts
+the ASCII exclamation mark in AL. `EE` sends it to that port. `F4` halts
+with maskable interrupts disabled. Look for exactly `!` on COM1, with
+no newline or prompt. The [Q35 test](../tools/check_billy.py) also checks
+the halted instruction pointer at `36E049`.
+
+Type the host command `:quit` or interrupt the runner, then run
+`make run` again to start from a fresh disk snapshot. A preparation
+failure can end QEMU on its own. See the [machine state at entry](../hal/docs/README.md#what-go-leaves-running).
 
 ## Examine memory
 

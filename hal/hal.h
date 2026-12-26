@@ -61,6 +61,8 @@ enum { VGA_BYTES = 16 * 1024 * 1024 };
 size_t video_span(const struct video_mode *mode, const struct machine *state);
 void protect_image(const struct handoff *boot, struct machine *state);
 void route_console(bool have_screen);
+// Armed Stage 0 monitor only. The trusted page and operator address are distinct.
+[[noreturn]] void raw_handoff(const struct machine *state, uintptr_t page, uintptr_t entry);
 
 // REGS samples the running monitor. There is no interrupted user process.
 struct registers {

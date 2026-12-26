@@ -64,6 +64,42 @@ translations and install the new root in register CR3. The next instruction,
 current stack, tables and fault handlers must all remain reachable.
 `make test` reads CR3 and walks these tables independently from the host.
 
+## What go leaves running
+
+At the [armed developer prompt](../../monitor/README.md#give-up-the-machine),
+`go` accepts one hexadecimal address inside the physical scratch page.
+The monitor discards a parked process without resuming it. The HAL checks
+the entry against the actual array, independently of any earlier placement.
+
+1. [Quiesce the console](../serial.c). Keep IF clear, mask the keyboard
+   and COM1 routes, and mask and stop the local APIC timer. Disable UART
+   interrupts, clear queued receive bytes and wait for the transmitter to
+   empty. COM1 remains at 115200 8N1 with FIFOs enabled. NMI and processor
+   exceptions can still take the emergency path.
+2. [Retire devices](../q35.c). Between driver calls no device may own the
+   bus. Check all functions on the pinned board, verify the NVMe binding,
+   disable the controller, clear its queue addresses and repeat the
+   [VT-d revocation and drain](../vtd.c). Translation stays on with an
+   empty root. Remove the temporary MMIO mappings. A failed check takes
+   [STOP](../serial.c), which attempts a diagnostic and resets Q35.
+3. [Seal scratch](../protection.c). The single CPU uses the kernel CR3
+   with no global or tagged translations. Only the identity mapping names
+   this page. The process window is disconnected. Clear write permission
+   while NX is still set and reload CR3 to flush old writable translations.
+   Then clear NX and reload again. The page is supervisor RX. Other data
+   stays NX. The jump stub, descriptor tables and guarded stacks remain
+   mapped throughout.
+4. [Jump](../handoff.S). The CPU remains in x86-64 long mode at CPL 0
+   with paging, WP and NX enabled, IF and DF clear. RSP points just past
+   the 16 KiB bootstrap stack, ready for a downward push. The jump creates
+   no return address. There is no register argument contract, service
+   interface or guarantee of recovery once the operator takes control.
+
+The [build check](../../tools/build.py) includes the entire path from
+`enter` and separately reports `raw_handoff` with its return-address
+slot. It accepts only the exact four-instruction stub. The stack bound
+ends at the jump, as specified in [C6](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/06-base-languages.md#c6--recursion-and-assembly).
+
 ## Which video pages are safe?
 
 The firmware record claims that a display starts at a physical address.

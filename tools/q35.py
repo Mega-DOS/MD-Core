@@ -224,6 +224,11 @@ class Console:
             return self.send_break()
         if len(line) > 79 or any(not " " <= c <= "~" for c in line):
             return b"Host expects up to 79 printable ASCII characters\r\n*"
+        if line.upper().split()[:1] == ["GO"]:
+            # A single CR ends monitor input. The next byte on COM1
+            # belongs to the destination or to the emergency STOP path.
+            self.write(line.encode("ascii") + b"\r")
+            return None
         # A running program has no prompt yet. Let both operator UIs
         # accept a physical BREAK while a spin owns the guest CPU.
         if line.upper().split()[:1] in (["RUN"], ["CONT"]):
@@ -308,6 +313,18 @@ def interactive(port, greeting, display=False):
             if line == ":quit":
                 break
             reply = port.operator(line)
+            if reply is None:
+                print("GO submitted. Type :quit to end QEMU.", file=sys.stderr, flush=True)
+                while True:
+                    readers = select.select([port.reader, sys.stdin], [], [])[0]
+                    if port.reader in readers:
+                        data = port.read()
+                        if not data:
+                            return
+                        sys.stdout.buffer.write(data)
+                        sys.stdout.buffer.flush()
+                    if sys.stdin in readers and input() == ":quit":
+                        return
             if reply == RUNNING:
                 show(reply)
                 print("Type :break to suspend the program")

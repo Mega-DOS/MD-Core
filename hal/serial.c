@@ -188,3 +188,30 @@ void route_console(bool have_screen) {
     // Enable received data (bit 0) and line status (bit 2, including BREAK).
     out8(IER, 5);
 }
+
+void quiesce_console(void) {
+    // No more interrupt windows. Mask the two monitor routes, cancel
+    // any slice timer and leave the legacy PICs masked as at startup.
+    __asm__ volatile("cli" ::: "memory");
+    volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
+    volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
+    const unsigned masked = 1 << 16;
+    local[0x320/4] = masked;
+    local[0x380/4] = 0;
+    if (!(local[0x320/4] & masked) || local[0x380/4]) stop("GO timer");
+    for (unsigned line = 1; line <= 4; line += 3) {
+        *io = 0x10 + 2 * line;
+        io[4] = masked;
+        if (!(io[4] & masked)) stop("GO IRQ");
+    }
+
+    // LCR still selects the data registers. Disable UART interrupts,
+    // discard queued input and wait for both FIFO and shift register
+    // empty (TEMT, bit 6). Leave the port ready for polled output.
+    out8(IER, 0);
+    if (in8(IER) || in8(LCR) != 3) stop("GO UART");
+    out8(IIR, 3);
+    for (unsigned i = 0; i < 1000000; ++i)
+        if (status() & 0x40) return;
+    stop("GO transmitter");
+}

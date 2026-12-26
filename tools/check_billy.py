@@ -7,10 +7,12 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 import re
+import select
 
 from artifacts import upload
 from check_buffers import examination, ram
-from check_guest import banner, check_status, require
+from check_driver_dma import check_driver_dma
+from check_guest import banner, check_status, inspect, require
 from check_screen import compare
 from keyboard import type_keys
 from check_streams import check_bytes, command
@@ -147,8 +149,86 @@ def check_patch(port, directory):
     print(f"PATCH  {target:X} 41 -> C1 -> 41 -> 80 after drop, both consoles and page limits")
 
 
+def raw_fixture(port):
+    banner(port)
+    status = port.line(b"status").decode()
+    lo, hi = (int(v, 16) for v in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
+    image = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
+    pages = int(re.search(r"image (\d+)  retained", status)[1])
+    require(hi - lo == 4095, "Expected a single scratch page")
+    return image, pages, lo
+
+
+def surrender(port, fixture, entry, code, marker, video_bytes=None):
+    image, pages, lo = fixture
+    rights = inspect(port, image, pages, lo, video_bytes)
+    require(not port.buffer and ram(port, entry, len(code)) == code, "Wrong entry bytes")
+    require(port.operator(f"go {entry:x}") is None, "Host waited for a prompt")
+    # Never search for a substring or count a prompt, reset or hang as a pass.
+    actual = port.take(len(marker))
+    require(actual == marker, f"Wrong COM1 output {actual!r}")
+    regs = port.hmp("info registers")
+    rip = int(re.search(r"RIP=([0-9a-f]+)", regs)[1], 16)
+    flags = int(re.search(r"RFL=([0-9a-f]+)", regs)[1], 16)
+    rsp = int(re.search(r"RSP=([0-9a-f]+)", regs)[1], 16)
+    require("HLT=1" in regs and rip == entry + len(code) and not (flags & 0x600 or rsp % 4096),
+            f"Unexpected stop after GO: {regs[:850]}")
+    require(port.hmp("i /b 0x3f9").strip().endswith("= 0x00")
+            and port.hmp("i /b 0x3fb").strip().endswith("= 0x03"), "COM1 not ready")
+    check_driver_dma(port)
+    after = inspect(port, image, pages, lo, video_bytes, handoff=True)
+    require(after == (rights[0] - {lo}, rights[1] | {lo}), "GO changed another mapping")
+    require(not port.buffer and not select.select([port.reader], [], [], 0.05)[0],
+            "Unexpected trailing COM1 data or guest exit")
+    print(f"GO     {entry:X}  {code.hex(' ')}  COM1 {actual!r}  halted at RIP {rip:X}")
+    return actual
+
+
+def check_go(port, *, suspended=False):
+    fixture = raw_fixture(port)
+    lo = fixture[2]
+    # HLT at the base catches a jump that ignores the chosen offset.
+    command(port, f"poke {lo:x} f4", f"Physical {lo:X}  F4")
+    entry = lo + 0x41
+    code = bytes.fromhex("66 ba f8 03 b0 21 ee f4")
+    for i, byte in enumerate(code):
+        command(port, f"poke {entry+i:x} {byte:02x}", f"Physical {entry+i:X}  {byte:02X}")
+    if suspended:
+        from program import SPIN, executable
+        command(port, "test nvme", "NVMe MD0001 NS 1 blocks 135168 bytes 512  CS 33")
+        command(port, "create loop 4K")
+        upload(port, "loop", executable(SPIN))
+        port.write(b"run loop\r\n")
+        port.expect(b"Running\r\n")
+        require(port.send_break() == b"BREAK  suspended\r\n*", "No parked process")
+    surrender(port, fixture, entry, code, b"!", 1280 * 800 * 4 if suspended else None)
+
+
+def check_bad_go(port, line, reason="entry"):
+    _, _, lo = raw_fixture(port)
+    line = line.format(lo=lo, end=lo+4096)
+    if reason == "UART":
+        # Force a readback failure in this disposable guest only. The
+        # pinned UART must still be configured for eight data bits.
+        port.hmp("o /b 0x3fb 0x02")
+    require(port.operator(line) is None, "Host recovered an invalid GO")
+    port.expect(f"\r\nSTOP  GO {reason}\r\n".encode())
+    require(port.proc.wait(timeout=5) == 0 and not port.buffer and not port.read(),
+            "Invalid GO returned to monitor")
+    print(f"STOP   {line!r} reset the guest ({reason})")
+
+
 def check_billy(base, vga, guest, directory):
     with guest(*base, extra=vga) as port:
         check_placement(port)
     with guest(*base, extra=vga) as port:
         check_patch(port, directory)
+    with guest(*base) as port:
+        check_go(port)
+    with guest(*base, extra=vga) as port:
+        check_go(port, suspended=True)
+    with guest(*base) as port:
+        check_bad_go(port, "go {lo:x}", "UART")
+    for line in ("go {end:x}", "go 10000000000000000", "go", "go {lo:x} extra words", "go 1g"):
+        with guest(*base) as port:
+            check_bad_go(port, line)

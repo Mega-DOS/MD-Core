@@ -13,6 +13,7 @@ from uuid import UUID
 HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
         "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
         "EXAM address  EXAM name offset  (hex, up to 64 bytes)  PLACE name [address]\r\n"
+        "GO address  (hex, scratch, privileged, no return or BREAK)\r\n"
         "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
         "PUT name 48 31 C0  (or 4831C0, - for zero bytes)  PEEK name offset\r\n"
         "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
@@ -32,7 +33,7 @@ def physical(port, address, kind="g", count=1):
     return values
 
 
-def inspect(port, base, pages, scratch, video_bytes=None):
+def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
     require("CPL=0" in regs, "monitor must be privileged")
@@ -85,9 +86,12 @@ def inspect(port, base, pages, scratch, video_bytes=None):
             if not entry & (1 << 63):
                 executable.add(frame)
     guards = ram - mapped
-    require(len(guards) == 5 and (reg["RSP"] & ~4095) - 4 * 4096 in guards,
+    # GO hands over an empty stack. Its first PUSH will use the byte below RSP.
+    stack = reg["RSP"] - int(handoff)
+    require(len(guards) == 5 and (stack & ~4095) - 4 * 4096 in guards,
             "Missing stack guard")
-    require(tables | mmio | {scratch} <= writable and (reg["RIP"] & ~4095) in executable
+    require(scratch in (executable if handoff else writable), "Incorrect scratch permissions")
+    require(tables | mmio | {stack & ~4095} <= writable and (reg["RIP"] & ~4095) in executable
             and not writable & executable, "Incorrect mapping rights")
     print(f"QMP    ring 0, WP, NX, {len(tables)} tables, {len(guards)} guards, no W+X")
 
@@ -100,6 +104,7 @@ def inspect(port, base, pages, scratch, video_bytes=None):
     cc, _, csts = physical(port, nvme + 0x14, "w", 3)
     require(not (command & 4 or cc & 1 or csts & 3), "Controller still active")
     print(f"QMP    NVMe CC={cc:X} CSTS={csts:X} PCI command={command:X}, bus mastering off")
+    return writable, executable
 
 
 def check_status(port, ready, status, video_bytes=None):

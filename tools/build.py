@@ -37,7 +37,7 @@ ASM = {
     "firmware_locate": (0, set()), "firmware_read": (0, set()),
     "firmware_exit": (0, set()), "firmware_map": (0, set()),
     "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
-    "user_enter": (64, set()),
+    "user_enter": (64, set()), "raw_enter": (0, set()),
     "enter": (32, {"kernel_entry"}), "load_descriptors": (16, set()),
     "irq_entry": (7 * 8 + 32, {"console_interrupt"}),
     "fault_entry": (15 + 32, {"stop"}), "spurious_entry": (0, set()),
@@ -81,6 +81,15 @@ def check_switch(path):
         raise ValueError("Unchecked ring transition or interrupt stack usage")
 
 
+def check_handoff(source):
+    # Exactly one terminal jump after discarding the monitor stack.
+    # Include directives so extra machine bytes cannot hide in a .byte.
+    lines = (line.partition("//")[0].strip() for line in source.splitlines())
+    if [s for s in lines if s] != [".text", ".globl raw_enter", "raw_enter:",
+                                   "cli", "cld", "mov %rdx, %rsp", "jmp *%rcx"]:
+        raise ValueError("Unexpected raw handoff")
+
+
 def check_assembly(sources):
     """Only these straight-line x64 stubs may supply manual frame data."""
     seen = {}
@@ -92,6 +101,10 @@ def check_assembly(sources):
                 "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
                 "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
     for path in sources:
+        if path.name == "handoff.S":
+            check_handoff(path.read_text())
+            seen["raw_enter"] = ASM["raw_enter"]
+            continue
         if path.name == "switch.S":
             check_switch(path)
             seen["user_enter"] = ASM["user_enter"]
@@ -276,6 +289,7 @@ def compile_image(work):
     sizes = bounds(final, frames)
     irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
     for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, STACK),
+                                 ("raw_handoff", 8, STACK),
                                  ("irq_entry", 55, STACK), ("fault_entry", 48, STACK)):
         check_budget(sizes, entry, extra, budget)
 
