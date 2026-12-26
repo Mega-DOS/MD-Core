@@ -8,6 +8,7 @@
 #include "user.h"
 #include "dma.h"
 #include "board.h"
+#include "x86_64/window.h"
 
 // The CPU expects a two-byte limit followed immediately by an eight-byte
 // address. Suppress the padding a C compiler normally inserts between them.
@@ -322,40 +323,34 @@ void user_unmap(void) {
     pages[1] = pages[3] = pages[5] = 0;
 }
 
-// The timer, driver and kernel can all need their own view of a device.
-// Create the supervisor view only during the active driver lifetime.
-// Q35 puts BAR0 in its own 1 GiB window. VT-d fits beside the I/O APIC.
-alignas(PAGE) static uint64_t bar_dir[512], bar_pt[512], driver_pt[512];
+// The kernel needs the controller and remapper for setup and retirement.
+// Keep both identity views temporary, with a separate ring 3 alias only
+// for the controller registers and doorbells validated by the board.
+static struct device_window devices;
+alignas(PAGE) static uint64_t driver_pt[512];
+static_assert(WINDOW_PAGE == PAGE && WINDOW_REGISTER_PAGES == NVME_REGISTER_PAGES);
 
-static void device_window(const struct machine *state, bool open) {
-    uintptr_t base = state->nvme_bar;
-    if (base != NVME_BAR) stop("driver BAR placement");
-    uint64_t *pdpt = (uint64_t *)(tables[0][0] & ~4095ULL);
-    uint64_t *io = (uint64_t *)(pdpt[VTD_BASE >> 30] & ~4095ULL);
-    uint64_t *pt = (uint64_t *)(io[VTD_BASE >> 21 & 511] & ~4095ULL);
-    uint64_t *vtd = pt + ((VTD_BASE >> 12) & 511);
-    if (open) {
-        if (*vtd || pdpt[base >> 30]) stop("driver mapping conflict");
-        bar_dir[0] = (uintptr_t)bar_pt | PRESENT | WRITE;
-        for (unsigned i = 0; i < NVME_REGISTER_PAGES; ++i)
-            bar_pt[i] = (base + i * PAGE) | PRESENT | WRITE | DEVICE | NX;
-        pdpt[base >> 30] = (uintptr_t)bar_dir | PRESENT | WRITE;
-        *vtd = VTD_BASE | PRESENT | WRITE | DEVICE | NX;
-    } else {
-        *vtd = 0;
-        pdpt[base >> 30] = 0;
-    }
+static void open_device_window(const struct machine *state) {
+    if (state->nvme_bar < RAM_BYTES || VTD_BASE < RAM_BYTES
+        || !device_window_open(&devices, tables[0], state->nvme_bar, VTD_BASE))
+        stop("driver mapping conflict");
+    switch_root(state->cr3);
+}
+
+static void close_device_window(const struct machine *state) {
+    device_window_close(&devices);
     switch_root(state->cr3);
 }
 
 void driver_bind(const struct machine *state, uintptr_t report, bool io) {
     uintptr_t frames[5];
-    device_window(state, true);
+    open_device_window(state);
     driver_dma_start(state, frames, io);
-    // The first two BAR pages expose registers and doorbells. The next
-    // physical pages contain MSI-X state and have no user mapping.
+    // Slots zero and one alias the first two BAR pages at the driver's
+    // fixed virtual addresses. The board has excluded all MSI-X pages.
     static_assert(NVME_REGISTER_PAGES == 2); // The driver expects queues at slot 2.
-    for (unsigned i = 0; i < NVME_REGISTER_PAGES; ++i) driver_pt[i] = bar_pt[i] | USER;
+    for (unsigned i = 0; i < NVME_REGISTER_PAGES; ++i)
+        driver_pt[i] = (state->nvme_bar + i * PAGE) | USER | PRESENT | WRITE | DEVICE | NX;
     for (unsigned i = 0; i < 5; ++i) {
         // A missing frame denotes a hole in both address spaces.
         if (!frames[i]) continue;
@@ -373,7 +368,7 @@ void driver_unbind(const struct machine *state) {
     directory[1] = 0;
     for (unsigned i = 0; i < 8; ++i) driver_pt[i] = 0;
     driver_dma_stop(state);
-    device_window(state, false);
+    close_device_window(state);
 }
 
 [[noreturn]] void raw_enter(uintptr_t entry, uintptr_t stack_top);
@@ -387,9 +382,9 @@ void driver_unbind(const struct machine *state) {
     // The process window and driver aperture must already be detached.
     if (!user_ready(state) || (r.cr4 & ((1 << 7) | (1 << 17)))
         || pages[1] || pages[3] || pages[5] || directory[1]) stop("GO protection");
-    device_window(state, true);
+    open_device_window(state);
     quiesce_devices(state);
-    device_window(state, false);
+    close_device_window(state);
 
     // map() creates only supervisor identity mappings. Walk the existing
     // path without allocating. Only accessed/dirty bits may have changed.

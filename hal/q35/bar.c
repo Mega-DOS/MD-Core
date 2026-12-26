@@ -1,0 +1,39 @@
+// hal/q35/bar.c  |  Validate the complete hardware-decoded NVMe aperture.
+//
+// The board supplies both halves of BAR0 and its sizing readback with
+// decoding disabled. See ../docs/driver-dma.md before using this range.
+//
+// Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
+#include "bar.h"
+#include "board.h"
+
+bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struct span *bar) {
+    uint64_t base = raw & ~15ULL, bytes = -(mask & ~15ULL);
+    // Type 10b means a 64-bit BAR. I/O and prefetchable apertures
+    // cannot supply these device registers. A contiguous high mask
+    // yields a power-of-two length, including any private MSI-X pages.
+    if ((raw & 15) != 4 || (mask & 15) != 4 || bytes < 2 * PAGE
+        || (bytes & (bytes - 1)) || (base & (bytes - 1))
+        || limits->address_bits < 32 || limits->address_bits > 52) return false;
+    // The temporary supervisor and user roots share only the first
+    // 512 GiB of mappings. A narrower physical bus takes precedence.
+    unsigned bits = limits->address_bits < 39 ? limits->address_bits : 39;
+    uint64_t end = 1ULL << bits;
+    if (base >= end || bytes > end - base) return false;
+    // Keep the whole decoder clear of RAM, the process aperture,
+    // interrupt controllers through pflash and every active peer BAR.
+    if (base < RAM_BYTES || (base < (2ULL << 30) && base + bytes > (1ULL << 30))
+        || (base < (1ULL << 32) && base + bytes > IO_APIC)
+        || !outside_ecam(limits->ecam, base, bytes)) return false;
+    if (limits->video.bytes && base < limits->video.base + limits->video.bytes
+        && limits->video.base < base + bytes) return false;
+    // VGA BAR2 and the empty SATA controller each occupy a single
+    // aligned page. Reject malformed peer ranges before comparing them.
+    uint64_t peers[] = {limits->vga_regs, limits->ahci};
+    for (unsigned i = 0; i < 2; ++i)
+        if ((peers[i] & (PAGE - 1)) || (peers[i] >= base && peers[i] < base + bytes))
+            return false;
+    *bar = (struct span){base, bytes};
+    return true;
+}

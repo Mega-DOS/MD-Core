@@ -7,6 +7,7 @@
 
 #pragma once
 #include "console.h"
+#include "q35/msix.h"
 #include "../microkernel/memory.h"
 #include "../display/surface.h"
 
@@ -27,7 +28,8 @@ struct dma_proof {
 // root. nvme_bar is a historical register address, no longer mapped when
 // STATUS runs. The monitor reads the saved numbers without touching NVMe.
 struct machine {
-    uint64_t cr3, nvme_bar;
+    uint64_t cr3, nvme_bar, nvme_bytes, nvme_cap;
+    struct msix_layout msix;
     struct ledger memory;
     struct span ecam; // Numeric PCI configuration extent, never a live pointer.
     uint32_t tables, nvme_cc;

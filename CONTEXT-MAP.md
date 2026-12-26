@@ -26,7 +26,9 @@ one component can serve several layers.
 **Across layers.** The [host tools](tools/docs/README.md) build and test
 the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
 its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
-and the [board matches the route](hal/q35/route.h). For the screen the HAL maps the framebuffer,
+and the [board matches the route](hal/q35/route.h). The HAL owns
+[PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c)
+and [temporary CPU mappings](hal/x86_64/window.c). For the screen the HAL maps the framebuffer,
 the [shared renderer](display/docs/README.md) draws into a supplied
 surface and the [monitor](monitor/monitor.c) chooses the font and prompt.
 A future console service can reuse the renderer. Likewise, the Executive
@@ -91,6 +93,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How does an upload become a process? | [RUN and CONT](monitor/docs/operator.md#run-an-uploaded-program) · [Program image](monitor/docs/program.md) | [PE checks and staging](monitor/program.c) → [Process copy and result](microkernel/process.c) → [Live guest](tools/check_program_image.py) |
 | How does one program read another’s result? | [Copy a binary file](programs/docs/README.md) · [Raw calls](monitor/docs/program.md#counted-raw-transfers) | [Build](tools/build_programs.py) → [Entry](programs/start.S) → [copy](programs/copy.c) → [Stream grants](programs/streams.h) → [count](programs/count.c) → [COM1 and QMP checks](tools/check_streams.py) |
 | Where do a tool’s diagnostics go? | [Separate writers](monitor/docs/program.md#keeping-diagnostics-separate) | [Reserve both buffers](monitor/buffers.c) → [Grant and write](microkernel/process.c) → [Compare exports and screen](tools/docs/README.md#how-to-check-program-diagnostics) |
+| What keeps MSI-X out of a driver grant? | [BAR and interrupt checks](hal/docs/driver-dma.md#bind-before-dispatch) | [Aperture size](hal/q35/bar.c) → [MSI-X](hal/q35/msix.c) → [Supervisor mapping](hal/x86_64/window.c) → [Live checks](tools/check_driver_dma.py) |
 | How can a driver survive a failed launch? | [Driver queues](driver/docs/README.md) · [DMA binding](hal/docs/driver-dma.md) | [Private launch](microkernel/process.c) → [Ring 3 driver](driver/nvme.c) → [Reset](hal/q35.c) → [Hardware check](tools/check_driver_dma.py) |
 | Which disk did we read? | [READ 1](driver/docs/README.md#read-a-block) | [Firmware evidence](boot/loader.c) → [User I/O](driver/nvme.c) → [Match](monitor/disk.c) → [Host comparison](tools/check_storage.py) |
 | How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |

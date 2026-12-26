@@ -404,6 +404,17 @@ and requires exactly one present requester. The default slot has no
 grant after the move. Check the `PCI` lines after BREAK, native reads and
 GO. An extra NVMe function or a PCIe bridge must reset before the prompt.
 
+## Change the NVMe register placement
+
+Run `make test-windows` for synthetic [BAR masks](../../hal/tests/test_bar.c),
+[capabilities](../../hal/tests/test_msix.c) and [translation conflicts](../../hal/tests/test_window.c).
+The last PCI run in `make test` sets `opt/ovmf/X-PciMmio64Mb` to 16384
+and `nvme.msix_qsize` to 513. Check the `BAR` line against the preceding
+runs. The assigned address must move, the size must grow and the
+[QMP checks](../check_driver_dma.py) must still find just two device
+pages in the driver window. Read the [grant rules](../../hal/docs/driver-dma.md)
+before changing the supported hardware.
+
 ## How to check DMA isolation
 
 Run `make dma` from MD-Core. `make test` includes these five boots.

@@ -16,7 +16,7 @@ struct dma_pages {
 static_assert(sizeof(struct dma_pages) == 4 * PAGE);
 
 void enable_probe_master(const struct machine *state);
-uint16_t stop_nvme(const struct machine *state);
+uint16_t stop_nvme(const struct machine *state, bool mastering);
 void vtd_start(struct dma_proof *proof, const struct dma_pages *pages);
 bool vtd_clean(void);
 bool vtd_denied(struct dma_fault *fault, uintptr_t address, uint8_t requester);

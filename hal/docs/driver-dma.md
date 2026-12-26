@@ -9,11 +9,42 @@ CPU, one requester with a binding and no device translation caches.
 
 ## Bind before dispatch
 
-The kernel supplies temporary supervisor access to the VT-d register page and
-the first two pages of BAR0. [q35.c](../q35.c) checks the saved address against
-PCI configuration, requires memory decoding with mastering off and blocks INTx.
-The driver polls. MSI-X must be disabled. Its table and pending bits live at
-offsets 0x2000 and 0x3000, outside both register pages.
+How much of a controller can the driver reach? A **base address register**
+(BAR) tells the CPU where the device responds. Its address alone tells us
+neither the length nor which pages are safe to share.
+
+At takeover [q35.c](../q35.c) disables bus mastering, masks the interrupt
+pin and turns off memory decoding. Writing ones to both halves of the
+64-bit BAR0 exposes its size mask. Restore and verify both halves before
+restoring decode. The [range check](../q35/bar.c) requires a nonprefetchable,
+naturally aligned power-of-two aperture within the CPU width and the first
+512 GiB. It must miss RAM, the private process window, ECAM, chipset registers,
+the VGA windows and SATA registers. Old queues stay reserved.
+
+The [capability walk](../q35/msix.c) follows each next pointer within the
+256-byte PCI header and capability area. Unknown, overlapping, truncated
+or repeated capabilities fail. INTx must be masked and MSI and MSI-X off.
+MSI-X can direct interrupts to addresses chosen in its table. Even a few
+bytes of that table on a register page would give the driver control of
+them. Check both BAR indicators, all 16 bytes per vector and one 64-bit
+pending word per group of up to 64 vectors. Require both ranges inside
+BAR0 and wholly outside the two pages granted. They can share a private
+page but cannot overlap each other.
+
+The controller must support NVM commands, eight queue entries, 4 KiB pages
+and adjacent 32-bit doorbells. The startup probe uses four entries.
+[Both clients](../nvme_regs.h) check the same capability fields. On each
+binding and shutdown the HAL rechecks the PCI function, BAR, command,
+interrupt layout and controller capabilities before accessing the queues.
+
+The [temporary CPU mappings](../x86_64/window.c) share compatible upper
+tables with the kernel. Each grant adds two supervisor BAR pages and one
+separate remapping-unit page. A list records exactly the slots added so a
+conflict or retirement can undo them in reverse order. Seven page tables
+and ten slots cover three four-level walks sharing the first root entry.
+The driver also sees the two register frames at `40200000` and `40201000`
+in hex. The [user layout](../../driver/docs/README.md) stays fixed while
+the physical addresses can move. No mapping includes the MSI-X pages.
 
 [vtd.c](../vtd.c) checks for an active unit, empty root and clear fault state.
 It clears five reserved image pages, each 4 KiB. Only READ receives all

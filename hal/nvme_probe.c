@@ -115,7 +115,7 @@ void prove_dma(struct machine *state) {
     // Even a timeout must take the controller offline before reporting
     // failure. A failed stop itself resets the machine. Never free a page
     // based on the passage of time.
-    state->pci_after = stop_nvme(state);
+    state->pci_after = stop_nvme(state, true);
     if (error) stop(error);
     vtd_retire(&pages, state->dma.requester);
     if (!intact(pages.answer, 0x5a) || !intact(pages.guard, 0xa5)) stop("DMA late write");

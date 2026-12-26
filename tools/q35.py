@@ -471,10 +471,19 @@ def check_moved(base):
                     f"Expected refusal of {extra}, got {output[-160:]!r}")
             print(f"STOP   unsupported PCI device with {extra}")
 
-    for slot, screen in ((3, 2), (1, 4), (3, 4)):
+    # On the last launch OVMF receives a different 64-bit allocation
+    # budget and QEMU needs enough private MSI-X state for 513 vectors.
+    # Confirm both changes independently before counting the launch.
+    from check_guest import region_range
+    from check_driver_dma import msix_pages
+    for slot, screen in ((3, 2), (1, 4), (3, 4), (1, 2)):
         name = f"moved-{slot}-{screen}"
         trace = BUILD / f"{name}.trace"
         options = ["-device", f"VGA,bus=pcie.0,addr={screen:#x},vgamem_mb=16", "-D", str(trace)]
+        alternate = (slot, screen) == (1, 2)
+        if alternate:
+            options.extend(["-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=16384",
+                            "-global", "nvme.msix_qsize=513"])
         for event in EVENTS:
             options.extend(["-trace", event])
         with guest(*base, nvme_slot=slot, extra=options) as port:
@@ -485,6 +494,14 @@ def check_moved(base):
             require(sid == slot << 3 and pci_function(port, "VGA").requester == screen << 3,
                     "QEMU did not place the expected PCI endpoints")
             check_status(port, ready, status, video)
+            aperture = region_range(port, "nvme-bar0")
+            if not alternate:
+                ordinary = aperture
+            else:
+                _, _, private = msix_pages(port, pci_function(port, "NVMe").configuration, *aperture)
+                require(aperture[0] != ordinary[0] and aperture[1] > ordinary[1] and len(private) > 2,
+                        "Expected an alternate NVMe BAR and larger MSI-X allocation")
+                print(f"BAR    alternate {aperture[0]:X} size {aperture[1]:X} private {len(private)}")
             compare(port, BUILD / f"{name}.png", ready + "STATUS\r\n" + status)
             answer = check_memory(port, status)
             # Capture just the native probe before any driver commands.

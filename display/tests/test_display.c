@@ -17,7 +17,7 @@
 
 static void modes(void) {
     struct machine board = {.ecam = {0xe0000000, 0x10000000},
-                            .video_bar = 0x80000000, .nvme_bar = 0x800000000};
+                            .video_bar = 0x80000000, .nvme_bar = 0x800000000, .nvme_bytes = 4 * PAGE};
     // Three rows of 14 visible pixels. The first two include two extra
     // pixels each. The final visible pixel ends at byte 184, exclusively.
     const struct video_mode good = {
@@ -75,6 +75,9 @@ static void modes(void) {
     assert(!video_span(&v, &board));
     board.nvme_bar = v.base - 4 * PAGE;
     assert(video_span(&v, &board) == 1920000);
+    board.nvme_bytes = 8 * PAGE;
+    assert(!video_span(&v, &board));
+    board.nvme_bytes = 4 * PAGE;
     board.nvme_bar = 0x800000000;
     v.base = board.video_bar = 0xbf000000;
     assert(!video_span(&v, &board));

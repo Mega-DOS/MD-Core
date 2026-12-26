@@ -11,8 +11,9 @@
 #include "cpu.h"
 #include "q35/discovery.h"
 #include "q35/route.h"
+#include "q35/bar.h"
 
-enum { COMMAND = 4, MEMORY = 2 };
+enum { COMMAND = 4, MEMORY = 2, DISABLE_INTX = 1 << 10 };
 
 static void select_register(uint32_t function, unsigned offset) {
     // PCI configuration uses two ports. Write the selector to CF8 and read
@@ -69,39 +70,79 @@ static uint16_t block_master(uint32_t function) {
     return actual;
 }
 
-// The probe polls for completions. Mask the PCI interrupt pin (bit 10)
-// and require MSI-X disabled in the pinned controller's capability at
-// 0x40. A controller with a different layout needs its own checks.
+static void check_driver_binding(const struct machine *state, bool mastering);
+
 void enable_probe_master(const struct machine *state) {
+    // PCI memory decoding and polling must still match the measured
+    // aperture after publishing the VT-d tables and before starting DMA.
+    check_driver_binding(state, false);
     unsigned fn = state->dma.requester;
-    uint32_t msix = config(fn, 0x40);
-    if ((config(fn, 0x34) & 255) != 0x40 || (msix & 0x800000ff) != 0x11)
-        stop("NVMe interrupt mode");
-    uint16_t command = config(fn, COMMAND) | (1 << 10) | BUS_MASTER;
+    uint16_t command = config(fn, COMMAND) | BUS_MASTER;
     write_command(fn, command);
-    if ((uint16_t)config(fn, COMMAND) != command) stop("NVMe master enable");
+    if ((uint16_t)config(fn, COMMAND) != command) {
+        block_master(fn);
+        stop("NVMe master enable");
+    }
 }
 
-static void retire_nvme(struct machine *state) {
+static uint64_t read_bar(unsigned fn) {
+    uint64_t low = config(fn, 0x10);
+    return low | (uint64_t)config(fn, 0x14) << 32;
+}
+
+static void write_bar(unsigned fn, uint64_t value) {
+    write_bar0(fn, (uint32_t)value);
+    select_register(fn, 0x14);
+    out32(0xcfc, (uint32_t)(value >> 32));
+}
+
+static bool interrupts(unsigned fn, uint64_t bytes, struct msix_layout *layout) {
+    uint32_t snapshot[64];
+    for (unsigned i = 0; i < 64; ++i) snapshot[i] = config(fn, i * 4);
+    return q35_msix(snapshot, bytes, layout);
+}
+
+static void retire_nvme(struct machine *state, struct span video) {
     unsigned fn = state->dma.requester;
-    // A base address register (BAR) locates the controller's registers.
-    // Strip the four attribute bits. A 64-bit BAR uses the next 32-bit register
-    // for the high half of the address.
-    uint32_t bar = config(fn, 0x10);
-    uint64_t base = bar & ~15u;
-    if ((bar & 7) == 4) base |= (uint64_t)config(fn, 0x14) << 32;
-    else if (bar & 7) stop("NVMe BAR type");
-    state->nvme_bar = base;
-    if (!(state->pci_before & MEMORY) || base < RAM_BYTES || (base & (PAGE - 1))
-        || base >= (1ULL << 46)
-        // Two register pages and two MSI-X pages on this QEMU model.
-        || !outside_ecam(state->ecam, base, 4 * PAGE)) stop("NVMe BAR");
-    state->nvme_cc = *(volatile uint32_t *)(base + CC);
+    uint16_t command = config(fn, COMMAND);
+    uint64_t raw = read_bar(fn);
+    if (!(command & MEMORY) || (command & BUS_MASTER) || (raw & 15) != 4
+        || (config(fn, 0x30) & 1)) stop("NVMe BAR type");
+    // BAR0 is 64 bits on the supported controller. Keep PCI bus mastering
+    // off. Disable memory decode and mask the interrupt pin before sizing
+    // either half. Firmware queues and all inherited RAM remain reserved.
+    command |= DISABLE_INTX;
+    write_command(fn, command & ~MEMORY);
+    if ((uint16_t)config(fn, COMMAND) != (command & ~MEMORY)) stop("NVMe decode");
+    write_bar(fn, UINT64_MAX);
+    uint64_t mask = read_bar(fn);
+    write_bar(fn, raw);
+    if (read_bar(fn) != raw) stop("NVMe BAR restore");
+
+    // The only other memory decoders on this topology are standard
+    // VGA BAR0 and BAR2, and the on-board AHCI function's BAR5.
+    struct bar_limits limits = {.address_bits = cpu_physical_bits(), .ecam = state->ecam,
+                                .video = video};
+    if (state->video_requester && (config(state->video_requester, COMMAND) & MEMORY))
+        limits.vga_regs = config(state->video_requester, 0x18);
+    if (config(0xfa, 0) == 0x29228086 && (config(0xfa, COMMAND) & MEMORY))
+        limits.ahci = config(0xfa, 0x24);
+    struct span bar;
+    if (!q35_bar(raw, mask, &limits, &bar)) stop("NVMe BAR");
+    if (!interrupts(fn, bar.bytes, &state->msix)) stop("NVMe interrupt mode");
+    state->nvme_bar = bar.base;
+    state->nvme_bytes = bar.bytes;
+    write_command(fn, command);
+    if ((uint16_t)config(fn, COMMAND) != command) stop("NVMe decode restore");
+    state->nvme_cap = *(volatile uint64_t *)(bar.base + CAP);
+    if (!nvme_queue_supported(state->nvme_cap, 8)) stop("NVMe capabilities");
+    state->nvme_cc = *(volatile uint32_t *)(bar.base + CC);
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
-    state->pci_after = stop_nvme(state);
+    state->pci_after = stop_nvme(state, false);
 }
 
-uint16_t stop_nvme(const struct machine *state) {
+uint16_t stop_nvme(const struct machine *state, bool mastering) {
+    check_driver_binding(state, mastering);
     unsigned fn = state->dma.requester;
     uintptr_t base = state->nvme_bar;
     // The caller has mapped the controller. In the pinned QEMU model CC.EN 1->0
@@ -130,12 +171,13 @@ static bool separate_register_page(uint32_t bar, uint32_t framebuffer) {
     return bar && !(bar & (PAGE - 1)) && (bar & ~(VGA_BYTES - 1u)) != framebuffer;
 }
 
-static uint32_t display_bar(uint32_t fn) {
+static uint32_t display_bar(uint32_t fn, struct span *decoded) {
     // CPU writes to video memory need memory decoding, never bus mastering.
     // BAR0 on QEMU standard VGA is a 32-bit prefetchable memory BAR (8).
     uint16_t command = block_master(fn);
     uint32_t bar = config(fn, 0x10);
-    if (!(command & MEMORY) || (bar & 15) != 8) return 0;
+    if (!(command & MEMORY)) return 0;
+    if ((bar & 15) != 8 || (config(fn, 0x30) & 1)) stop("VGA decoder");
 
     // Size the BAR while its decoder is OFF. PCI leaves the low address
     // bits hardwired to zero. Writing all ones reveals which bits stick.
@@ -144,14 +186,19 @@ static uint32_t display_bar(uint32_t fn) {
     if ((uint16_t)config(fn, COMMAND) != (command & ~MEMORY)) {
         write_command(fn, command);
         block_master(fn);
-        return 0;
+        stop("VGA sizing");
     }
     write_bar0(fn, UINT32_MAX);
     uint32_t mask = config(fn, 0x10) & ~15u;
     // Restore the original base before allowing memory accesses again.
     // The expected 16 MiB window has 24 low zero bits (0xff000000).
     write_bar0(fn, bar);
-    if (config(fn, 0x10) != bar) return 0;
+    if (config(fn, 0x10) != bar) stop("VGA BAR restore");
+    // An unsupported display still owns its decode range. Keep it out of
+    // NVMe even when we decline to map a single pixel.
+    uint32_t size = -mask;
+    if (!size || (size & (size - 1)) || ((bar & ~15u) & (size - 1))) stop("VGA BAR");
+    *decoded = (struct span){bar & ~15u, size};
     write_command(fn, command);
     if (block_master(fn) != command || mask != ~(VGA_BYTES - 1u)) return 0;
     // On standard VGA, BAR2 is a 4 KiB register page. The only other
@@ -208,25 +255,26 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
     state->video_requester = vga;
-    retire_nvme(state);
-    if (vga) state->video_bar = display_bar(vga);
+    struct span video = {0};
+    if (vga) state->video_bar = display_bar(vga, &video);
+    retire_nvme(state, video);
 }
 
 static void check_driver_binding(const struct machine *state, bool mastering) {
-    // Recheck the exact binding before touching the temporary MMIO map.
-    // The pinned 64-bit BAR has a 16 KiB aperture. Only its first two
-    // pages go to the driver. Require the MSI-X table and pending bits
-    // on the other two pages with MSI-X disabled and INTx blocked.
+    // A BAR's hardware size cannot change on this non-hotplug fixture.
+    // Check its assignment, capability chain, interrupt state and decode
+    // again before touching the mapped device or giving it any authority.
     unsigned fn = state->dma.requester;
-    uint32_t low = config(fn, 0x10);
-    uintptr_t base = ((uintptr_t)config(fn, 0x14) << 32) | (low & ~15u);
+    struct msix_layout current;
+    uint16_t expected = MEMORY | DISABLE_INTX | (mastering ? BUS_MASTER : 0);
     if (!is_nvme(config(fn, 0), config(fn, 8) >> 8)
-        || (low & 7) != 4 || base != state->nvme_bar || (base & (4 * PAGE - 1))
-        || base < RAM_BYTES || base >= (1ULL << 46)
-        || (config(fn, 0x34) & 255) != 0x40 || (config(fn, 0x40) & 0x800000ff) != 0x11
-        || config(fn, 0x44) != NVME_REGISTER_PAGES * PAGE
-        || config(fn, 0x48) != (NVME_REGISTER_PAGES + 1) * PAGE
-        || (config(fn, COMMAND) & 0x406) != (0x402u | (mastering ? BUS_MASTER : 0))) {
+        || (config(fn, 0xc) & 0xff0000) || (config(fn, 0x30) & 1)
+        || (config(fn, COMMAND) & (MEMORY | DISABLE_INTX | BUS_MASTER)) != expected
+        || read_bar(fn) != (state->nvme_bar | 4)
+        || !interrupts(fn, state->nvme_bytes, &current)
+        || current.table != state->msix.table || current.pba != state->msix.pba
+        || current.vectors != state->msix.vectors || current.capability != state->msix.capability
+        || *(volatile uint64_t *)(state->nvme_bar + CAP) != state->nvme_cap) {
         block_master(fn);
         stop("NVMe driver binding");
     }
@@ -244,8 +292,8 @@ void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io)
     enable_probe_master(state);
 }
 
-static void retire_queues(const struct machine *state) {
-    stop_nvme(state);
+static void retire_queues(const struct machine *state, bool mastering) {
+    stop_nvme(state, mastering);
     check_driver_binding(state, false);
     CTRL64(ASQ) = 0;
     CTRL64(ACQ) = 0;
@@ -260,8 +308,7 @@ static void retire_queues(const struct machine *state) {
 void driver_dma_stop(const struct machine *state) {
     // The driver is off CPU. Disable even on an exception, including
     // a fault before CC.EN was set. Do not trust a completion as a fence.
-    check_driver_binding(state, true);
-    retire_queues(state);
+    retire_queues(state, true);
 }
 
 void quiesce_devices(const struct machine *state) {
@@ -281,5 +328,5 @@ void quiesce_devices(const struct machine *state) {
         stop("GO VGA binding");
     check_driver_binding(state, false);
     if (!vtd_clean()) stop("GO VT-d");
-    retire_queues(state);
+    retire_queues(state, false);
 }

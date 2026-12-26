@@ -12,6 +12,151 @@ import time
 from check_guest import pci_function, physical, region_range, nvme_requester, require
 
 
+PAGE = 4096
+PRESENT, WRITE, USER = 1, 2, 4
+DEVICE = 0x18  # PWT and PCD: uncached device registers.
+NX = 1 << 63
+
+
+def nvme_aperture(port, pci, requester):
+    """Read the assigned BAR and its QMP aperture, independent of the HAL."""
+    command, = physical(port, pci + 4, "h")
+    low, = physical(port, pci + 0x10, "w")
+    require(command & 2 and low & 1 == 0, "NVMe memory BAR is not decoded")
+    kind = low & 6
+    require(kind in (0, 4) and low & 8 == 0, "Unsupported NVMe BAR type")
+    base = low & 0xfffffff0
+    if kind == 4:
+        high, = physical(port, pci + 0x14, "w")
+        base |= high << 32
+    require(base and base % PAGE == 0, "Invalid assigned NVMe BAR address")
+
+    devices = port.execute("query-pci")
+    matches = [device for bus in devices for device in bus["devices"]
+               if device["id"]["vendor"] == 0x1b36
+               and device["id"]["device"] == 0x0010]
+    require(len(matches) == 1 and matches[0]["bus"] == 0
+            and matches[0]["slot"] << 3 | matches[0]["function"] == requester,
+            "QMP NVMe device differs from the assigned ECAM function")
+    bars = [region for region in matches[0]["regions"]
+            if region.get("bar") == 0 and region.get("type") == "memory"]
+    require(len(bars) == 1 and bars[0]["size"] >= PAGE
+            and bars[0]["size"] % PAGE == 0, "Invalid QMP NVMe BAR0 size")
+    mapped, size = region_range(port, "nvme-bar0")
+    require(mapped == base and size == bars[0]["size"],
+            "Assigned NVMe BAR0 differs from QMP aperture")
+    return base, size
+
+
+def msix_pages(port, pci, bar_base, bar_size):
+    """Boundedly walk PCI capabilities and return every MSI-X backing page."""
+    status, = physical(port, pci + 6, "h")
+    require(status & 0x10, "NVMe PCI capabilities are absent")
+    pointer, = physical(port, pci + 0x34, "b")
+    seen = set()
+    capability = None
+    while pointer:
+        pointer &= 0xfc
+        require(0x40 <= pointer <= 0xfc and pointer not in seen,
+                "Invalid or looping NVMe capability list")
+        seen.add(pointer)
+        ident, nxt = physical(port, pci + pointer, "b", 2)
+        if ident == 0x11:
+            require(capability is None, "Multiple NVMe MSI-X capabilities")
+            capability = pointer
+        pointer = nxt
+    require(capability is not None, "NVMe MSI-X capability is missing")
+    control, = physical(port, pci + capability + 2, "h")
+    table, = physical(port, pci + capability + 4, "w")
+    pba, = physical(port, pci + capability + 8, "w")
+    require(control & 0x8000 == 0, "NVMe MSI-X must remain disabled")
+    vectors = (control & 0x7ff) + 1
+    intervals = []
+    for encoded, length in ((table, vectors * 16), (pba, ((vectors + 63) // 64) * 8)):
+        bir, offset = encoded & 7, encoded & ~7
+        require(bir == 0 and length > 0 and offset + length <= bar_size,
+                "NVMe MSI-X region is outside BAR0")
+        intervals.append((bar_base + offset, bar_base + offset + length))
+    pages = set()
+    for start, end in intervals:
+        pages.update(range(start & -PAGE, (end + PAGE - 1) & -PAGE, PAGE))
+    require(pages and all(bar_base <= page and page + PAGE <= bar_base + bar_size
+                          for page in pages), "NVMe MSI-X page exceeds BAR0")
+    return capability, intervals, pages
+
+
+def leaf_entry(port, root, address):
+    """Return the x86-64 leaf PTE for one address, or None if it is unmapped."""
+    table = root & 0xffffffffff000
+    for shift in (39, 30, 21):
+        entry, = physical(port, table + 8 * ((address >> shift) & 0x1ff))
+        if not entry & PRESENT:
+            return None
+        require(not entry & 0x80, "Unexpected large page in NVMe mapping")
+        table = entry & 0xffffffffff000
+    entry, = physical(port, table + 8 * ((address >> 12) & 0x1ff))
+    return entry if entry & PRESENT else None
+
+
+def require_private_frames_unmapped(port, root, private):
+    """Walk every active CPU table and reject any alias of MSI-X backing."""
+    pending = [(root & 0xffffffffff000, 39)]
+    visited = set()
+    while pending:
+        table, shift = pending.pop()
+        if table in visited:
+            continue
+        visited.add(table)
+        for entry in physical(port, table, count=512):
+            if not entry & PRESENT:
+                continue
+            frame = entry & 0xffffffffff000
+            if shift == 12:
+                require(frame not in private,
+                        f"MSI-X backing page {frame:#x} is mapped into the guest")
+            elif entry & 0x80:
+                length = 1 << shift
+                require(not any(frame <= page < frame + length for page in private),
+                        "Large CPU mapping exposes an MSI-X backing page")
+            else:
+                pending.append((frame, shift - 9))
+
+
+def check_active_bar(port, root):
+    function = pci_function(port, "NVMe")
+    pci = function.configuration
+    base, size = nvme_aperture(port, pci, function.requester)
+    capability, intervals, private = msix_pages(port, pci, base, size)
+    user_base = 0x40200000
+    for index in range(2):
+        expected = base + index * PAGE
+        entry = leaf_entry(port, root, user_base + index * PAGE)
+        require(entry is not None and entry & 0xffffffffff000 == expected
+                and entry & (PRESENT | WRITE | USER | DEVICE) ==
+                (PRESENT | WRITE | USER | DEVICE) and entry & NX,
+                f"Driver mapping for NVMe BAR page {index} has wrong frame or rights")
+        alias = leaf_entry(port, root, expected)
+        require(alias is not None and alias & 0xffffffffff000 == expected
+                and alias & (PRESENT | WRITE | USER | DEVICE) ==
+                (PRESENT | WRITE | DEVICE) and alias & NX,
+                f"Supervisor identity alias for NVMe BAR page {index} has wrong rights")
+    require_private_frames_unmapped(port, root, private)
+    print(f"QMP    live NVMe BAR0 {base:X}+{size:X}; MSI-X cap {capability:X}, "
+          f"{len(private)} private pages; two driver pages and supervisor aliases checked")
+
+
+def check_retired_bar(port, function, base, size):
+    pci = function.configuration
+    _, _, private = msix_pages(port, pci, base, size)
+    regs = port.hmp("info registers")
+    root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
+    for address in (0x40200000, 0x40201000, base, base + PAGE):
+        require(leaf_entry(port, root, address) is None,
+                f"Retired guest retains NVMe mapping at {address:#x}")
+    require_private_frames_unmapped(port, root, private)
+    print("QMP    retired driver and BAR aliases are absent, including MSI-X pages")
+
+
 def check_admin_binding(port, *, interrupt=False):
     """Freeze the running fault fixture and walk the two hardware views."""
     sid = nvme_requester(port)
@@ -36,6 +181,7 @@ def check_admin_binding(port, *, interrupt=False):
         # CPU virtual 40200000 and device address 20000000 use different
         # roots. Both should lead to the same three physical DMA pages.
         root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
+        check_active_bar(port, root)
         for slot in (0, 1, 1):
             root = descend(root, slot)
         cpu = physical(port, root, count=512)
@@ -74,10 +220,10 @@ def check_admin_binding(port, *, interrupt=False):
 
 
 def check_driver_dma(port):
-    pci = pci_function(port, "NVMe").configuration
-    base, _ = region_range(port, "nvme-bar0")
+    function = pci_function(port, "NVMe")
+    pci = function.configuration
+    base, size = nvme_aperture(port, pci, function.requester)
     require(physical(port, pci + 4, "h")[0] & 0x406 == 0x402, "NVMe PCI command")
-    require(physical(port, pci + 0x40, "w")[0] & 0x800000ff == 0x11, "NVMe MSI-X enabled")
     require(physical(port, base + 0x14, "w") == [0]
             and physical(port, base + 0x1c, "w")[0] & 3 == 0, "NVMe still running")
     require(physical(port, base + 0x24, "w", 5) == [0]*5, "NVMe still names old admin queues")
@@ -91,3 +237,4 @@ def check_driver_dma(port):
         value, = physical(port, unit + offset)
         require(not value >> 63 and (value >> shift) & 3 == 1, "Unfinished invalidation")
     require(physical(port, unit + 0x34, "w") == [0], "VT-d still has a pending fault")
+    check_retired_bar(port, function, base, size)

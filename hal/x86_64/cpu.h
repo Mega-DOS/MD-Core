@@ -37,6 +37,17 @@ static inline uint32_t in32(uint16_t port) {
     return value;
 }
 
+// The extended leaf limit must cover the physical-width leaf before
+// using its low byte to bound a firmware-assigned register aperture.
+static inline unsigned cpu_physical_bits(void) {
+    uint32_t leaf = 0x80000000u;
+    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
+    if (leaf < 0x80000008u) return 0;
+    leaf = 0x80000008u;
+    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
+    return leaf & 255;
+}
+
 static inline void cpu_pause(void) {
     __asm__ volatile("pause");
 }

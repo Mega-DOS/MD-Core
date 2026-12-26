@@ -101,6 +101,18 @@ EXCEPTIONS = {
         "Installs x86 descriptors and translations for selected board windows.",
         "Keep page table and descriptor formats with the CPU.",
     ),
+    "hal/x86_64/window.c": (
+        "x64 CPU", "Walks four-level x86 page tables and sets MMIO access bits.",
+        "Keep descriptors and transient page ownership in the CPU adapter.",
+    ),
+    "hal/q35/msix.c": (
+        "Q35 board", "The QEMU capability policy excludes MSI-X from two register pages.",
+        "Keep the allowlist and grant geometry with the Q35 board.",
+    ),
+    "hal/q35/bar.c": (
+        "Q35 board", "Checks PCI BAR sizing and conflicts with Q35 address ranges.",
+        "Keep board apertures on Q35 when sharing PCI field decoding.",
+    ),
     "hal/q35/discovery.c": (
         "Q35 board",
         "Reconciles Q35 PCIEXBAR and the PC memory layout with ACPI and UEFI.",

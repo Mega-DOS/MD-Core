@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows
 
 build:
 	python3 -B tools/build.py
@@ -79,6 +79,18 @@ test-memory:
 		microkernel/tests/test_memory.c microkernel/memory.c boot/map.c -o .build/test-memory
 	.build/test-memory
 
+test-windows:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_bar.c hal/q35/bar.c -o .build/test-bar
+	.build/test-bar
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_msix.c hal/q35/msix.c -o .build/test-msix
+	.build/test-msix
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_window.c hal/x86_64/window.c -o .build/test-window
+	.build/test-window
+
 test-route:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
@@ -115,7 +127,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route
+test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory test-discovery test-route test-windows
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif

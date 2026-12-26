@@ -16,11 +16,10 @@ size_t video_span(const struct video_mode *v, const struct machine *state) {
     if (base < (2ULL << 30) || base > IO_APIC - VGA_BYTES || base % VGA_BYTES
         || !outside_ecam(state->ecam, base, VGA_BYTES)
         || v->base != base || !v->bytes || v->bytes > VGA_BYTES) return 0;
-    // The NVMe BAR includes two private MSI-X pages after the doorbells.
-    // Also reject a collision beginning just before the framebuffer.
-    uint64_t nvme = state->nvme_bar;
-    if (!nvme || nvme > UINT64_MAX - 4 * PAGE
-        || (nvme < base + VGA_BYTES && base < nvme + 4 * PAGE)) return 0;
+    // The whole NVMe decoder is reserved, including private MSI-X state.
+    uint64_t nvme = state->nvme_bar, size = state->nvme_bytes;
+    if (!nvme || !size || nvme > UINT64_MAX - size
+        || (nvme < base + VGA_BYTES && base < nvme + size)) return 0;
 
     // UEFI format 0 = RGBx bytes, 1 = BGRx bytes. Bit masks (2) need a
     // different packer. Blit-only (3) needs firmware services that ended.

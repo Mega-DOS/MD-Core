@@ -17,9 +17,12 @@ enum {
 };
 
 static inline bool nvme_queue_supported(uint64_t cap, unsigned depth) {
-    // MQES counts from zero. DSTRD (35:32) and MPSMIN (51:48)
-    // must both be zero for 32-bit doorbells and 4 KiB pages.
-    return (uint16_t)cap >= depth - 1 && !((cap >> 32) & 15) && !((cap >> 48) & 15);
+    // MQES counts from zero. CSS bit 37 must allow NVM reads. The driver
+    // uses 4 KiB pages (MPSMIN zero) and adjacent doorbells (DSTRD zero).
+    // Four doorbells cover submission and completion for queues 0 and 1.
+    unsigned stride = 4u << ((cap >> 32) & 15);
+    return depth >= 2 && (uint16_t)cap >= depth - 1 && (cap & (1ULL << 37))
+        && !((cap >> 48) & 15) && DOORBELLS + 3 * stride + 4 <= 8192 && stride == 4;
 }
 
 static inline uint32_t nvme_admin_size(unsigned depth) {
