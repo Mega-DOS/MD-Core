@@ -1,8 +1,8 @@
 # MD-Core
 
-MD-Core is the implementation monorepo for Mega-DOS. The [design repository](https://github.com/Mega-DOS/MD-Design) holds the specifications and architecture decisions.
+MD-Core is the implementation monorepo for [Mega-DOS](https://mega-dos.dev/). The [design repository](https://github.com/Mega-DOS/MD-Design) holds the specifications and architecture decisions.
 
-Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1, the emulated PS/2 keyboard or both. [Run it](#run-the-monitor) or read the [first boot measurements](boot/README.md#first-serial-run).
+Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1, the emulated PS/2 keyboard or both. [Run it](#run-the-monitor), try the [monitor tutorial](https://mega-dos.dev/docs/quick-start/) or read the [first boot measurements](boot/README.md#first-serial-run).
 
 [Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
 The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
