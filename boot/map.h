@@ -14,6 +14,10 @@ struct span;
 void map_entry(const struct handoff *boot, size_t index, struct region *out);
 bool map_extent(const struct handoff *boot, size_t index, struct span *range, enum backing *owner);
 
+// Before exit, bound the tree by one firmware allocation. No access
+// to the tree itself is allowed until the complete map has passed.
+size_t map_tree_bytes(const struct handoff *boot);
+
 // Query only after accounting has proved disjoint, non-wrapping extents.
 // External apertures must match one full descriptor on these boards.
 enum firmware_use { ACPI_TABLE, RESERVED_WINDOW, MMIO_WINDOW };

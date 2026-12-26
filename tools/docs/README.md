@@ -168,6 +168,14 @@ copy and NVMe overlay. Nothing is downloaded. For explicit inputs use
 make arm VIRT_ARGS="--qemu /path/qemu-system-aarch64 --resources /path/qemu --code /path/code.fd --vars /path/vars.fd --timeout 30"
 ```
 
+Run `make test-virt` for the [synthetic trees](../../hal/tests/test_tree.c),
+[loader and UART failures](../../hal/tests/test_virt.c). Run `make test-memory`
+to check how reservations affect the page ledger. For each good boot
+the [runner](../virt.py) asks QEMU for `info mtree -f` on a private QMP
+socket. Only the CPU's effective view counts. The RAM and PL011 bases
+and sizes must match the native serial output. The combined report
+stores both views in `machine_maps` for inspection.
+
 The [build](../build.py) selects `aarch64-pc-windows-msvc`, C23,
 freestanding general registers, no red zone, stack protector, jump tables,
 unwind tables or sibling calls. See [CPU flags](../ports.py). Apple Clang
@@ -181,7 +189,7 @@ at the target's own FAT fallback path.
 to their exact contracts and checks direct calls in IR before optimization
 passes and in the actual assembly. Both passes use the same preprocessing
 flags. BL sets X30. Clang's static frame report includes any spill, so
-there is no x64 return-address charge. The measured EFI bound was 96 of
+there is no x64 return-address charge. The measured EFI bound was 2,000 of
 4,096 bytes excluding firmware internals. The native bound was 256 of
 16,384 bytes. See the [serial transcript and input hashes](../../boot/docs/README.md#armvirt-serial-checkpoint).
 

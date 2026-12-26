@@ -21,6 +21,7 @@ import unittest
 
 from ports import ROOT
 from program import executable
+from test_virt import MACHINE_MAP, REFUSAL, REPORT
 
 
 class Regression(unittest.TestCase):
@@ -74,7 +75,9 @@ class Regression(unittest.TestCase):
 
     def substitute_runner(self, program):
         runner = self.root / "tools/virt.py"
-        runner.rename(runner.with_name("arm_fixture.py"))
+        original = runner.with_name("arm_fixture.py")
+        if not original.exists():
+            runner.rename(original)
         runner.write_text("from arm_fixture import report\nif __name__ == '__main__':\n"
                           + textwrap.indent(program, "    "))
 
@@ -84,6 +87,33 @@ class Regression(unittest.TestCase):
         self.assertIn("virt failed", error)
         self.assertEqual(self.outcome("virt"), "failed")
         self.assertEqual(self.outcome("q35"), "pending")
+
+    def test_combined_run_checks_both_qemu_maps_against_their_markers(self):
+        proof = dict(markers=[REPORT.decode(), REPORT.decode(), REFUSAL.decode()],
+                     machine_maps=[MACHINE_MAP, MACHINE_MAP])
+
+        def run_proof(proof):
+            self.substitute_runner(f"""
+import json, sys
+from pathlib import Path
+Path(sys.argv[sys.argv.index('--record') + 1]).write_text(json.dumps({proof!r}))
+""")
+            return self.boot_arm("exit 0")
+
+        # The disposable checkout only has Arm inputs. The successful Arm
+        # case advances to Q35 and then fails for missing PC firmware.
+        error = run_proof(proof)
+        self.assertEqual(self.outcome("virt"), "passed", error)
+        self.assertIn("q35 failed", error)
+        for maps, message in (([MACHINE_MAP], "Expected two QEMU memory maps"),
+                              ([MACHINE_MAP, ""], "Missing QEMU memory map"),
+                              ([MACHINE_MAP, MACHINE_MAP.replace("0000000009a00fff", "0000000009a01fff")],
+                               "PL011 does not match")):
+            with self.subTest(message=message):
+                error = run_proof(dict(proof, machine_maps=maps))
+                self.assertIn(message, error)
+                self.assertEqual(self.outcome("virt"), "failed")
+                self.assertEqual(self.outcome("q35"), "pending")
 
     def test_missing_marker_and_unexpected_exit(self):
         pack_into("<H", self.image, 0x84, 0xaa64)  # COFF machine is now AArch64

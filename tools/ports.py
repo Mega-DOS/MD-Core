@@ -45,7 +45,7 @@ BOARDS = {
             "hal/q35/dmar.c", "hal/q35/vtd_layout.c",
             "hal/q35/discovery.c", "hal/q35/resources.c", "hal/q35/timer.c", "hal/q35/evidence.c", "hal/video.c", "hal/serial.c",
             "hal/keyboard.c", "hal/nvme_probe.c", "hal/vtd.c"),
-    "virt": ("hal/virt/start.c",),
+    "virt": ("hal/virt/start.c", "hal/virt/binding.c", "hal/virt/tree.c"),
 }
 UEFI = ("boot/loader.c", "boot/map.c")
 # Selected for both CPU and board independently of their native entry

@@ -150,12 +150,16 @@ def run_guest(port, args, record, log, name, pair):
         finally:
             if proof.is_file():
                 record.update(json.loads(proof.read_text()))
-    markers = record.get("markers", [])
     if arm:
-        if len(markers) != 3:
+        markers = record.get("markers", [])
+        maps = record.get("machine_maps", [])
+        if not isinstance(markers, list) or len(markers) != 3 or not all(isinstance(m, str) for m in markers):
             raise ValueError("Expected two Arm checkpoints and a refusal")
-        for index, marker in enumerate(markers):
-            report(marker.encode("ascii"), negative=index == 2)
+        if not isinstance(maps, list) or len(maps) != 2:
+            raise ValueError("Expected two QEMU memory maps for the Arm checkpoints")
+        for marker, mtree in zip(markers, maps):
+            report(marker.encode("ascii"), mtree=mtree)
+        report(markers[2].encode("ascii"), negative=True)
 
 
 def main():

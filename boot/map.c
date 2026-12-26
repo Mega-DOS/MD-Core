@@ -59,3 +59,33 @@ bool map_confirms(const struct handoff *boot, uint64_t base, uint64_t bytes, enu
     }
     return false;
 }
+
+size_t map_tree_bytes(const struct handoff *boot) {
+    uint64_t base = boot->platform_table;
+    if (!base || base % 8) return 0;
+    size_t count = map_count(boot), found = count;
+    struct span tree = {};
+    for (size_t i = 0; i < count; ++i) {
+        struct span s;
+        enum backing owner;
+        if (!map_extent(boot, i, &s, &owner)) return 0;
+        if (base < s.base || base - s.base >= s.bytes) continue;
+        struct region d;
+        map_entry(boot, i, &d);
+        // ArmVirt supplies EfiBootServicesData. Also accept an ACPI
+        // reclaim allocation. Neither may be kept by the runtime.
+        if ((d.type != 4 && d.type != 9) || d.attributes >> 63 || found != count) return 0;
+        found = i;
+        tree = (struct span){base, s.bytes - (base - s.base)};
+    }
+    if (found == count) return 0;
+    // A conflicting descriptor could cover just the tail of the blob.
+    for (size_t i = 0; i < count; ++i) {
+        if (i == found) continue;
+        struct span s;
+        enum backing owner;
+        if (!map_extent(boot, i, &s, &owner) ||
+            (tree.base < s.base + s.bytes && s.base < base + tree.bytes)) return 0;
+    }
+    return tree.bytes;
+}

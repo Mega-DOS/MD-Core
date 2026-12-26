@@ -26,6 +26,14 @@ The reason user execution [returned to the kernel](execution.h). A call requests
 
 The transfer of control from firmware and the boot program to the native system. The system assumes responsibility for resources and device activity inherited at handoff.
 
+**Flattened device tree (FDT)**
+
+The firmware's binary description of the Arm board. Each address or length uses one or more big-endian 32-bit cells. A bus can translate child addresses into its parent's address space.
+
+**PL011**
+
+The Arm UART selected by the device tree's standard output path. The checkpoint uses its inherited configuration for bounded [serial output](../boot/docs/README.md#armvirt-serial-checkpoint).
+
 **Boot route**
 
 The [UEFI device path](../boot/docs/README.md#which-controller-did-firmware-use) from the firmware root through a PCI function to the boot [namespace and partition](../driver/GLOSSARY.md). The HAL matches the root and function to the hardware before granting DMA.

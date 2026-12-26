@@ -46,6 +46,7 @@ class PortSelection(unittest.TestCase):
         arm = Port(CPUS["aarch64"], "virt")
         sources = arm.sources()
         for name in ("hal/aarch64/efi.S", "hal/aarch64/takeover.S", "hal/virt/start.c",
+                     "hal/virt/binding.c", "hal/virt/tree.c",
                      "boot/loader.c", "boot/map.c", "microkernel/memory.c"):
             self.assertIn(Path(name), sources)
         self.assertFalse(any("x86_64" in str(p) or "q35" in str(p)

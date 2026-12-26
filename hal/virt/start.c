@@ -8,35 +8,30 @@
 
 #include "../../microkernel/memory.h"
 #include "cpu.h"
+#include "firmware.h"
+#include "pl011.h"
 
-enum { RAM_BASE = 0x40000000, UART = 0x09000000 };
-static const struct memory_profile board_memory = {
-    .banks = {{RAM_BASE, RAM_BYTES}},
-    // Flash and the low peripheral window are outside installed RAM.
-    .devices = {{0, 0x08000000}, {0x08000000, 0x02000000}}
-};
+static volatile uint32_t *console;
 
 static void put(char c) {
-    volatile uint32_t *uart = (volatile uint32_t *)UART;
-    // PL011 FR at byte offset 0x18. Wait while TXFF says the transmit
-    // FIFO is full, then write one byte to DR at offset zero.
-    while (uart[6] & 32) {}
-    uart[0] = c;
+    if (!pl011_put(console, (uint8_t)c)) cpu_halt();
 }
 
 static void line(const char *s) {
     while (*s) put(*s++);
 }
 
-static void decimal(uint64_t value) {
+static void number(uint64_t value, unsigned base) {
     char digits[20];
     unsigned n = 0;
     do {
-        digits[n++] = '0' + value % 10;
-        value /= 10;
+        digits[n++] = "0123456789ABCDEF"[value % base];
+        value /= base;
     } while (value);
     while (n) put(digits[--n]);
 }
+
+static void decimal(uint64_t value) { number(value, 10); }
 
 static bool same(const uint8_t *a, const void *expected, unsigned count) {
     const uint8_t *b = expected;
@@ -57,7 +52,7 @@ static bool matches_boot_source(const struct handoff *boot) {
     };
     // The file node adds a four-byte header and a four-byte end node
     // to the UTF-16 path including its terminator.
-    if (!boot->platform_table || boot->disk_blocks != 135168
+    if (boot->platform_table || boot->disk_blocks != 135168
         || !same(boot->disk_guid, disk, sizeof disk)
         || boot->file_bytes != sizeof file + 8 || boot->file[0] != 4 || boot->file[1] != 4
         || boot->file[2] != sizeof file + 4 || boot->file[3]
@@ -78,11 +73,16 @@ static bool matches_boot_source(const struct handoff *boot) {
     // The native stub switched stacks and masked interrupts. Sample this
     // C frame before reporting success. No UEFI calls or device takeover.
     uintptr_t sp = cpu_stack(), bottom = (uintptr_t)bootstrap.data;
+    const struct virt_resources *board = virt_board();
+    if (!board || !boot || bytes != sizeof *boot || sp % 16
+        || sp < bottom || sp >= bottom + sizeof bootstrap.data) cpu_halt();
+    // The loader proved this console independently of the handoff version.
+    // No address from a rejected record is ever used as a device pointer.
+    console = (volatile uint32_t *)board->uart.base;
     struct ledger sum;
-    if (bytes != sizeof *boot || boot->magic != STAGE0 || boot->version != HANDOFF_VERSION
-        || boot->length != bytes || boot->armed || sp % 16
-        || sp < bottom || sp >= bottom + sizeof bootstrap.data || !matches_boot_source(boot)
-        || !memory_account(boot, (uintptr_t)boot, &board_memory, &sum)) {
+    if (boot->magic != STAGE0 || boot->version != HANDOFF_VERSION
+        || boot->length != bytes || boot->armed || !matches_boot_source(boot)
+        || !memory_account(boot, (uintptr_t)boot, &board->memory, &sum)) {
         line("\r\nMD-CORE ARM HANDOFF REFUSED\r\n");
         cpu_halt();
     }
@@ -90,9 +90,11 @@ static bool matches_boot_source(const struct handoff *boot) {
     line(" firmware "); decimal(boot->firmware_revision);
     line("\r\nNative EL"); decimal(cpu_level());
     line("  stack used "); decimal(bottom + sizeof bootstrap.data - sp);
-    line("\r\nMD-CORE AArch64 virt-10.0 DT PL011\r\n");
+    line("\r\nMD-CORE AArch64 virt-10.0 DT PL011 base "); number(board->uart.base, 16);
+    line(" bytes "); decimal(board->uart.bytes); line("\r\n");
     line("Boot NVMe GPT EFI/BOOT/BOOTAA64.EFI\r\n");
-    line("RAM base 40000000 pages "); decimal(sum.total);
+    line("RAM base "); number(board->memory.banks[0].base, 16);
+    line(" pages "); decimal(sum.total);
     line(" conventional "); decimal(sum.free);
     line(" image "); decimal(sum.image);
     line(" retained "); decimal(sum.retained);

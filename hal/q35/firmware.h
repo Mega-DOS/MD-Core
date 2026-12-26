@@ -10,5 +10,8 @@
 #define PLATFORM_GUID_HIGH 0x81883cc7800022bcULL
 #define BOOT_MONITOR 1
 
-// The loader records the root. The board checks it against the final map.
-static inline bool platform_present(uint64_t address) { return address != 0; }
+// The loader preserves the ACPI root for checked access after exit.
+static inline bool platform_prepare(struct handoff *boot, bool retry) {
+    (void)retry;
+    return boot->platform_table != 0;
+}

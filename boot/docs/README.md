@@ -164,25 +164,42 @@ from the upstream EDK II pair used for the experiment's main table.
 1. [ArmVirt](../../tools/virt.py) loads `EFI/BOOT/BOOTAA64.EFI` from the
    disposable NVMe GPT disk. The [loader](../loader.c) records the
    loaded-image paths and reads the parent disk GUID through firmware.
-   The [board](../../hal/virt/firmware.h) checks the device tree GUID and
-   magic before exit. Its address survives as evidence only.
+   The loader selects one [device tree](../../hal/GLOSSARY.md) by GUID.
+   The first [UEFI memory map](../map.c) must place the tree entirely
+   within boot services data or ACPI reclaim storage. The actual ArmVirt
+   allocation was 1,052,672 bytes of boot services data.
 2. The [Arm service stubs](../../hal/aarch64/efi.S) preserve X0 through X4
    and the return address in X30 while X16 selects the service. The loader
    makes at most three map and exit attempts, retrying only a stale key.
-   Failure cannot enter the native path. No boot service is called after
-   success.
+   Between map and exit the [board](../../hal/virt/binding.c) uses only
+   preallocated storage. It decodes the tree once, clears its address and
+   checks the UART against each fresh map. A stale key never authorizes
+   another tree access. No boot service is called after success.
 3. [The CPU stub](../../hal/aarch64/takeover.S) masks exceptions and
    switches SP to the aligned top in X2. X0 and X1 carry the private
    handoff pointer and length. [Native entry](../../hal/virt/start.c)
    checks its stack, the record, the exact fallback file, NVMe namespace,
    disk and partition GUIDs. It uses the [shared ledger](../../microkernel/memory.c)
-   with a bank starting at 1 GiB. ArmVirt lists some low MMIO ranges after
-   RAM. The validator checks them against earlier ranges for overlap.
-4. Native code polls PL011 at `09000000`, emits the report and parks
+   with the discovered RAM banks and reservations. Firmware retains the
+   second flash bank and the PL031 clock. Their disabled nodes bound
+   the external MMIO descriptors. Neither device is touched.
+4. Native code [polls the selected PL011](../../hal/virt/pl011.h) up to
+   100,000 times for each byte. A full FIFO at the limit ends the attempt.
+   An unsafe binding never reaches a register. The guest prints and parks
    with WFE. It retains the inherited translations, storage queues and
    reservations. No page is reused. The guest makes no native NVMe
    transfer. SMMUv3 is present but its isolation is untested. Interrupt
    delivery, user mode and the interactive monitor remain future work.
+
+The [tree reader](../../hal/virt/tree.c) accepts FDT version 17 up to
+2 MiB. It follows absolute paths and aliases from `/chosen/stdout-path`,
+checks each parent bus translation and requires an enabled PL011.
+Only one aligned 4 KiB UART page outside RAM and firmware ownership is
+supported. Four banks and eight page-rounded board reservations fit
+the [memory profile](../../microkernel/memory.h). The 128 MiB total,
+NVMe boot fixture and CPU model remain requirements of this test.
+The addresses below come from the guest's tree. The host independently
+checks each successful report against the CPU view of QEMU's memory map.
 
 Both measured boots gave this serial report. The 80 bytes are the stack
 depth sampled in native entry. The static maximum includes its callees.
@@ -190,9 +207,9 @@ depth sampled in native entry. The static maximum includes its callees.
 ```text
 UEFI revision 131142 firmware 65536
 Native EL1  stack used 80
-MD-CORE AArch64 virt-10.0 DT PL011
+MD-CORE AArch64 virt-10.0 DT PL011 base 9000000 bytes 4096
 Boot NVMe GPT EFI/BOOT/BOOTAA64.EFI
-RAM base 40000000 pages 32768 conventional 24998 image 18 retained 7752
+RAM base 40000000 pages 32768 conventional 24996 image 20 retained 7752
 MD-CORE ARM POST-UEFI OK
 ```
 
@@ -212,5 +229,5 @@ no network. The host log records the full invocation and SHA-256 values.
 | UTM Arm engine | `f224276c2c1900979c82c588295edb131421d86add5513374026362fcc8a1337` |
 | ArmVirt code | `ee769c4bf42a5350d33345fc1b16d00156fe0c25fb3c68debd003bd844e4e3fa` |
 | Private variables template | `7b0a7f26192011e6e98c770694269b40f8b70620ca58fc4973a232fb223600d5` |
-| Native EFI application | `e619d1d7e16e1dfcc0dcaf1bf2712a4667c79cd200ac0308747249a17b7d9974` |
-| GPT disk before boot | `f622d10d68c29623ecbfc1e32937d887c7b3e0a88d597882bd0d39aaef206ecc` |
+| Native EFI application | `3f619acac243ff0f2f22d1ace886c7bed2257735909c18093ede4152127b0ec9` |
+| GPT disk before boot | `914e681807ccc2a798bc2d61753a1994dba48949fbc865d72f70d685cf09abdc` |

@@ -13,6 +13,7 @@ struct memory_profile {
     struct span banks[4];    // Installed RAM, including reserved holes.
     struct span holes[4];    // Missing from the firmware map, still charged.
     struct span devices[8];  // Permitted non-RAM apertures.
+    struct span reserved[8]; // Board reservations, even if firmware describes them.
 };
 struct ledger { uint64_t total, free, image, retained; }; // Counts in pages.
 

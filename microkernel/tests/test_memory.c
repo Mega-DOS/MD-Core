@@ -51,13 +51,25 @@ static void fixture(uint64_t base, uint64_t second) {
         describe(i, regions[i]);
 }
 
-static void accept(void) {
+static void accept_counts(uint64_t free, uint64_t retained) {
     struct ledger counts;
     assert(memory_account(&boot, record, &profile, &counts));
-    assert(counts.total == PAGES && counts.free == PAGES - 25);
+    assert(counts.total == PAGES && counts.free == free);
+    assert(counts.image == 16 && counts.retained == retained);
+}
+
+static void accept(void) {
     // Reserved + hole + loader surplus + runtime. The handoff and its
     // map are already in the image and consume no additional frames.
-    assert(counts.image == 16 && counts.retained == 1 + 2 + 3 + 3);
+    accept_counts(PAGES - 25, 9);
+}
+
+static void withhold_conventional_reservations(void) {
+    fixture(high, 0);
+    profile.reserved[0] = (struct span){high, PAGE}; // Firmware already marks this page reserved.
+    // Cross the firmware boundary from runtime to conventional memory.
+    profile.reserved[1] = (struct span){high + 24 * PAGE, 3 * PAGE};
+    accept_counts(PAGES - 27, 11);
 }
 
 static void reject_and_reset(void) {
@@ -67,7 +79,55 @@ static void reject_and_reset(void) {
     fixture(0, 0);
 }
 
+static void account_reservations_across_map_gaps(void) {
+    fixture(0, high);
+    // [23, 28) includes one runtime page, two omitted pages and two
+    // conventional pages. The second bank also withholds its first page.
+    profile.reserved[0] = (struct span){23 * PAGE, 5 * PAGE};
+    profile.reserved[1] = (struct span){high, PAGE};
+    describe(3, (struct region){.type = 7, .base = 22 * PAGE, .pages = 2, .attributes = 1ull << 63});
+    describe(4, (struct region){.type = 7, .base = 26 * PAGE, .pages = HALF - 26});
+    accept_counts(PAGES - 29, 13);
+}
+
+static void reject_invalid_reservations(void) {
+    fixture(0, 0);
+    profile.reserved[0] = (struct span){26 * PAGE, PAGE};
+    profile.reserved[1] = (struct span){25 * PAGE, PAGE};
+    reject_and_reset(); // Out of order.
+    profile.reserved[0] = (struct span){25 * PAGE, 2 * PAGE};
+    profile.reserved[1] = (struct span){26 * PAGE, PAGE};
+    reject_and_reset(); // Overlap would subtract a conventional page twice.
+    profile.reserved[0] = (struct span){25 * PAGE + 1, PAGE};
+    reject_and_reset(); // An unaligned start cannot describe whole pages.
+    profile.reserved[1] = (struct span){25 * PAGE, PAGE};
+    reject_and_reset(); // Entries after an empty slot are invalid.
+    profile.reserved[0] = (struct span){UINT64_MAX - PAGE + 1, PAGE};
+    reject_and_reset(); // The exclusive end wraps.
+    profile.reserved[0] = (struct span){boot.image + boot.image_bytes - PAGE, 2 * PAGE};
+    reject_and_reset(); // The first page overlaps the loaded image.
+
+    // A one-page coverage deficit stays fatal even when the profile
+    // declares a reservation of the correct size somewhere else.
+    describe(4, (struct region){.type = 7, .base = 26 * PAGE, .pages = HALF - 26});
+    profile.reserved[0] = (struct span){device, PAGE};
+    reject_and_reset(); // Outside installed RAM.
+    describe(4, (struct region){.type = 7, .base = 26 * PAGE, .pages = HALF - 26});
+    profile.reserved[0] = (struct span){PAGE, PAGE};
+    reject_and_reset(); // Already charged as a strict hole.
+    describe(4, (struct region){.type = 7, .base = 26 * PAGE, .pages = HALF - 26});
+    profile.reserved[0] = (struct span){26 * PAGE, PAGE};
+    reject_and_reset(); // This reservation describes covered RAM.
+
+    describe(3, (struct region){.type = 11, .base = 22 * PAGE, .pages = 3});
+    profile.reserved[0] = (struct span){22 * PAGE, 3 * PAGE};
+    reject_and_reset(); // A reservation cannot turn MMIO into RAM.
+}
+
 int main(void) {
+    withhold_conventional_reservations();
+    account_reservations_across_map_gaps();
+    reject_invalid_reservations();
     fixture(high, 0);
     accept();
     fixture(0, high);

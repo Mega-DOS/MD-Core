@@ -77,18 +77,29 @@ frames into descriptors. `memory_account` reads one descriptor at a time from th
 [handoff record](../../boot/stage0.h). It advances by the spacing firmware
 reported, which can exceed the part of the descriptor we understand.
 
-[Board discovery](../../hal/q35/discovery.c) supplies the RAM banks, holes and external
-apertures. On Q35 the 96 pages between `A0000` and `100000` stay charged
-even though the firmware map skips them. PCI configuration space and
-flash sit outside RAM. [Startup accounting](../memory.c) adds bank lengths
-to check 128 MiB. It checks disjoint ranges and complete bank
-coverage before publishing the ledger. Only loader-owned bytes
-overlapping the actual image count as image pages. This includes the
-entire handoff, so the map buffer is never counted twice.
+[Q35 board discovery](../../hal/q35/discovery.c) supplies the RAM banks,
+holes and external apertures. The 96 pages between `A0000` and `100000`
+are a strict hole. They stay charged, and any firmware descriptor that
+covers them is rejected. PCI configuration space and flash sit outside RAM.
+
+Device-tree reservations can cover RAM that firmware omits, lists as
+conventional or already retains. The board supplies them in address order.
+Each reservation must be page-aligned, fit within one RAM bank and avoid
+the loaded image, strict holes and other reservations.
+[Startup accounting](../memory.c) charges reserved pages before walking
+the firmware map. When a descriptor overlaps a reservation, the overlapping
+pages have already been counted and stay retained.
+
+Accounting adds bank lengths to check 128 MiB and verifies disjoint
+firmware ranges and complete bank coverage before publishing the ledger.
+Only loader-owned bytes overlapping the actual image count as image
+pages. This includes the entire handoff, so the map buffer is never
+counted twice.
 
 Use `make test-memory` to repeat the [host cases](../tests/test_memory.c)
-at zero, at 4 GiB and across separated banks. Compare `MAP` and `STATUS`
-on the same guest. Conventional, image and retained pages must sum to
+at zero, at 4 GiB and across separated banks, including reservations that
+cross firmware descriptor boundaries. Compare `MAP` and `STATUS` on the
+same guest. The ledger's free, image and retained page counts must sum to
 32,768. Boot-services exit alone releases no page for reuse here.
 
 For example, the first run included this line in `MAP`.

@@ -49,7 +49,8 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
     if (!valid(image) || record_address < image.base || image.bytes < sizeof *boot
         || record_address - image.base > image.bytes - sizeof *boot) return false;
     if (!sorted(p->banks, COUNT(p->banks)) || !sorted(p->holes, COUNT(p->holes))
-        || !sorted(p->devices, COUNT(p->devices))) return false;
+        || !sorted(p->devices, COUNT(p->devices))
+        || !sorted(p->reserved, COUNT(p->reserved))) return false;
 
     struct ledger sum = {};
     for (unsigned i = 0; i < COUNT(p->banks); ++i) {
@@ -65,6 +66,14 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
     for (unsigned i = 0; i < COUNT(p->holes) && p->holes[i].bytes; ++i) {
         if (!inside(p->banks, COUNT(p->banks), p->holes[i])) return false;
         covered += p->holes[i].bytes / PAGE;
+    }
+    for (unsigned i = 0; i < COUNT(p->reserved) && p->reserved[i].bytes; ++i) {
+        struct span reservation = p->reserved[i];
+        if (!inside(p->banks, COUNT(p->banks), reservation)
+            || overlap(reservation, image)) return false;
+        for (unsigned j = 0; j < COUNT(p->holes); ++j)
+            if (overlap(reservation, p->holes[j])) return false;
+        covered += reservation.bytes / PAGE;
     }
 
     uint64_t highest = 0;
@@ -93,8 +102,13 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
         if (owner == DEVICE) return false;
         for (unsigned j = 0; j < COUNT(p->holes); ++j)
             if (overlap(s, p->holes[j])) return false;
-        covered += s.bytes / PAGE;
-        if (owner == CONVENTIONAL) sum.free += s.bytes / PAGE;
+        // Reservations already count toward coverage. Only the rest of
+        // this descriptor can add coverage or conventional pages.
+        uint64_t pages = s.bytes / PAGE;
+        for (unsigned j = 0; j < COUNT(p->reserved) && p->reserved[j].bytes; ++j)
+            pages -= overlap(s, p->reserved[j]) / PAGE;
+        covered += pages;
+        if (owner == CONVENTIONAL) sum.free += pages;
         if (owner == LOADER) sum.image += overlap(s, image) / PAGE;
     }
     // All counted extents are disjoint subsets of the declared banks.

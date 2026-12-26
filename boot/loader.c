@@ -139,18 +139,22 @@ static bool boot_source(void *image, const struct system_table *system) {
     info.device_bytes = copy_path(info.device, value);
 
     // BootCurrent is an optional boot menu number. The paths above are
-    // still useful when that number is absent. Save only the physical
-    // board table address. Q35 checks its backing before reading ACPI
-    // after exit. The EFI configuration array itself expires at exit.
+    // still useful when that number is absent. Save one board table
+    // address until a memory map can prove its backing. The configuration
+    // array itself expires at exit.
     uint64_t bytes = sizeof info.boot_current;
     info.have_current = !firmware_variable(current, &global, NULL, &bytes, &info.boot_current)
                         && bytes == sizeof info.boot_current;
+    bool found = false;
     for (uint64_t i = 0; i < system->count; ++i) {
         const struct config *c = &system->tables[i];
-        if (c->id.lo == PLATFORM_GUID_LOW && c->id.hi == PLATFORM_GUID_HIGH)
+        if (c->id.lo == PLATFORM_GUID_LOW && c->id.hi == PLATFORM_GUID_HIGH) {
+            if (found) return false;
+            found = true;
             info.platform_table = c->table;
+        }
     }
-    return info.file_bytes && platform_present(info.platform_table) && disk_source();
+    return info.file_bytes && info.platform_table && disk_source();
 }
 
 // GOP exposes three callable functions followed by a pointer to the
@@ -218,6 +222,9 @@ uint64_t efi_main(void *image, const struct system_table *system) {
         info.map_bytes = sizeof info.map;
         if (firmware_map(&info.map_bytes, info.map, &key, &info.stride, &info.map_version))
             break;
+        // This check only reads memory and writes preallocated storage.
+        // On a stale key, recheck the new map without touching the tree.
+        if (!platform_prepare(&info, attempt != 0)) break;
         uint64_t result = firmware_exit(image, key);
         // Success ends boot services for good. A downward-growing stack
         // starts one byte past the backing array. The first push moves down.

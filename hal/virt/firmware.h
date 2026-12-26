@@ -10,10 +10,9 @@
 #define PLATFORM_GUID_HIGH 0xe0aa692c15d90b83ULL
 #define BOOT_MONITOR 0
 
-// While firmware still owns the table, require the big-endian FDT magic.
-// The pinned fixture supplies the actual device addresses. Do not follow
-// this firmware pointer after ExitBootServices.
-static inline bool platform_present(uint64_t address) {
-    const uint8_t *fdt = (const uint8_t *)address;
-    return fdt && fdt[0] == 0xd0 && fdt[1] == 0x0d && fdt[2] == 0xfe && fdt[3] == 0xed;
-}
+#include "tree.h"
+
+// ArmVirt supplies transient firmware storage. Copy only scalar facts
+// on the first map, then recheck ownership on every exit attempt.
+bool platform_prepare(struct handoff *boot, bool retry);
+const struct virt_resources *virt_board(void);

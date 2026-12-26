@@ -49,8 +49,16 @@ EXCEPTIONS = {
         "AArch64 CPU", "Masks exceptions, installs SP from X2 and enters native C.",
         "Keep the stack switch with its Arm assembly proof.",
     ),
+    "hal/virt/binding.c": (
+        "Arm virt board", "Requires a UEFI-backed tree and an unclaimed PL011 page.",
+        "Keep selection and ownership of the inherited console with this board.",
+    ),
+    "hal/virt/tree.c": (
+        "Arm virt board", "Decodes virt device tree bindings, PL011, flash and clock resources.",
+        "Keep compatible device selection with the board using those resources.",
+    ),
     "hal/virt/start.c": (
-        "Arm virt board", "Checks the DT, NVMe fixture and high RAM bank and polls PL011.",
+        "Arm virt board", "Checks the NVMe fixture and discovered memory, then polls PL011.",
         "Keep board-specific discovery and serial evidence with the board.",
     ),
     "driver/x86_64/support.c": (

@@ -24,8 +24,12 @@ The internal category of a kernel resource, such as a [monitor buffer](../monito
 
 **Board memory profile**
 
-The RAM banks, reserved holes and external device ranges supplied by a board for [startup accounting](docs/README.md#read-a-line-of-map).
+The RAM banks, holes, board reservations and external device ranges supplied by a board for [startup accounting](docs/README.md#read-a-line-of-map).
+
+**Board reservation**
+
+A range inside installed RAM that cannot become free. Firmware may omit it, own it or include it in conventional memory. A strict hole must be absent from the map.
 
 **Page ledger**
 
-A count of physical frames in the image, in conventional memory and retained by other owners or reserved holes. Conventional memory describes the firmware snapshot. It has yet to be released for allocation.
+A count of physical frames in the image, in conventional memory and retained by other owners or reserved holes. The conventional count excludes board reservations. It has yet to be released for allocation.
