@@ -4,6 +4,22 @@
 
 [Context map](../../CONTEXT-MAP.md) · [Build prerequisites](../../README.md#run-the-monitor)
 
+## Check the ownership map
+
+Run `python3 -B tools/test_docs.py` from the checkout. This part of
+`make test` works offline, before the first build and without a guest.
+
+A source component is a top-level folder containing C, headers, assembly,
+Objective-C or Python (`.c`, `.h`, `.s`, `.S`, `.m` or `.py`) at any depth.
+The walk skips hidden directories, including `.build` with its images and
+local toolchain. Documentation alone does not create a component.
+
+Add a local file link under [Where code belongs](../../CONTEXT-MAP.md#where-code-belongs)
+for each such component. A component can serve several responsibilities.
+A link in the reading order or troubleshooting table alone leaves the owner
+unclear. The ordinary link check also verifies the destination and any
+heading fragment.
+
 ## What connects a C function to an assembly label?
 
 Look at `firmware_exit` in [loader.c](../../boot/loader.c). There's a
