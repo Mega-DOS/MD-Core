@@ -59,6 +59,9 @@ def video_mode(port):
             "Unexpected VGA pixel layout")
     base, capacity = region_range(port, "vga.vram")
     ecam, _ = region_range(port, "pcie-mmcfg-mmio")
+    # ECAM allocates eight 4 KiB functions per slot. At slot 2, BAR0
+    # (+0x10) must be prefetchable (bit 3). BAR2 exposes Bochs registers
+    # at +0x500. Compare both decoders with the QEMU memory tree.
     bar, _, control = physical(port, ecam + (2 << 15) + 0x10, "w", 3)
     size = 4 * ((h - 1) * stride + w)
     require(bar == base | 8 and control + 0x500 == registers
@@ -132,6 +135,7 @@ def check_screen(port, directory, supported):
         # Check the first star in physical VRAM as well as in the dump.
         scale, x, y = layout(width, height)
         base, stride = mode.base, mode.stride
+        # Three 12-pixel rows plus the border and one blank glyph row.
         offset = (y + 38*scale) * stride + x + 3*scale
         dot, = physical(port, base + 4 * offset, "w")
         require(dot == 0x0052f7cb, f"First star pixel in video RAM was {dot:08X}")

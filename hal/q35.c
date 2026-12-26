@@ -121,6 +121,11 @@ uint16_t stop_nvme(uintptr_t base) {
     stop("NVMe reset");
 }
 
+static bool separate_register_page(uint32_t bar, uint32_t framebuffer) {
+    // A 4 KiB aligned page cannot straddle a 16 MiB window boundary.
+    return bar && !(bar & (PAGE - 1)) && (bar & ~(VGA_BYTES - 1u)) != framebuffer;
+}
+
 static uint32_t display_bar(uint32_t fn) {
     // CPU writes to video memory need memory decoding, never bus mastering.
     // BAR0 on QEMU standard VGA is a 32-bit prefetchable memory BAR (8).
@@ -150,11 +155,10 @@ static uint32_t display_bar(uint32_t fn) {
     // Neither may decode inside the aligned 16 MiB framebuffer. A live
     // option ROM at offset 0x30 would introduce another unsupported window.
     uint32_t base = bar & ~15u, registers = config(fn, 0x18);
-    if (!registers || (registers & (PAGE - 1)) || (config(fn, 0x30) & 1)
-        || (registers & ~(VGA_BYTES - 1u)) == base) return 0;
+    if (!separate_register_page(registers, base) || (config(fn, 0x30) & 1)) return 0;
     if (config(0xfa, 0) == 0x29228086 && (config(0xfa, COMMAND) & MEMORY)) {
         uint32_t ahci = config(0xfa, 0x24);
-        if (!ahci || (ahci & (PAGE - 1)) || (ahci & ~(VGA_BYTES - 1u)) == base) return 0;
+        if (!separate_register_page(ahci, base)) return 0;
     }
     return base;
 }
