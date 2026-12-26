@@ -169,7 +169,30 @@ static void hand_entry(void) {
     assert(!buffer_drop(id));
 }
 
+static void placement(void) {
+    alignas(PAGE) static uint8_t page[PAGE], before[PAGE];
+    uintptr_t base = (uintptr_t)page;
+    size_t bytes;
+    assert(!buffer_create("RAW", "8K"));
+    buffer_id id = buffer_find("RAW");
+    assert(!buffer_begin(id, 2));
+    assert(buffer_append(id, 0x12) && buffer_append(id, 0xfe));
+    assert(buffer_place(id, page, base, &bytes)); // Busy source.
+    assert(buffer_finish(id, true));
+    memset(page, 0xab, PAGE);
+    memcpy(before, page, PAGE);
+    uintptr_t bad[] = {0, base - 1, base + PAGE - 1, base + PAGE, UINTPTR_MAX};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        assert(buffer_place(id, page, bad[i], &bytes));
+        assert(!memcmp(page, before, PAGE));
+    }
+    assert(!buffer_place(id, page, base + PAGE - 2, &bytes) && bytes == 2);
+    assert(!buffer_drop(id));
+    assert(!memcmp(page, before, PAGE - 2) && page[PAGE - 2] == 0x12 && page[PAGE - 1] == 0xfe);
+}
+
 int main(void) {
+    placement();
     hand_entry();
     creation();
     lifetime();

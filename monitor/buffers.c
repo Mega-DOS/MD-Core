@@ -215,6 +215,27 @@ static uint8_t *at(struct slot *s, size_t offset) {
     return &pool[s->pages[offset / PAGE]][offset % PAGE];
 }
 
+const char *buffer_place(buffer_id id, uint8_t *page, uintptr_t origin, size_t *length) {
+    size_t bytes;
+    const char *error = buffer_export(id, false, &bytes);
+    if (error) return error;
+    if (!bytes) return "No bytes to place";
+
+    // Subtract before comparing. Never add a length to an untrusted
+    // origin. Even an address near UINTPTR_MAX must not wrap into RAM.
+    uintptr_t base = (uintptr_t)page;
+    if (origin < base || origin - base >= PAGE || bytes > PAGE - (origin - base))
+        return "Outside physical scratch. See STATUS";
+
+    // The sole command loop holds the source stable through the last
+    // byte. Copy only its produced length, leaving both neighbors alone.
+    struct slot *source = resolve(id);
+    size_t offset = origin - base;
+    for (size_t i = 0; i < bytes; ++i) page[offset + i] = *at(source, i);
+    *length = bytes;
+    return NULL;
+}
+
 // A program borrows a COMPLETE image or input immutably. It stays busy
 // to DROP and SAVE through suspension and never becomes appendable.
 bool buffer_pin(buffer_id id, bool acquire) {

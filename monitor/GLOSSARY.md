@@ -38,6 +38,11 @@ Resume suspended work when its saved execution context can be restored safely.
 
 Terminate a suspended **RUN** test while retaining the **monitor buffers**.
 
+**PLACE**
+
+Copy the produced bytes of a complete monitor buffer to a contiguous
+scratch range for inspection. Control stays with the monitor.
+
 **GO**
 
 Hand privileged control directly to code at an operator-selected address. The operator assumes responsibility for what happens next.

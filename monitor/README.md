@@ -41,6 +41,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `LOAD name [FRAMES]` | Receive a [binary artifact](serial-protocol.md#binary-frame) from COM1 in an empty buffer. |
 | `SAVE name [FRAMES]` | Export exactly the produced bytes of a complete buffer. |
 | `DUMP name [FRAMES]` | Extract incomplete bytes for diagnosis. The buffer remains incomplete. |
+| `place name [address]` | [Copy the complete buffer to scratch](#place-bytes-in-scratch) and report its physical range. |
 | `PEEK name offset` | Read one byte at a hexadecimal offset from the start of the buffer. |
 | `EXAM name offset` | [Show up to 64 bytes](#examine-memory) from a hexadecimal buffer offset. |
 | `EXAM address` | Show up to 64 bytes starting at a physical address in the scratch range printed by `STATUS`. |
@@ -147,6 +148,33 @@ limit includes the verb, name and spaces. A malformed or oversized
 value leaves the buffer empty. To replace completed data, choose a new
 name or explicitly drop and recreate the old one. Reset loses the entire
 inventory. [Follow the reservation in C](docs/README.md#follow-a-named-buffer).
+
+## Place bytes in scratch
+
+Enter these commands on a fresh boot.
+
+```text
+status
+create test 64
+put test 4831c0
+place test
+exam test 0
+```
+
+Read the physical scratch range from `status`. The first `place` uses its
+base. For example, on a guest reporting `36E000-36EFFF`, the monitor
+prints `Placed 36E000-36E002  3 bytes`. The other 61 bytes of capacity
+stay out of the copy. Inspect it with `exam 36e000`.
+
+To choose the origin, add hex `2B` to **your** scratch base. On that same
+guest, `place test 36e02b` reports `Placed 36E02B-36E02D  3 bytes`.
+After `drop test`, `exam 36e02b` still starts with `48 31 C0`. Substitute
+the addresses from the running guest throughout.
+
+The monitor refuses a zero-byte result because it has no range to show.
+An unavailable source or even a one-byte spill leaves scratch unchanged.
+[Placement](docs/README.md#how-place-bounds-the-copy) leaves the page
+writable and non-executable and returns to the prompt.
 
 ## Examine memory
 

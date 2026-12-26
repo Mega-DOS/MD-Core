@@ -7,7 +7,7 @@
 
 CLANG ?= clang
 
-.PHONY: build programs run display keyboard recovery artifacts dma native test test-display test-keys test-buffers test-transfer
+.PHONY: build programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer
 
 build:
 	python3 -B tools/build.py
@@ -29,6 +29,9 @@ recovery: build
 
 artifacts: build
 	python3 -Bu tools/q35.py --artifacts $(Q35_ARGS)
+
+billy: build
+	python3 -Bu tools/q35.py --billy $(Q35_ARGS)
 
 native: build programs
 	python3 -Bu tools/q35.py --native $(Q35_ARGS)

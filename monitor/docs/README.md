@@ -133,6 +133,26 @@ claims success after a failed append. The [guest checks](../../tools/check_buffe
 use QEMU to confirm that physical `POKE` cannot reach the buffer and
 that dropping it clears its pages before another reservation uses them.
 
+## How place bounds the copy
+
+[`place`](../monitor.c) defaults to the physical address of the monitor's
+aligned 4 KiB scratch array. A supplied hex number replaces that origin.
+[`buffer_place`](../buffers.c) requires a complete source, just as `save`
+does. The command loop owns the buffer until the copy finishes. The
+copy needs no new reservation, pin, relocation or change to the page tables.
+
+Subtract the base only after rejecting a lower address. For an offset
+inside the page, at most `4096 - offset` bytes fit. Comparing the length
+with that remainder avoids adding to an unchecked address. At offset
+`FFD` three bytes fit exactly. At `FFE` the same copy would cross the
+boundary. A successful copy has a positive length, so the monitor can
+safely print the inclusive last address.
+
+Run `make test-buffers billy` for the [host boundary tests](../tests/test_buffers.c)
+and [Q35 checks](../../tools/check_billy.py). The host reads the entire
+physical page over QMP after each attempt and walks the live mappings
+before and after placement.
+
 ## Interrupt an upload
 
 Run [the experiment](../README.md#try-break-during-an-upload) with

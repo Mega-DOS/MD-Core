@@ -173,6 +173,23 @@ static bool scratch_offset(uintptr_t pa, uintptr_t *offset) {
     return false;
 }
 
+static void place(const char *name, const char *address) {
+    uintptr_t origin = (uintptr_t)scratch;
+    size_t length;
+    if (address && !parse_hex(address, &origin)) {
+        text("PLACE refused Expected hexadecimal address\r\n");
+        return;
+    }
+    const char *error = buffer_place(buffer_find(name), scratch, origin, &length);
+    if (error) {
+        text("PLACE refused "); text(error); text("\r\n");
+        return;
+    }
+    // A successful placement always contains at least one byte.
+    text("Placed "); number(origin, 16); character('-'); number(origin + (length - 1), 16);
+    text("  "); number(length, 10); text(" bytes\r\n");
+}
+
 static void memory(const char *address, const char *value) {
     uintptr_t pa, byte, offset;
     if (!parse_hex(address, &pa) || (value && (!parse_hex(value, &byte) || byte > 255))) {
@@ -519,7 +536,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     if (count == 1 && equal(op, "HELP")) {
         text("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
              "PEEK address  POKE address byte  (hex, physical scratch in STATUS)\r\n"
-             "EXAM address  EXAM name offset  (hex, up to 64 bytes)\r\n"
+             "EXAM address  EXAM name offset  (hex, up to 64 bytes)  PLACE name [address]\r\n"
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name 48 31 C0  (or 4831C0, - for zero bytes)  PEEK name offset\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
@@ -555,6 +572,8 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if ((count == 2 || (count == 3 && equal(word[2], "FRAMES"))) &&
              (equal(op, "LOAD") || equal(op, "SAVE") || equal(op, "DUMP")))
         transfer(editor, op, word[1], count == 3);
+    else if ((count == 2 || count == 3) && equal(op, "PLACE"))
+        place(word[1], count == 3 ? word[2] : NULL);
     else if (count == 2 && equal(op, "EXAM")) examine(NULL, word[1]);
     else if (count == 3 && equal(op, "EXAM")) examine(word[1], word[2]);
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);

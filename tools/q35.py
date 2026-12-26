@@ -341,6 +341,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test", action="store_true")
+    mode.add_argument("--billy", action="store_true", help="exercise hand entry on disposable Q35")
     mode.add_argument("--native", action="store_true", help="exercise processes and native reads")
     mode.add_argument("--dma", action="store_true", help="trace Q35 DMA and test failure paths")
     demo = parser.add_mutually_exclusive_group()
@@ -354,7 +355,7 @@ def main():
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
     demonstration = args.recovery or args.artifacts
-    if demonstration and (args.test or args.display or args.dma or args.native):
+    if demonstration and (args.billy or args.test or args.display or args.dma or args.native):
         parser.error("A demonstration can run alone or with --serial or --keyboard")
     qemu = emulator()
     resources = args.resources
@@ -371,6 +372,11 @@ def main():
     base = qemu, resources, code, variables, disk
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
     print("Q35   Expect VT-d permission faults during the NVMe startup check.")
+    if args.billy or args.test:
+        from check_billy import check_billy
+        check_billy(base, vga, guest, BUILD)
+        if args.billy:
+            return
     if args.native:
         return check_native(base, vga)
     if args.dma or args.test:

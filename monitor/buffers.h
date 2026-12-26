@@ -41,6 +41,9 @@ const char *buffer_export(buffer_id id, bool diagnostic, size_t *length);
 const char *buffer_begin(buffer_id id, size_t required);
 // Check both destinations before starting either unknown-length stream.
 const char *buffer_begin_pair(buffer_id output, buffer_id diagnostics);
+// Copy a completed source to a checked origin in one dedicated scratch
+// page. The caller supplies the real page base, never an operator pointer.
+const char *buffer_place(buffer_id id, uint8_t *page, uintptr_t origin, size_t *length);
 // Roll back a reservation only before the producer starts.
 bool buffer_cancel_begin(buffer_id id);
 bool buffer_append(buffer_id id, uint8_t byte);
