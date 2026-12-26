@@ -37,7 +37,7 @@ COM1, COM1_BASE = "com1", 0x3f8
 
 
 class Console:
-    def __init__(self, proc, control, started):
+    def __init__(self, proc, control, started, *, serial_present=True):
         self.proc, self.control = proc, control
         self.started = started
         self.cancel = threading.Event()
@@ -50,6 +50,11 @@ class Console:
         # The launch command binds the COM1 chardev to the sole ISA UART.
         # Confirm its byte ports before the adapter touches any register.
         serial = self.io_regions().get("serial")
+        if not serial_present:
+            if serial:
+                raise RuntimeError(f"Unexpected serial device in the no-COM1 fixture: {serial!r}")
+            self.uart_base = None
+            return
         if serial != [(COM1_BASE, COM1_BASE + 7)]:
             raise RuntimeError(f"Expected designated COM1 I/O range 3F8–3FF, got {serial!r}")
         self.uart_base = serial[0][0]
@@ -271,7 +276,7 @@ class Console:
 
 @contextmanager
 def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iommu",
-          nvme_serial="MD0001", nvme_slot=1, nvme_nsid=None, nvme_eui64=0):
+          nvme_serial="MD0001", nvme_slot=1, nvme_nsid=None, nvme_eui64=0, serial_present=True):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / "disk.raw").write_bytes(disk)
@@ -293,13 +298,15 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                 storage = ["-device", controller + ",id=loader",
                            "-device", f"nvme-ns,bus=loader,drive=d,nsid={nvme_nsid},"
                                       f"eui64={nvme_eui64:#x},bootindex=1"]
+            serial = (["-chardev", f"stdio,id={COM1},mux=off,signal=off", "-serial", f"chardev:{COM1}"]
+                      if serial_present else ["-serial", "none"])
             args = [qemu, *MACHINES["q35"].arguments(),
                     *(("-device", iommu) if iommu else ()),
                     "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
                     "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
                     *storage,
-                    "-chardev", f"stdio,id={COM1},mux=off,signal=off", "-serial", f"chardev:{COM1}",
+                    *serial,
                     "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
                     *extra]
             if resources:
@@ -313,7 +320,7 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                 child.close()
                 try:
                     with host.makefile("rwb", buffering=0) as control:
-                        port = Console(proc, control, started)
+                        port = Console(proc, control, started, serial_present=serial_present)
                         try:
                             yield port
                             # Reset checks explicitly reap QEMU and verify
@@ -496,6 +503,7 @@ def main():
         checked_refusal(port, "unsupported PCI device")
     print("\nSPCR advertises COM1 and COM2 in separate boots, same disk")
     check_serial_firmware(base)
+    check_missing_console(base, image, vga)
     from check_screen import check_screen
     print("\nStandard VGA, same disk")
     with guest(*base, extra=vga) as port:
@@ -533,6 +541,13 @@ def main():
     inputs["boots"] = {"serial": serial, "vga": display}
     evidence(args.record, inputs, [serial["prompt"], display["prompt"]])
     print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
+
+
+def check_missing_console(base, image, vga):
+    from check_screen import check_no_serial
+    for options in (vga, ()):
+        with guest(*base, extra=options, serial_present=False) as port:
+            check_no_serial(port, image, BUILD / "no-serial.png" if options else None)
 
 
 def check_alternate_storage(engine, image):

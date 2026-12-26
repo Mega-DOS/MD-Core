@@ -22,7 +22,7 @@ from ports import BUILD, ROOT, check_object, check_pe, publish, selected
 # enter switches stacks before using any slots. Hardware pushes up to six
 # qwords after aligning the stack. Exception entries use independent ISTs.
 ASM = {
-    "firmware_locate_protocol": (0, set()),
+    "firmware_locate_protocol": (0, set()), "firmware_blt": (0, set()),
     "firmware_locate": (0, set()), "firmware_read": (0, set()),
     "firmware_exit": (0, set()), "firmware_map": (0, set()),
     "firmware_protocol": (0, set()), "firmware_variable": (0, set()),
@@ -102,6 +102,7 @@ def check_assembly(sources, stack):
     # Each UEFI adapter must preserve the firmware caller's exact stack.
     # No stack instructions, additional calls or alternate table slots.
     adapters = {"firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)",
+                "firmware_blt": "16(%rcx)",
                 "firmware_protocol": "152(%rax)", "firmware_locate_protocol": "320(%rax)",
                 "firmware_variable": "72(%rax)", "firmware_map": "56(%rax)",
                 "firmware_exit": "232(%rax)"}
@@ -110,7 +111,7 @@ def check_assembly(sources, stack):
             expected = [".text"]
             for name, operand in adapters.items():
                 expected.extend([".globl " + name, name + ":"])
-                if name != "firmware_read":
+                if name not in ("firmware_read", "firmware_blt"):
                     table = "runtime_services" if name == "firmware_variable" else "boot_services"
                     expected.append(f"mov {table}(%rip), %rax")
                 expected.append(f"jmp *{operand}")

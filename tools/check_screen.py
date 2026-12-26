@@ -20,7 +20,7 @@ from screen import capture, save_screen
 def font_rows():
     # Each named initializer starts with a printable ASCII literal. The C
     # compiler supplies zeroes for the remaining rows, as we do here.
-    source = (Path(__file__).resolve().parents[1] / "monitor/font.h").read_text()
+    source = (Path(__file__).resolve().parents[1] / "display/font.h").read_text()
     font = {}
     for char, values in re.findall(r"\[('(?:\\.|.)')\] = \{([^}]+)\}", source):
         mask = bytes(int(n, 16) for n in values.split(", "))
@@ -166,3 +166,44 @@ def check_screen(port, directory, supported):
     compare(port, directory / "after-scroll.png", transcript + "HELP\r\n" + HELP)
     return dict(boot_record(port, ready, status, help_text, regions), gop=mode._asdict(),
                 framebuffer=region_range(port, "vga.vram"))
+
+
+def check_no_serial(port, image, screen=None):
+    """A missing UART must stop this EFI image even without a screen."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        regs = port.hmp("info registers")
+        if "HLT=1" in regs and not int(re.search(r"RFL=([0-9a-f]+)", regs)[1], 16) & 0x200:
+            # Firmware also halts while waiting. Require the CLI, HLT pair
+            # in a matching window of the image we put on this disk.
+            rip = int(re.search(r"RIP=([0-9a-f]+)", regs)[1], 16)
+            if 32 <= rip < 128 * 1024 * 1024:
+                window = bytes(physical(port, rip - 32, "b", 32))
+                if window.endswith(b"\xfa\xf4") and window in image:
+                    break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("No terminal Stage 0 halt after removing COM1")
+    if screen:
+        width, height, pixels = capture(port)
+        save_screen(screen, width, height, pixels)
+        message = "STOP  Stage 0 requires a serial console"
+        font = font_rows()
+        # Firmware draws a pair of pixels per dot on the two test modes.
+        left, top = (width - 14 * len(message)) // 2, (height - 24) // 2
+        bg, fg = bytes.fromhex("381420"), bytes.fromhex("fff1d2")
+        expected = bytearray(bg * (width * height))
+        for index, char in enumerate(message):
+            for row, bits in enumerate(font[char]):
+                for x in range(5):
+                    if bits & (16 >> x):
+                        for y in range(2):
+                            offset = ((top + 2 + row * 2 + y) * width + left + 14 * index + 2 + 2 * x) * 3
+                            expected[offset:offset + 6] = fg * 2
+        require(pixels == expected, "Missing or incorrect serial failure message")
+        print(f"QMP    no COM1, {width} x {height} pixels match the Stage 0 stop message")
+    time.sleep(0.1)
+    stopped = port.hmp("info registers")
+    require("HLT=1" in stopped and int(re.search(r"RIP=([0-9a-f]+)", stopped)[1], 16) == rip,
+            "Guest resumed after the missing console stop")
+    print("QMP    no COM1, interrupts masked at the EFI halt")

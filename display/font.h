@@ -1,16 +1,16 @@
-// monitor/font.h  |  Original five-pixel lettering for printable ASCII.
+// display/font.h  |  Original five-pixel lettering for printable ASCII.
 //
 // Read down the rows of one letter, high bit on the left. An omitted
-// row at the bottom is blank. See ../display/docs/README.md.
+// row at the bottom is blank. See docs/README.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../display/text.h"
+#include "text.h"
 
 // For example the top row of A is 0x0e = 01110 in five bits.
 // Its legs are 0x11 = 10001 and its crossbar is 0x1f = 11111.
-static const struct font monitor_font = {.rows = {
+static const struct font stage0_font = {.rows = {
     [' '] = {0x00},
     ['!'] = {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
     ['"'] = {0x0a, 0x0a, 0x0a},

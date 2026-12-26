@@ -40,7 +40,9 @@ The HAL owns [controller evidence](hal/q35/identity.h),
 [APIC programming](hal/q35/apic.c), [DMAR routing](hal/q35/dmar.c), [VT-d register validation](hal/q35/vtd_layout.c)
 and [temporary CPU mappings](hal/x86_64/window.c). For the screen the HAL maps the framebuffer,
 the [shared renderer](display/docs/README.md) draws into a supplied
-surface and the [monitor](monitor/monitor.c) chooses the font and prompt.
+surface. The [monitor](monitor/monitor.c) and the loader's
+[missing-console stop](boot/docs/README.md#when-the-serial-console-is-missing)
+use the same [bitmap font](display/font.h).
 A future console service can reuse the renderer. Likewise, the Executive
 defines what an open stream means. The monitor can use a freestanding
 byte library before services start because the library uses its caller's

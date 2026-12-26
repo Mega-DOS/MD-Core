@@ -53,6 +53,27 @@ checks the matched requester and disk evidence again before returning
 bytes from a native read. Run `make test-route` for truncation, extra
 nodes, wrong functions, overflow and a mismatched requester.
 
+## When the serial console is missing
+
+On Q35 the first read of the designated COM1 line status register can
+show a floating bus. Stage 0 then stops before disk discovery, without
+touching any UART configuration. Passing this early check still requires
+the complete native probe and board authorization before the prompt.
+
+While firmware still owns the screen, the [loader](../loader.c) asks
+its Graphics Output Protocol to fill the display and draw
+`STOP  Stage 0 requires a serial console`. The [shared font](../../display/font.h)
+uses one tile per character. The [Blt operation](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html#efi-graphics-output-protocol-blt)
+accepts the same blue, green, red and reserved bytes on either target.
+No framebuffer address is used. The CPU halts even with no display or
+if a drawing call fails.
+
+ArmVirt has no early port to sample. If the first firmware map and
+device tree cannot establish a safe board and serial binding, the
+loader can show a corresponding error on an available firmware display.
+The serial-only Arm fixture has none. After any exit attempt a failure
+can only halt or use a proven native path. No boot service is safe then.
+
 ## Where the screen description comes from
 
 Follow `display_source` in [loader.c](../loader.c). The optional
@@ -236,5 +257,5 @@ no network. The host log records the full invocation and SHA-256 values.
 | UTM Arm engine | `f224276c2c1900979c82c588295edb131421d86add5513374026362fcc8a1337` |
 | ArmVirt code | `ee769c4bf42a5350d33345fc1b16d00156fe0c25fb3c68debd003bd844e4e3fa` |
 | Private variables template | `7b0a7f26192011e6e98c770694269b40f8b70620ca58fc4973a232fb223600d5` |
-| Native EFI application | `a6f70d9eddda8198ef34d7a0331c719af90456f41c4c9521c14c006f54ebf926` |
-| GPT disk before boot | `a66cdbf31a959e8155524f1fcf863a412027cae1b00653dcca212febcfd7ec4a` |
+| Native EFI application | `76737104a29f7fe9340d2ec0a344a2577017a607e9d4c58a1501c2841ad447e9` |
+| GPT disk before boot | `9c070311545bdcc7e37ebfe5db4c9b3a5c6b6f8849e6fff08600f07463d30f15` |

@@ -16,10 +16,14 @@ from the guest's video memory. The host supplies no font.
 2. The [HAL](../../hal/docs/README.md#which-video-pages-are-safe) checks the
    device and maps the [linear framebuffer](../../hal/GLOSSARY.md). It
    supplies a [surface](../surface.h) with a pixel pointer and geometry.
-3. The [monitor](../../monitor/monitor.c) supplies its own
-   [font](../../monitor/font.h), colors and [terminal](../text.h).
+3. The [monitor](../../monitor/monitor.c) uses the [Stage 0 font](../font.h)
+   with its own colors and [terminal](../text.h).
    A future console service can supply its own under a separate grant.
    The [renderer](../text.c) has no firmware, PCI or serial calls.
+
+If COM1 is absent, [firmware draws the error](../../boot/docs/README.md#when-the-serial-console-is-missing)
+before the monitor exists. Its ink and background differ so the stop
+cannot be mistaken for a command line.
 
 ## How do you draw a star?
 

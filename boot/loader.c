@@ -9,6 +9,7 @@
 #include "stage0.h"
 #include "cpu.h"
 #include "firmware.h"
+#include "../display/font.h"
 
 // Firmware owns these binary layouts. Skip unused fields without moving
 // the ones we need. Each uint64_t placeholder consumes one 64-bit slot.
@@ -154,12 +155,12 @@ static bool boot_source(void *image, const struct system_table *system) {
             info.platform_table = c->table;
         }
     }
-    return info.file_bytes && info.platform_table && disk_source();
+    return info.file_bytes && disk_source();
 }
 
 // GOP exposes three callable functions followed by a pointer to the
-// current mode. We need the mode already driving the screen. No mode
-// switches, firmware drawing calls or retained firmware pointers.
+// current mode. Use only the mode already driving the screen. The fatal
+// path can still ask firmware to draw before the first exit attempt.
 struct graphics_info {
     uint32_t version, width, height, format;
     uint32_t masks[4];  // Even direct RGB and BGR modes reserve these slots.
@@ -176,16 +177,27 @@ static_assert(offsetof(struct graphics_info, stride) == 32);
 static_assert(offsetof(struct graphics_mode, base) == 24);
 static_assert(offsetof(struct graphics, mode) == 24);
 
-static void display_source(void) {
+uint64_t firmware_blt(struct graphics *, uint32_t *pixels, unsigned operation,
+                      size_t source_x, size_t source_y, size_t x, size_t y,
+                      size_t width, size_t height, size_t stride);
+
+static struct graphics *graphics_output(void) {
     // The EFI_GRAPHICS_OUTPUT_PROTOCOL GUID selects the one optional
     // display on this board. On failure leave the zero-initialized record
     // alone. The serial console does not depend on a graphics driver.
     static const struct guid gop = {0x4a3823dc9042a9de, 0x6a5180d0de7afb96};
     void *interface = NULL;
-    if (firmware_locate_protocol(&gop, NULL, &interface) || !interface) return;
+    if (firmware_locate_protocol(&gop, NULL, &interface) || !interface) return NULL;
     const struct graphics_mode *mode = ((const struct graphics *)interface)->mode;
     if (!mode || mode->index >= mode->count || !mode->info
-        || mode->info_bytes < sizeof *mode->info || mode->info->version != 0) return;
+        || mode->info_bytes < sizeof *mode->info || mode->info->version != 0) return NULL;
+    return interface;
+}
+
+static void display_source(void) {
+    struct graphics *output = graphics_output();
+    if (!output) return;
+    const struct graphics_mode *mode = output->mode;
     info.video.base = mode->base;
     info.video.bytes = mode->bytes;
     info.video.width = mode->info->width;
@@ -194,12 +206,50 @@ static void display_source(void) {
     info.video.format = mode->info->format;
 }
 
+// A terminal diagnostic only. Firmware Blt uses B,G,R,0 bytes on both
+// little-endian targets regardless of the framebuffer's native encoding.
+// Ask for a solid fill, then transfer one tightly packed glyph at a time.
+// Neither a missing display nor a failed transfer can resume startup.
+static void show_failure(const char *message) {
+    struct graphics *output = graphics_output();
+    if (!output || !output->blt) return;
+    unsigned width = output->mode->info->width, height = output->mode->info->height;
+    unsigned length = 0;
+    while (message[length]) ++length;
+    unsigned scale = width >= 2 * CELL_W * length && height >= 2 * CELL_H ? 2 : 1;
+    unsigned w = CELL_W * scale, h = CELL_H * scale;
+    if (width < w * length || height < h) return;
+    unsigned left = (width - w * length) / 2, top = (height - h) / 2;
+    enum { VIDEO_FILL = 0, BUFFER_TO_VIDEO = 2 };
+    uint32_t tile[4 * CELL_W * CELL_H];
+    tile[0] = 0x381420;
+    if (firmware_blt(output, tile, VIDEO_FILL, 0, 0, 0, 0, width, height, 0)) return;
+    for (unsigned i = 0; i < length; ++i) {
+        const uint8_t *glyph = stage0_font.rows[(uint8_t)message[i]];
+        for (unsigned y = 0; y < h; ++y) {
+            unsigned row = y / scale;
+            unsigned bits = row >= 1 && row <= 9 ? glyph[row - 1] : 0;
+            for (unsigned x = 0; x < w; ++x) {
+                unsigned col = x / scale;
+                bool lit = col >= 1 && col <= 5 && (bits & (1u << (5 - col)));
+                tile[y * w + x] = lit ? 0xfff1d2 : 0x381420;
+            }
+        }
+        if (firmware_blt(output, tile, BUFFER_TO_VIDEO, 0, 0,
+                         left + w * i, top, w, h, 0)) return;
+    }
+}
+
 // Start here. The PE entry point is selected by /entry:efi_main in
 // tools/build.py. UEFI supplies the image handle and EFI system table.
 // Until the first exit attempt we can return an ordinary EFI load error.
 uint64_t efi_main(void *image, const struct system_table *system) {
     boot_services = system->boot;
     runtime_services = system->runtime;
+    if (console_absent()) {
+        show_failure("STOP  Stage 0 requires a serial console");
+        cpu_halt();
+    }
     info.uefi_revision = system->revision;
     info.firmware_revision = system->firmware_revision;
     if (!boot_source(image, system)) return 0x8000000000000001; // EFI_LOAD_ERROR
@@ -224,7 +274,12 @@ uint64_t efi_main(void *image, const struct system_table *system) {
             break;
         // This check only reads memory and writes preallocated storage.
         // On a stale key, recheck the new map without touching the tree.
-        if (!platform_prepare(&info, attempt != 0)) break;
+        if (!platform_prepare(&info, attempt != 0)) {
+            // Abandon this key permanently. After even one failed exit
+            // firmware may be partly shut down and drawing is forbidden.
+            if (!attempt) show_failure("STOP  Cannot verify board or serial console");
+            break;
+        }
         uint64_t result = firmware_exit(image, key);
         // Success ends boot services for good. A downward-growing stack
         // starts one byte past the backing array. The first push moves down.

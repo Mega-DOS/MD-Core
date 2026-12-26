@@ -12,6 +12,10 @@
 
 #include "tree.h"
 
+// No early port exists on Arm. The first safe UART decision requires
+// the firmware map and tree, both checked by platform_prepare.
+static inline bool console_absent(void) { return false; }
+
 // ArmVirt supplies transient firmware storage. Copy only scalar facts
 // on the first map, then recheck ownership on every exit attempt.
 bool platform_prepare(struct handoff *boot, bool retry);

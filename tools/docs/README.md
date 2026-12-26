@@ -503,6 +503,12 @@ data, writes or discards.
 
 ## How to check the display
 
+`make test` removes COM1 twice. With VGA, the [pixel check](../check_screen.py)
+requires the complete missing-console message on the dark red screen
+in `.build/no-serial.png`. Without VGA, the CPU must still stop. Both
+tests check for a masked halt in the actual EFI image through QMP and
+reject a reset, timeout or firmware wait.
+
 Run `make display` to attach the standard VGA device in slot 2.
 [The runner](../q35.py) reads COM1 until the native prompt, then
 [`capture`](../screen.py) asks QEMU for a screen dump on the private

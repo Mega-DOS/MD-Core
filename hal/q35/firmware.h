@@ -6,6 +6,15 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
+#include "resources.h"
+
+// Firmware still owns the UART. A single read of LSR (COM1 + 5)
+// can reveal a floating bus without resetting a FIFO or changing DLAB.
+// The full probe and authorization still belong to native takeover.
+static inline bool console_absent(void) {
+    return in8(COM1_PORT + 5) == UINT8_MAX;
+}
+
 #define PLATFORM_GUID_LOW 0x11d3e4f18868e871ULL
 #define PLATFORM_GUID_HIGH 0x81883cc7800022bcULL
 #define BOOT_MONITOR 1

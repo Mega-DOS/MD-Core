@@ -14,7 +14,7 @@ from ports import ROOT, check_object
 
 
 SERVICES = {
-    "firmware_locate": 184, "firmware_read": 24, "firmware_protocol": 152,
+    "firmware_locate": 184, "firmware_read": 24, "firmware_blt": 16, "firmware_protocol": 152,
     "firmware_locate_protocol": 320, "firmware_variable": 72,
     "firmware_map": 56, "firmware_exit": 232,
 }
@@ -31,7 +31,7 @@ def check_stub(asm):
         for name, offset in SERVICES.items():
             expected.extend([".globl " + name, name + ":"])
             base = "x0"
-            if name != "firmware_read":
+            if name not in ("firmware_read", "firmware_blt"):
                 base = "x16"
                 table = "runtime_services" if name == "firmware_variable" else "boot_services"
                 expected.extend([f"adrp x16, {table}", f"ldr x16, [x16, :lo12:{table}]"])

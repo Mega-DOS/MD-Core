@@ -28,6 +28,12 @@ firmware_read:
     // protocol table. ReadBlocks follows Revision, Media and Reset (3 x 8).
     jmp *24(%rcx)                     // EFI_BLOCK_IO_PROTOCOL.ReadBlocks
 
+.globl firmware_blt
+firmware_blt:
+    // RCX points to Graphics Output. Blt follows QueryMode and SetMode
+    // (two pointers). Tail-jump so the six stack arguments stay in place.
+    jmp *16(%rcx)
+
 .globl firmware_protocol
 firmware_protocol:
     // HandleProtocol asks a handle for one particular interface by GUID.

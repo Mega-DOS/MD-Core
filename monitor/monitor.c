@@ -16,7 +16,7 @@
 #include "disk.h"
 #include "transfer.h"
 #include "stream.h"
-#include "font.h"
+#include "../display/font.h"
 
 // Static storage starts zeroed. A null data pointer selects COM1.
 // Physical PEEK and POKE stay inside scratch. Named reads use buffer IDs.
@@ -584,7 +584,7 @@ static void submit(struct line *line, const struct handoff *boot, const struct m
 }
 
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state) {
-    terminal_init(&display, board_screen(state), &monitor_font, 0xe0efff, 0x52f7cb, 0x000000);
+    terminal_init(&display, board_screen(state), &stage0_font, 0xe0efff, 0x52f7cb, 0x000000);
     text("\r\nMEGA-DOS MACHINE MONITOR 0.1  "); cpu_banner(); text("  ");
     number(board_free_pages(state) * 4, 10);
     text(" KiB conventional\r\n4 KiB scratch  COM1  BREAK armed\r\n");

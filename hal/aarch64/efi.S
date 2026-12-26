@@ -25,6 +25,13 @@ firmware_read:
     ldr x16, [x0, #24]
     br x16
 
+.globl firmware_blt
+firmware_blt:
+    // X0 names Graphics Output. Blt follows two function pointers.
+    // Preserve all eight argument registers and both stack arguments.
+    ldr x16, [x0, #16]
+    br x16
+
 .globl firmware_protocol
 firmware_protocol:
     adrp x16, boot_services
