@@ -90,14 +90,25 @@ def check_handoff(source):
 def check_assembly(sources, stack):
     """Only these straight-line x64 stubs may supply manual frame data."""
     seen = {}
-    # Only these UEFI table slots may supply indirect destinations. efi.S
-    # tail-jumps through a pointer, so the firmware uses the original return
-    # address. We only account for code on our side of that boundary.
-    adapters = {"firmware_locate_protocol": "320(%rax)",
-                "firmware_protocol": "152(%rax)", "firmware_variable": "72(%rax)",
-                "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
-                "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
+    # Each UEFI adapter must preserve the firmware caller's exact stack.
+    # No stack instructions, additional calls or alternate table slots.
+    adapters = {"firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)",
+                "firmware_protocol": "152(%rax)", "firmware_locate_protocol": "320(%rax)",
+                "firmware_variable": "72(%rax)", "firmware_map": "56(%rax)",
+                "firmware_exit": "232(%rax)"}
     for path in sources:
+        if path.stem == "efi":
+            expected = [".text"]
+            for name, operand in adapters.items():
+                expected.extend([".globl " + name, name + ":"])
+                if name != "firmware_read":
+                    table = "runtime_services" if name == "firmware_variable" else "boot_services"
+                    expected.append(f"mov {table}(%rip), %rax")
+                expected.append(f"jmp *{operand}")
+                seen[name] = ASM[name]
+            if [s.strip() for s in path.read_text().splitlines() if s.strip()] != expected:
+                raise ValueError("Unexpected UEFI adapter or stack adjustment")
+            continue
         if path.stem == "takeover":
             check_takeover(path.read_text())
             seen["enter"] = ASM["enter"]
@@ -126,15 +137,13 @@ def check_assembly(sources, stack):
                 seen[name][0] += int(line.split("$")[1].split(",")[0])
             elif line == "and $-16, %rsp":
                 seen[name][0] += 15
-            elif line.startswith("j") and line == f"jmp *{adapters.pop(name, '')}":
-                continue
             elif (line.startswith(("mov ", "lea ")) and "%rsp" not in line
                   or line.startswith(("pop %", "lgdt ", "lidt ", "ltr "))
                   or line in ("cli", "cld", "ret", "lretq", "iretq", "ud2", "add $32, %rsp")):
                 continue
             else:
                 raise ValueError(f"Unaccounted assembly in {path}: {line}")
-    if adapters or {k: tuple(v) for k, v in seen.items()} != ASM:
+    if {k: tuple(v) for k, v in seen.items()} != ASM:
         raise ValueError(f"Assembly contract changed: {seen}")
 
 

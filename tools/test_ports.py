@@ -42,6 +42,16 @@ class PortSelection(unittest.TestCase):
                     self.assertEqual(previous.read_bytes(), b"previous x64 image")
                     self.assertEqual(list(previous.parent.iterdir()), [previous])
 
+    def test_all_common_kernel_sources_reach_the_selected_image(self):
+        from guest_sources import PORTABLE
+        sources = Port(CPUS["x86_64"], "q35").sources()
+        # Compiling on two CPUs never gives an upload or driver permission
+        # to join the privileged link. Require explicit membership there.
+        for unit in PORTABLE:
+            if Path(unit).parts[0] in ("boot", "display", "hal", "microkernel", "monitor"):
+                self.assertIn(Path(unit), sources)
+        self.assertFalse(any(p.parts[0] in ("driver", "programs") for p in sources))
+
     def test_selected_stubs_include_the_actual_boot_entry(self):
         from build import prepare_assembly
         port = Port(CPUS["x86_64"], "q35")
@@ -49,6 +59,20 @@ class PortSelection(unittest.TestCase):
             sources = [p for p in port.sources() if p.name != "efi.S"]
             with self.assertRaisesRegex(ValueError, "Assembly contract"):
                 prepare_assembly(port, Path(tmp), sources)
+
+    def test_firmware_tail_jump_cannot_move_the_callers_stack(self):
+        from build import prepare_assembly
+        port = Port(CPUS["x86_64"], "q35")
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            adapter = work / "boot/efi.S"
+            adapter.parent.mkdir()
+            source = (ROOT / "boot/efi.S").read_text()
+            selected = [p if p.name != "efi.S" else adapter for p in port.sources()]
+            for edit in ("pop %rax", "add $32, %rsp"):
+                adapter.write_text(source.replace("firmware_exit:", "firmware_exit:\n    " + edit))
+                with self.assertRaisesRegex(ValueError, "UEFI adapter"):
+                    prepare_assembly(port, work, selected)
 
     def test_wrong_boot_stack_register_is_not_a_verified_stub(self):
         from build import check_takeover
