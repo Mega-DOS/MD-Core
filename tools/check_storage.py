@@ -5,8 +5,24 @@ Use only the disposable Q35 disk. See ../driver/docs/README.md.
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
+from artifacts import upload
 from check_guest import require
 from check_driver_dma import check_admin_binding, check_driver_dma
+from program import EXIT, executable
+
+
+def check_retired_bar(port):
+    # MOV RAX,[0x40200000] reads the driver's read-only NVMe CAP register.
+    # If RUN inherits the mapping, exit 42 without writing to the device.
+    # Page fault error 4 means a user read hit a non-present page.
+    require(port.line(b"CREATE PROBE 4K") == b"OK\r\n*", "Create BAR probe")
+    upload(port, "PROBE", executable(bytes.fromhex("48 8b 04 25 00 00 20 40") + EXIT))
+    reply = port.line(b"RUN PROBE")
+    require(reply == b"Running\r\nUser CS 33  fault 14  error 4  address 40200000\r\n*",
+            f"Expected unmapped driver registers after retirement: {reply!r}")
+    check_driver_dma(port)
+    require(port.line(b"DROP PROBE") == b"OK\r\n*", "BAR probe still pinned")
+    print("RUN    ordinary program denied the retired NVMe register mapping")
 
 
 def check_driver(port):
@@ -18,6 +34,7 @@ def check_driver(port):
     require(reply == b"Driver failed  vector 80\r\n*", f"Interrupted driver: {reply!r}")
     require(port.line(b"CONT") == b"No suspended process\r\n*", "Resumed a retired driver")
     print("Driver BREAK retired DMA without an exit code or continuation")
+    check_retired_bar(port)
     for command, expected in ((b"TEST NVME", identity),
                               (b"TEST DRIVERFAULT", b"Driver fault 40204000"),
                               (b"TEST NVME", identity)):

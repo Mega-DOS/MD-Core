@@ -15,6 +15,7 @@ from struct import unpack_from
 import subprocess
 import tempfile
 
+from driver_objects import check_driver, support
 from ports import BUILD, ROOT, check_object, check_pe, publish, selected
 
 # Maximum extra bytes on entry, exclusive of the caller's return address.
@@ -281,7 +282,8 @@ def build_driver(port, work):
     target = work / "driver"
     target.mkdir()
     objects, graph, frames = checked_objects(
-        port.cpu, target, [Path("driver/nvme.c")], port.cpu.flags(), "-Oz", {})
+        port.cpu, target, [Path("driver/nvme.c"), support(port.cpu.arch)], port.cpu.flags(), "-Oz", {})
+    check_driver(port.cpu, *objects)
     check_budget(bounds(graph, frames), "nvme_main", 40, 4096)
     exe = target / "driver.exe"
     subprocess.run(linker() + ["/entry:nvme_main", "/nodefaultlib", "/fixed",

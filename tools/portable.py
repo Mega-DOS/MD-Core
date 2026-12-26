@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
+from driver_objects import check_driver, support
 from ports import CPUS, ROOT, check_object
 
 

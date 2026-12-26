@@ -41,6 +41,36 @@ ordinary exit, `int 0x80` enters the kernel with the result in RAX, zero
 for success. In either case the HAL must independently stop the controller
 before reclaiming the pages. A timeout alone gives no such assurance.
 
+## What belongs in user support
+
+The [driver](../nvme.c) owns command construction, phase checks and queue
+indices. The [three user operations](../support.h) give it no new grants.
+Only the HAL can change mappings, route interrupts, switch privilege or
+[retire DMA](../../hal/docs/driver-dma.md). After a driver BREAK the
+[guest check](../../tools/check_storage.py) runs an ordinary upload. Reading
+the former register window at `40200000` must fault before a fresh Identify.
+
+- `driver_order` orders earlier reads and writes before later ones. Publish
+  a filled submission before the doorbell. Observe the completion phase
+  before consuming its fields and data. This requires DMA-coherent queue
+  and answer pages, with the controller mapped as device memory. A barrier
+  cannot replace cache maintenance on a noncoherent board.
+- `driver_relax` hints that a bounded poll is spinning. It grants no ordering
+  and does not sleep or extend a timeout.
+- `driver_exit` transfers the full status to the native exit gate. It never
+  returns to user code.
+
+[Q35 support](../x86_64/support.c) uses MFENCE, PAUSE and INT 80h with
+uncached device registers and coherent RAM. The separately linked driver
+and its calls share the 4 KiB stack bound. [Arm support](../aarch64/support.c)
+emits DMB SY and YIELD. Its SVC 0 with X0 status and X8 zero is a
+compile-only probe of the [earlier call proposal](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/04-execution-abi.md#earlier-aarch64-proposal).
+An Arm user ABI, Device register attributes, coherent Normal memory,
+live ordering, SMMU grants and safe retirement all need real guest tests.
+
+Run `make portable` for the [COFF checks](../../tools/driver_objects.py).
+Run `make native dma` for protected Q35 execution and confinement.
+
 ## Read a block
 
 Try `READ 1`. Its first eight bytes spell EFI PART in ASCII

@@ -1,12 +1,13 @@
-// driver/nvme.c  |  A single polled NVMe transaction in ring 3.
+// driver/nvme.c  |  A single polled NVMe transaction in user mode.
 //
-// The kernel starts us with a reset Q35 controller, zeroed queue pages
+// The kernel starts us with a reset controller, zeroed queue pages
 // and a private stack. Only granted DMA pages have device addresses.
 // See docs/README.md for the grants and fault experiment.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "nvme.h"
+#include "support.h"
 #include "../hal/nvme_regs.h"
 
 enum {
@@ -18,11 +19,6 @@ enum {
 #define REG64(offset) (*(volatile uint64_t *)(uintptr_t)(BAR + (offset)))
 #define RESPONSE(type, offset) (*(volatile type *)(uintptr_t)(CPU + 4 * PAGE + (offset)))
 
-static void fence(void) {
-    // Order ordinary cached RAM and device register accesses on x86.
-    __asm__ volatile("mfence" ::: "memory");
-}
-
 static int wait_status(unsigned expected) {
     // Check Ready, Controller Fatal Status and Shutdown Status together.
     // A bounded poll limits the experiment. Only the HAL can fence DMA.
@@ -30,7 +26,7 @@ static int wait_status(unsigned expected) {
         unsigned status = REG32(CSTS);
         if (status & 2) break;
         if ((status & 15) == expected) return 1;
-        __asm__ volatile("pause");
+        driver_relax();
     }
     return 0;
 }
@@ -44,7 +40,7 @@ static int start(void) {
     REG32(AQA) = nvme_admin_size(DEPTH);
     REG64(ASQ) = DEVICE;
     REG64(ACQ) = DEVICE + PAGE;
-    fence();
+    driver_order();
     // CC.EN with log2 entry sizes 6 (64-byte commands) and 4 (16-byte replies).
     REG32(CC) = ENABLE;
     return wait_status(1);
@@ -64,7 +60,7 @@ static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
     sq[6] = prp;
     sq[10] = word10;
     sq[11] = word11;
-    fence();
+    driver_order();
     REG32(tail) = id; // Publish the new tail only after filling the command.
 
     for (unsigned i = 0; i < 1000000; ++i) {
@@ -72,13 +68,13 @@ static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
         // First lap has phase 1. Check success, ID, queue ID and advanced
         // head before consuming the answer and returning the completion.
         if (last & (1u << 16)) {
-            fence();
+            driver_order();
             if (last != ((1u << 16) | id) || cq[2] != ((queue << 16) | id) || (REG32(CSTS) & 3) != 1)
                 return 0;
             REG32(tail + 4) = id;
             return 1;
         }
-        __asm__ volatile("pause");
+        driver_relax();
     }
     return 0;
 }
@@ -129,7 +125,7 @@ static unsigned run(struct nvme_report *report) {
         // Give QMP a bounded sampling window in this fault fixture only.
         // Then try to read the I/O submission page. Identification has
         // no use for it. Even a successful load of zero is a test failure.
-        for (unsigned i = 0; i < 250000; ++i) __asm__ volatile("pause");
+        for (unsigned i = 0; i < 250000; ++i) driver_relax();
         (void)REG32(0x4000);
         return 4;
     }
@@ -139,10 +135,8 @@ static unsigned run(struct nvme_report *report) {
     return wait_status(1 | (2 << 2)) ? result : 9;
 }
 
-// The kernel enters here with the x64 call stack alignment and no
-// arguments. INT 80h hands RAX to the kernel and retires this instance.
+// Only the built-in driver gets this private request page. The selected
+// user support passes the completion status to its native exit gate.
 void nvme_main(void) {
-    unsigned result = run((struct nvme_report *)0x40207000);
-    __asm__ volatile("int $0x80" :: "a"((uint64_t)result) : "memory");
-    __builtin_unreachable();
+    driver_exit(run((struct nvme_report *)0x40207000));
 }

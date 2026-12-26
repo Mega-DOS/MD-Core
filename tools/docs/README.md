@@ -71,6 +71,7 @@ participate through their including source. A new unit, a removed
 exception or overlapping classifications require an inventory update.
 
 The common set covers [Process](../../microkernel/docs/README.md#follow-a-process-result),
+[NVMe protocol](../../driver/docs/README.md#what-belongs-in-user-support),
 bitmap text, key decoding, monitor buffers, hex input, byte streams,
 transfer framing, [command decisions and PE checks](../../monitor/docs/program.md#how-the-target-participates). Each compiles with the
 freestanding guest flags into a fresh temporary directory. Check the
@@ -193,7 +194,10 @@ compare a reported memory edit with a direct read of guest RAM.
 ## How the driver enters the image
 
 [build_driver](../build.py) compiles the NVMe driver as a separate x64
-program and links it at the fixed user address. The host refuses an
+program and links it at the fixed user address. A [COFF check](../driver_objects.py)
+verifies both machine fields, calls from protocol code to the three user
+operations and the instructions at their definitions. The same check
+runs on both CPU builds under `make portable` before any firmware is needed. The host refuses an
 extra section, directories or an entry outside its one text page. The
 generated header carries the machine code as constant bytes. Only the
 [x64 port](../../hal/x86_64/execution.c) includes this header. It copies

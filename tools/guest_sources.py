@@ -9,6 +9,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 PORTABLE = (
     "display/text.c",
+    "driver/nvme.c",
     "microkernel/process.c",
     "hal/keys.c",
     "monitor/buffers.c",
@@ -38,11 +39,13 @@ EXCEPTIONS = {
         "Uses x64 UEFI protocol layouts and the selected CPU halt path.",
         "Verify the layouts, handoff and exit on both firmware builds.",
     ),
-    "driver/nvme.c": (
-        "NVMe driver and unprivileged CPU support",
-        "Queue ordering, polling and exit use x86 mfence, pause and int 0x80.",
-        "Move these operations to native support. Build the protocol for both CPUs "
-        "and repeat DMA denial, revocation and disk reads on Q35.",
+    "driver/x86_64/support.c": (
+        "x64 user ABI", "Uses MFENCE, PAUSE and the INT 80h exit gate.",
+        "Keep the instructions in the separately linked user library.",
+    ),
+    "driver/aarch64/support.c": (
+        "AArch64 user ABI probe", "Uses DMB SY, YIELD and a provisional SVC 0 binding.",
+        "Keep support native. Verify the exit binding before any Arm user launch.",
     ),
     "hal/x86_64/execution.c": (
         "x64 CPU",

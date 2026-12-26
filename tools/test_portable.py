@@ -37,6 +37,23 @@ class PortableBuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "common.c.*aarch64"):
                 portable.compile_unit(source, "aarch64", Path(tmp) / "bad.obj")
 
+    def test_driver_support_must_match_the_protocol_cpu(self):
+        from driver_objects import check_driver, support
+        with TemporaryDirectory() as tmp:
+            protocol, native = Path(tmp) / "nvme.obj", Path(tmp) / "support.obj"
+            for cpu in ("aarch64", "x86_64"):
+                portable.compile_unit(Path("driver/nvme.c"), cpu, protocol)
+                portable.compile_unit(support(cpu), cpu, native)
+                check_driver(portable.CPUS[cpu], protocol, native)
+            # Preserve the machine field but remove the MFENCE instruction.
+            damaged = native.read_bytes().replace(bytes.fromhex("0faef0"), bytes(3))
+            native.write_bytes(damaged)
+            with self.assertRaisesRegex(ValueError, "driver_order"):
+                check_driver(portable.CPUS["x86_64"], protocol, native)
+            portable.compile_unit(support("aarch64"), "aarch64", native)
+            with self.assertRaisesRegex(ValueError, "support.*x86_64.*aa64"):
+                check_driver(portable.CPUS["x86_64"], protocol, native)
+
     def test_inventory_reports_new_and_retired_units(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
