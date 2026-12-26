@@ -77,8 +77,8 @@ class Discovery(unittest.TestCase):
             code.touch()
             variables.touch()
             if arch == "x86_64":
-                # The UTM engine can run Q35. Its bundled OVMF map
-                # differs from the pinned pair required by this board.
+                # Single-pair work defaults to the local reference kit.
+                # The combined runner supplies UTM's pair explicitly.
                 with self.assertRaisesRegex(ValueError, "firmware"):
                     engine.resolve(arch, self.root)
                 code = self.local / code.name

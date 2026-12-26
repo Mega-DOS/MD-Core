@@ -109,9 +109,13 @@ def resolve(arch, output, qemu=None, resources=None, code=None, variables=None):
 def flash(work, code, variables):
     shutil.copyfile(code, work / "code.fd")
     shutil.copyfile(variables, work / "vars.fd")
+    return variable_format(work / "vars.fd")
+
+
+def variable_format(template):
     # UTM ships a qcow2 template with the same .fd suffix as raw
     # flash. Name the format explicitly on the private writable copy.
-    with (work / "vars.fd").open("rb") as stream:
+    with template.open("rb") as stream:
         header = stream.read(80)
     fmt = "raw"
     if header.startswith(b"QFI\xfb"):
@@ -131,6 +135,7 @@ def describe(engine, image, disk):
     version = subprocess.check_output([engine.qemu, "--version"], text=True, timeout=10).splitlines()[0]
     print(version)
     result = dict(qemu=str(engine.qemu), version=version,
+                  code_format="raw", vars_format=variable_format(engine.variables),
                   resources=str(engine.resources) if engine.resources else None,
                   code=str(engine.code), variables=str(engine.variables),
                   qemu_sha256=sha256(engine.qemu.read_bytes()).hexdigest())

@@ -6,12 +6,13 @@
 
 ## Check both UEFI guests
 
-From the checkout root run `make regression`. Repeat in the same checkout
-with `make regression REGRESSION_ARGS=--arm-first` to reverse the build
-and boot order. Both runs leave the PC monitor and Arm checkpoint in
-[separate output directories](#select-the-cpu-and-board). Compare the
-EFI and disk digests across runs. Save the first reports before the
-second run if you want to keep both.
+Run `make regression` from the checkout root. The runner builds the
+x86-64 monitor once. It boots a fresh copy of the same disk with each
+pair, both serial-only and with standard VGA. It repeats the full Q35
+suite for each pair, then runs the [Arm checkpoint](#boot-the-arm-checkpoint).
+Use `make regression REGRESSION_ARGS=--arm-first` for the opposite CPU
+order. The two CPUs have [separate build outputs](#select-the-cpu-and-board).
+Save the first reports before repeating the run.
 
 ### Prepare the host
 
@@ -35,7 +36,15 @@ engines from UTM 5.0.9.
    `make run Q35_ARGS="--code $fw/edk2-x86_64-code.fd --vars $fw/edk2-i386-vars.fd"`.
    [Q35 discovery](../../hal/docs/README.md#where-the-pcie-window-came-from)
    checks the PCIe window at startup for either pair.
-3. Supply the [ArmVirt pair](#boot-the-arm-checkpoint) or leave both
+3. Supply UTM 5.0.9's x86 code and variables as well. The defaults
+   use the same two filenames under `/Applications/UTM.app/Contents/Resources/qemu`.
+   On any host, supply both paths together with `--utm-code` and `--utm-vars`
+   to use local copies. The [fixture manifest](../ovmf.json) identifies
+   both code/template combinations by SHA-256. A partial, duplicate,
+   changed or mixed pair fails before the PC boots. The reference variables
+   are raw and UTM's use qcow2. Both code images are raw. These identities
+   belong to the regression. The guest discovers its resources at boot.
+4. Supply the [ArmVirt pair](#boot-the-arm-checkpoint) or leave both
    local Arm files absent to use UTM's installed templates. Each guest
    gets a private variables copy and fresh GPT disk with a temporary
    overlay. The runner refuses variable containers that depend on an
@@ -49,6 +58,7 @@ all inputs separately. Omit either resources flag if unneeded.
 python3 -Bu tools/regression.py \
   --q35-qemu "$pc_qemu" --q35-resources "$pc_roms" \
   --q35-code "$ovmf" --q35-vars "$pc_vars" \
+  --utm-code "$utm_x86_code" --utm-vars "$utm_i386_vars" \
   --virt-qemu "$arm_qemu" --virt-resources "$arm_roms" \
   --virt-code "$armvirt" --virt-vars "$arm_vars"
 ```
@@ -63,14 +73,27 @@ linked image. Then look under `.build/regression/`.
 
 | Report | What a pass establishes |
 | --- | --- |
-| `q35.json` | The x86-64 monitor reached COM1 and completed the full `make test` guest suite. QMP and serial checks cover protected execution, BREAK and CONT, DMA denial and revocation, driver recovery, and [independent sector reads](#how-to-check-native-reads). |
+| `q35.json` | Reference OVMF, raw variables. COM1 and PS/2 worked on Q35 with the 1280 × 800 display. The serial-only boot also answered commands. |
+| `q35-utm.json` | UTM OVMF, qcow2 variables. The same checks passed with 800 × 600 and serial-only. EFI and disk SHA-256 values match the reference run. |
 | `virt.json` | Two fresh boots reported [native entry and a balanced memory ledger](../../boot/docs/README.md#armvirt-serial-checkpoint) on PL011. The invalid handoff produced only the refusal marker. Arm stops there. User execution, interrupts, independent NVMe reads, SMMU isolation and an interactive monitor remain open. |
+
+Both PC reports require the full `make test` guest suite, including
+protected execution, BREAK and CONT, DMA denial and revocation, driver
+recovery, [sector comparisons](#how-to-check-native-reads) and replaced
+disk refusal. Inspect `boots.serial` and `boots.vga` for actual command
+replies, the ledger, ECAM and NVMe ranges. The VGA entry includes GOP
+geometry, the framebuffer range and a keyboard reply. The runner checks
+the original firmware files again after each suite, including on failure.
 
 Each JSON report includes the target, CPU, memory, compiler, command
 arguments, emulator version, firmware and image hashes, checked serial
 output and outcome when available. Replay the command arrays from the
 root with `ARCH` and `PLATFORM` set to the report's `arch` and `board`.
 The matching logs and `host.log` keep command output and diagnostics.
+Each Q35 launch logs its mode and actual QEMU arguments. The monitor,
+screen and keyboard checks must finish before a runner can publish
+both prompts. The last launch helps identify a failed or timed-out boot.
+Individual screenshot files in `.build/` show the most recent run.
 
 The first failing step stops the run. A pending report means the target
 has no result from this attempt. A successful host check or a marker

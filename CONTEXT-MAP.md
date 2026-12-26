@@ -71,7 +71,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 
 | Question | Read | Follow in the source |
 | --- | --- | --- |
-| How do I check both UEFI guests? | [Prepare the host and read both reports](tools/docs/README.md#check-both-uefi-guests) | [Combined run](tools/regression.py) → [Engine and firmware selection](tools/engine.py) · [Failure fixtures](tools/test_regression.py) |
+| How do I check both UEFI guests? | [Prepare the host and read all three reports](tools/docs/README.md#check-both-uefi-guests) | [Combined run](tools/regression.py) → [Engine and firmware selection](tools/engine.py) · [Failure fixtures](tools/test_regression.py) |
 | What selects the CPU and the board? | [Port selection](tools/docs/README.md#select-the-cpu-and-board) · [HAL responsibilities](hal/docs/README.md#cpu-and-board-responsibilities) | [Build inputs](tools/ports.py) → [CPU](hal/x86_64/cpu.h) · [Board](hal/q35/board.h) → [Timer](hal/q35/timer.c) |
 | Which code can build on both CPUs? | [Portability rule](docs/adr/0001-guest-portability.md) · [Run the host check](tools/docs/README.md#check-guest-portability) | [Inventory](tools/guest_sources.py) → [Compile and inspect](tools/portable.py) → [Failure fixtures](tools/test_portable.py) |
 | How do C and assembly become a bootable disk? | [Host tools](tools/docs/README.md) | [compile_image](tools/build.py) → [disk_image](tools/disk.py) → [guest](tools/q35.py) |

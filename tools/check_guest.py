@@ -138,6 +138,14 @@ def banner(port):
     return ready
 
 
+def boot_record(port, ready, status, help_reply, memory_map):
+    # Preserve the observed command replies and hardware ranges while
+    # the guest is still running. The serial test deliberately resets it.
+    return dict(prompt=ready, status=status, help=help_reply, map=memory_map,
+                ecam=region_range(port, "pcie-mmcfg-mmio"),
+                nvme=region_range(port, "nvme-bar0"))
+
+
 def check(port, output):
     ready = banner(port)
 
@@ -152,7 +160,7 @@ def check(port, output):
             require(result == expected, f"{command!r} expected {expected!r}, got {result!r}")
         return result
 
-    exchange("HELP", HELP)
+    help_reply = exchange("HELP", HELP)
     exchange("TEST FAIL", "FAIL  expected test failure\r\n*")
     exchange("HELP", HELP)
     status = exchange("STATUS")
@@ -165,6 +173,7 @@ def check(port, output):
             and r"\EFI\BOOT\BOOTX64.EFI".encode("utf-16le").hex().upper() in file, "Boot path")
     require(f"map entries {len(regions)}\r\n" in status and header.startswith("UEFI type"),
             "Truncated memory map")
+    serial = boot_record(port, ready, status, help_reply, boot)
     output.write_bytes((status + "\r\n" + boot).encode())
     for address in (lo, hi):
         exchange(f"peek {address:x}", f"Physical {address:X}  00\r\n*")
@@ -182,7 +191,8 @@ def check(port, output):
     print("host    BREAK during a partial line")
     port.write(b"TE")
     time.sleep(0.02)
-    require(port.send_break() == b"BREAK\r\n*", "No guest BREAK")
+    serial["break"] = port.send_break().decode()
+    require(serial["break"] == "BREAK\r\n*", "No guest BREAK")
     exchange("ST FAIL", "Unknown command or arguments. Try HELP\r\n*")
     exchange("help", HELP)
     # A hardware entry on an independent emergency stack must actually
@@ -191,4 +201,4 @@ def check(port, output):
     stop = b"\r\nSTOP  processor exception\r\n"
     require(port.until(stop) == stop and port.proc.wait(timeout=5) == 0, "Emergency stop failed")
     print("QMP    injected NMI, guest reported processor exception and reset")
-    return ready
+    return serial

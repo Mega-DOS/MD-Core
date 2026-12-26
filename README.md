@@ -32,7 +32,7 @@ make test-process # Run Process with a scripted CPU and real buffers on the host
 make build    # Cross-build .build/monitor.efi
 make test-host # Run host checks without either emulator
 make test     # Run host checks and the full Q35 suite
-make regression # Run host checks, Q35 and the Arm UEFI checkpoint
+make regression # Run host checks, both Q35 OVMF pairs and the Arm UEFI checkpoint
 make programs # Cross-build count, copy and the stream test programs
 make billy    # Exercise hand entry, editing and privileged transfer on Q35
 make native   # Exercise programs, streams, driver recovery and native reads
@@ -49,10 +49,13 @@ default to `ARCH=x86_64 PLATFORM=q35`. Run `make arm` to boot the separate
 [AArch64 UEFI checkpoint](boot/docs/README.md#armvirt-serial-checkpoint).
 The Arm guest stops after memory accounting and serial output.
 
-For the [two-guest regression](tools/docs/README.md#check-both-uefi-guests),
-use both COFF targets and both QEMU engines. Supply the pinned OVMF pair
-above even with UTM. ArmVirt can come from UTM or separate firmware
-files. The run writes one report per guest under `.build/regression/`.
+For the [combined regression](tools/docs/README.md#check-both-uefi-guests),
+use both COFF targets and both QEMU engines. Supply the reference pair
+above and UTM 5.0.9's x86 pair, either installed or with explicit paths.
+The runner builds Q35 once, checks both firmware pairs with and without
+VGA, and runs ArmVirt separately. Look for `q35.json`, `q35-utm.json`
+and `virt.json` under `.build/regression/`. Single-pair `make test` and
+`make arm` remain independent.
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
 for a real serial line BREAK or `:quit` to exit. These two commands belong

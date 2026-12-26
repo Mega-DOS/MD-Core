@@ -12,7 +12,7 @@ from typing import NamedTuple
 import re
 import time
 
-from check_guest import HELP, banner, check_status, physical, region_range, require
+from check_guest import HELP, banner, boot_record, check_status, physical, region_range, require
 from screen import capture, save_screen
 
 
@@ -164,3 +164,5 @@ def check_screen(port, directory, supported):
     compare(port, directory / "scroll.png", transcript)
     require(port.line(b"HELP").decode() == HELP, "Lost serial input after scroll")
     compare(port, directory / "after-scroll.png", transcript + "HELP\r\n" + HELP)
+    return dict(boot_record(port, ready, status, help_text, regions), gop=mode._asdict(),
+                framebuffer=region_range(port, "vga.vram"))

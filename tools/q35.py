@@ -257,6 +257,9 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                     *extra]
             if resources:
                 args.extend(["-L", resources.resolve()])
+            # Flush before launch so the supervisor can name even a timed-out boot.
+            mode = "vga" if any(arg.startswith("VGA,") for arg in extra) else "serial"
+            print(f"Q35 mode={mode}", json.dumps(list(map(str, args))), flush=True)
             started = time.monotonic()
             with subprocess.Popen(args, cwd=work, pass_fds=(child.fileno(),), bufsize=0,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
@@ -406,7 +409,7 @@ def main():
                 return operate(port, greeting)
             return interactive(port, greeting, args.display)
         from check_guest import check
-        marker = check(port, BUILD / "handoff.txt")
+        serial = check(port, BUILD / "handoff.txt")
     print("\nExtra PCI device, same disk")
     with guest(*base, extra=("-device", "qemu-xhci,addr=0x3")) as port:
         transcript, _ = port.proc.communicate(timeout=30)
@@ -417,14 +420,14 @@ def main():
     from check_screen import check_screen
     print("\nStandard VGA, same disk")
     with guest(*base, extra=vga) as port:
-        check_screen(port, BUILD, supported=True)
+        display = check_screen(port, BUILD, supported=True)
     print("\nUnsupported VGA window, same disk")
     with guest(*base, extra=("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=8")) as port:
         check_screen(port, BUILD, supported=False)
     from check_keyboard import check_absent, check_keyboard
     print("\nPS/2 and COM1 together")
     with guest(*base, extra=vga) as port:
-        check_keyboard(port, BUILD)
+        display["keyboard_help"] = check_keyboard(port, BUILD)
     from check_buffers import check_buffers, inventory
     print("\nNamed monitor buffers")
     with guest(*base, extra=vga) as port:
@@ -444,7 +447,8 @@ def main():
         check_artifacts(port, BUILD)
     check_dma(guest, base, vga, BUILD, BANNER)
     check_native(base, vga)
-    evidence(args.record, inputs, [marker])
+    inputs["boots"] = {"serial": serial, "vga": display}
+    evidence(args.record, inputs, [serial["prompt"], display["prompt"]])
     print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
 
 

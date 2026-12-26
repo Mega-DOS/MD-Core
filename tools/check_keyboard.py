@@ -22,7 +22,8 @@ def check_keyboard(port, directory):
     type_keys(port, "\bp")
     compare(port, directory / "edited.png", transcript, "HELP")
     tap(port, "ret")
-    require(port.until(b"*").decode() == HELP, "Keyboard HELP differs from serial HELP")
+    help_reply = port.until(b"*").decode()
+    require(help_reply == HELP, "Keyboard HELP differs from serial HELP")
     transcript += "HELP\r\n" + HELP
 
     # A serial command can run without swallowing a local draft. The
@@ -109,6 +110,7 @@ def check_keyboard(port, directory):
     type_keys(port, "help\r")
     require(port.until(b"*").decode() == HELP, "No keyboard recovery after overflow")
     print("PS/2   live edits, independent lines, scratch readback, bounds and recovery passed")
+    return help_reply
 
 
 def check_absent(port, directory):
