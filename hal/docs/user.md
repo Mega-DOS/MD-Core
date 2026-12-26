@@ -6,7 +6,7 @@
 
 Type `TEST USER`. The guest prints `User CS 33  exit 51`. Both numbers
 describe the same selector. The processor saves it in hex on entry to
-the kernel. The five bytes in [process.c](../../microkernel/process.c)
+the kernel. The five bytes in [the x64 fixture](../x86_64/execution.c)
 copy CS into AX and ask to exit with that value in decimal. The bottom
 two bits of `0x33` are both set. That means ring 3.
 
@@ -36,7 +36,9 @@ It restores integer registers from a supervisor-only frame. On first
 entry RCX points to MDLP, RDX holds its byte length and the other
 general registers start clear. `iretq` consumes RIP, CS, flags, RSP and SS,
 enabling interrupts as the processor changes privilege. The user stack holds no kernel return
-address. See the [Intel system programming manual, volume 3](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+address. For the built-in C driver, `cpu_prepare` lowers the initial
+stack pointer by 40 bytes for the x64 argument slots and return slot.
+The driver exits through the gate. See the [Intel system programming manual, volume 3](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
 Ring 3 can call two interrupt gates. `int 80h` exits, while
 [`int 81h`](../../monitor/docs/program.md#counted-raw-transfers) requests a stream operation.
@@ -53,9 +55,17 @@ marks all four selectors once, then reads them through QMP across ticks
 and a BREAK followed by CONT.
 [The build](../../tools/build.py) checks the pushes and pops in both directions.
 
+On return, [the x64 port](../x86_64/execution.c) translates the saved
+vector into a [CPU event](../execution.h). An exit carries the full RAX.
+A stream call carries the operation, handle, packed bytes and count.
+Process checks the request. The port writes the answer into RAX, the
+count into R8 for counted calls and read bytes into RDX for reads. The
+original byte write preserves R8. The next entry starts after `int 81h`.
+
 Now type `TEST FAULT`. It asks the CPU to write a byte in the monitor's
 scratch page. Fault 14 is a page fault. Error 7 combines protection,
-write and user bits. CR2 names the refused address. The monitor keeps its
+write and user bits. The port reads CR2 only for this
+vector. It marks the address as present even if CR2 is zero. The monitor keeps its
 scratch byte and its reservations. A kernel fault still stops the machine.
 [The guest test](../../tools/check_process.py) repeats both commands,
 checks the actual RAM and walks the original page tables after return.
@@ -68,14 +78,15 @@ asks the [Q35 timer](../q35/timer.c) to arm the local APIC for one countdown bef
 expires, vector 0x50 saves the exact interrupted context on the privilege
 stack. The kernel masks the timer and acknowledges the interrupt.
 
-On every tick [the kernel](../../microkernel/process.c) checks RIP against
-the three instruction boundaries in that loop, checks RSP and both copies
-of the marker, and requires RAX to advance. It resumes with the saved
-flags, so even a tick between the compare and the branch is safe. After
-four interruptions the kernel changes just the compared byte. The
-resumed program reaches UD2, which deliberately raises fault 6. The
-next launch gets a clean stack. Process copies selected CPU values into a
-read-only observation before the Monitor sees them. The live frame stays
-private to HAL and Process, so displaying `REGS` cannot change a later
-`CONT`. The countdown demonstrates preemption on this guest and makes no
-promise about real time.
+On each tick the x64 port checks RIP against the three instruction
+boundaries in the loop, checks RSP and both copies of the marker and
+requires RAX to advance. Resuming with saved flags also works between
+the compare and the branch. After four good ticks [Process](../../microkernel/process.c)
+asks the port to change just the compared byte. The program reaches UD2,
+which deliberately raises fault 6. This fault carries no address.
+
+The next launch gets a clean stack. Only the HAL can restore the live
+frame. The Monitor [decodes a copy](../x86_64/diagnostics.h) for `REGS`.
+Try the [unsafe stack check](../../tools/check_program_image.py) in
+`make native`. It checks that a refused `CONT` leaves the same registers
+visible before `ABORT`.

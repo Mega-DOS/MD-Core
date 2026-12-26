@@ -6,6 +6,10 @@
 
 The machine-specific part of the bootstrap core that controls privileged processor operations and hardware protection.
 
+**CPU event**
+
+The reason user execution [returned to the kernel](execution.h). A call requests a service, preemption gives the kernel a scheduling choice, and an exit or fault ends execution. The HAL keeps the saved registers private.
+
 **Firmware handoff**
 
 The transfer of control from firmware and the boot program to the native system. The system assumes responsibility for resources and device activity inherited at handoff.

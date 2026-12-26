@@ -7,18 +7,18 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../hal/hal.h"
+#include "../hal/execution.h"
 #include "../driver/nvme.h"
 
 enum outcome { REFUSED, EXITED, FAULTED, SUSPENDED };
-enum fixture { SIMPLE, DENIED, SPINNER };
 
 // This is a value snapshot. It cannot alter the frame used by CONT.
 // The data pointer, when present, lasts until the next Process launch.
 struct process_result {
     enum outcome outcome;
-    uint64_t cs, rip, rsp, rax, rbx, rcx, rdx, flags;
-    uint64_t vector, error;
+    struct cpu_diagnostics diagnostic;
+    uint64_t status; // Only EXITED carries a status.
+    bool has_fault_address;
     uintptr_t fault_address;
     unsigned ticks;
     bool resumable;

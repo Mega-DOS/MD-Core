@@ -1,12 +1,14 @@
 // monitor/monitor.c  |  Turn serial and keyboard input into monitor commands.
 //
 // The monitor runs with kernel privileges. Keep raw input separate from
-// dispatch and limit byte edits to scratch RAM. See docs/README.md.
+// dispatch and limit byte edits to scratch RAM. Decode the x64 copy
+// only for display. See docs/README.md and ../hal/docs/user.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "monitor.h"
 #include "../microkernel/process.h"
+#include "diagnostics.h"
 #include "buffers.h"
 #include "hex.h"
 #include "program.h"
@@ -127,14 +129,15 @@ static void report(const struct handoff *boot, const struct machine *state) {
 static void registers(const struct machine *state) {
     struct process_result saved;
     if (process_snapshot(state, &saved)) {
-        text("User CS "); number(saved.cs, 16);
-        text("  RIP "); number(saved.rip, 16);
-        text("  RSP "); number(saved.rsp, 16);
-        text("  RAX "); number(saved.rax, 16);
-        text("\r\nRBX "); number(saved.rbx, 16);
-        text("  RCX "); number(saved.rcx, 16);
-        text("  RDX "); number(saved.rdx, 16);
-        text("  FLAGS "); number(saved.flags, 16); text("\r\n");
+        const struct x64_diagnostics view = x64_decode(&saved.diagnostic);
+        text("User CS "); number(view.cs, 16);
+        text("  RIP "); number(view.rip, 16);
+        text("  RSP "); number(view.rsp, 16);
+        text("  RAX "); number(view.rax, 16);
+        text("\r\nRBX "); number(view.rbx, 16);
+        text("  RCX "); number(view.rcx, 16);
+        text("  RDX "); number(view.rdx, 16);
+        text("  FLAGS "); number(view.flags, 16); text("\r\n");
         return;
     }
     struct registers r;
@@ -360,17 +363,18 @@ static void result(struct process_result event) {
         text("Launch refused\r\n");
         return;
     }
-    if (event.ticks == 4 && event.vector == 6) {
-        text("Timer 4 preemptions  progress "); number(event.rax, 10);
+    const struct x64_diagnostics view = x64_decode(&event.diagnostic);
+    if (event.ticks == 4 && view.vector == 6) {
+        text("Timer 4 preemptions  progress "); number(view.rax, 10);
         text("  stack intact\r\n");
     }
-    text("User CS "); number(event.cs, 16);
+    text("User CS "); number(view.cs, 16);
     if (event.outcome == EXITED) {
-        text("  exit "); number(event.rax, 10);
+        text("  exit "); number(event.status, 10);
     } else {
-        text("  fault "); number(event.vector, 10);
-        text("  error "); number(event.error, 16);
-        if (event.vector == 14) {
+        text("  fault "); number(view.vector, 10);
+        text("  error "); number(view.error, 16);
+        if (event.has_fault_address) {
             text("  address "); number(event.fault_address, 16);
         }
     }
@@ -393,7 +397,7 @@ static void finish_writer(buffer_id id, enum outcome outcome, bool success, cons
 static void release_program(struct process_result event) {
     // Once Process retires the grants, a failed tool can still leave a
     // good log. Losing that log cannot undo an otherwise good artifact.
-    finish_writer(streams.output, event.outcome, !event.rax && !event.output_failed,
+    finish_writer(streams.output, event.outcome, !event.status && !event.output_failed,
                   "Output incomplete\r\n");
     finish_writer(streams.diagnostics, event.outcome, !event.diagnostics_failed,
                   "Diagnostics incomplete\r\n");
@@ -474,12 +478,13 @@ static void storage(const struct machine *state, const struct handoff *boot,
                     enum nvme_operation mode, uint64_t lba) {
     struct process_result event = process_driver(state, mode, lba);
     if (event.outcome == REFUSED) { text("Launch refused\r\n"); return; }
-    if (event.vector == 14) {
+    const struct x64_diagnostics view = x64_decode(&event.diagnostic);
+    if (event.has_fault_address) {
         text("Driver fault "); number(event.fault_address, 16);
-        text("  CS "); number(event.cs, 16); text("  controller stopped\r\n");
+        text("  CS "); number(view.cs, 16); text("  controller stopped\r\n");
         return;
     }
-    if (mode == NVME_READ_BLOCK && event.outcome == EXITED && event.rax == 2) {
+    if (mode == NVME_READ_BLOCK && event.outcome == EXITED && event.status == 2) {
         text("READ out of range\r\n");
         return;
     }
@@ -487,8 +492,8 @@ static void storage(const struct machine *state, const struct handoff *boot,
     // The monitor still decides whether this is the intended boot disk.
     const struct nvme_report *r = event.data;
     if (!r) {
-        text("Driver failed  vector "); number(event.vector, 10);
-        text("  code "); number(event.rax, 10); text("\r\n");
+        text("Driver failed  vector "); number(view.vector, 10);
+        text("  code "); number(event.status, 10); text("\r\n");
         return;
     }
     if (mode == NVME_READ_BLOCK) {
@@ -506,7 +511,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     text(" NS "); number(r->nsid, 10);
     text(" blocks "); number(r->blocks, 10);
     text(" bytes "); number(r->block_bytes, 10);
-    text("  CS "); number(event.cs, 16); text("\r\n");
+    text("  CS "); number(view.cs, 16); text("\r\n");
 }
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {

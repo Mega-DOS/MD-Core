@@ -9,6 +9,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 PORTABLE = (
     "display/text.c",
+    "microkernel/process.c",
     "hal/keys.c",
     "monitor/buffers.c",
     "monitor/hex.c",
@@ -40,6 +41,11 @@ EXCEPTIONS = {
         "Queue ordering, polling and exit use x86 mfence, pause and int 0x80.",
         "Move these operations to native support. Build the protocol for both CPUs "
         "and repeat DMA denial, revocation and disk reads on Q35.",
+    ),
+    "hal/x86_64/execution.c": (
+        "x64 CPU",
+        "Owns the native frame, selector checks, diagnostics, driver entry and probe instructions.",
+        "The native adapter and embedded driver image must match the selected CPU.",
     ),
     "hal/x86_64/takeover.S": (
         "x64 CPU",
@@ -101,13 +107,6 @@ EXCEPTIONS = {
         "Programs Intel VT-d tables and requests CPU cache maintenance.",
         "Remapping stays with the board.",
     ),
-    "microkernel/process.c": (
-        "Microkernel Process and x64 CPU",
-        "Reads and writes the x64 frame, checks selectors and flags, reads CR2 "
-        "and embeds x86 test code.",
-        "Move frame handling and probes to the CPU. Exercise calls, exits, faults, "
-        "preemption and unsafe resume with a synthetic CPU.",
-    ),
     "microkernel/start.c": (
         "Microkernel accounting and Q35 board",
         "Bounds the image by a zero-based Q35 RAM bank ending at 128 MiB "
@@ -123,8 +122,8 @@ EXCEPTIONS = {
     ),
     "monitor/monitor.c": (
         "Monitor, x64 CPU and Q35 board",
-        "Prints x64 registers and Q35 memory totals and interprets RAX as exit status.",
-        "Use target-rendered snapshots, supplied memory totals and explicit Process status. "
+        "Presents x64 diagnostics and Q35 memory totals.",
+        "Use target-rendered snapshots and supplied memory totals. "
         "Test REGS and completion without x86 registers.",
     ),
     "monitor/program.c": (

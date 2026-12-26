@@ -36,6 +36,7 @@ class CPU:
 CPUS = {
     "x86_64": CPU("x86_64", 0x8664, ("boot/efi.S", "hal/x86_64/takeover.S",
                                     "hal/entry.S", "hal/switch.S", "hal/handoff.S",
+                                    "hal/x86_64/execution.c",
                                     "hal/protection.c"), 16384),
     "aarch64": CPU("aarch64", 0xaa64, (), 16384),
 }

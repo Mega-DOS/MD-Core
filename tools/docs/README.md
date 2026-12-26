@@ -70,8 +70,9 @@ test directories in display, HAL, microkernel and monitor. Headers
 participate through their including source. A new unit, a removed
 exception or overlapping classifications require an inventory update.
 
-The first common set covers bitmap text, key decoding, monitor buffers,
-hex input, byte streams and transfer framing. Each compiles with the
+The common set covers [Process](../../microkernel/docs/README.md#follow-a-process-result),
+bitmap text, key decoding, monitor buffers, hex input, byte streams and
+transfer framing. Each compiles with the
 freestanding guest flags into a fresh temporary directory. Check the
 first little-endian COFF word for AMD64 (`8664`) or ARM64 (`AA64`).
 No object enters the guest build. The command prints the compiler,
@@ -194,9 +195,10 @@ compare a reported memory edit with a direct read of guest RAM.
 [build_driver](../build.py) compiles the NVMe driver as a separate x64
 program and links it at the fixed user address. The host refuses an
 extra section, directories or an entry outside its one text page. The
-generated header carries the machine code as constant bytes. The
-kernel copies them into the private user page on each launch. Its own
-call graph has no call into the driver.
+generated header carries the machine code as constant bytes. Only the
+[x64 port](../../hal/x86_64/execution.c) includes this header. It copies
+the bytes to the user code page and supplies the entry offset to Process.
+The kernel call graph has no call into the driver.
 
 [The live test](../check_storage.py) identifies the namespace, faults
 the driver on an unmapped page and tries again. It checks the live

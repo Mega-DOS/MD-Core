@@ -27,48 +27,47 @@ operations. A failure such as an unknown device prevents the later calls.
 
 ## Follow a Process result
 
-[Process](../process.c) owns one Stage 0 slot. On an uploaded `RUN`, the
-Monitor validates a complete buffer and Process copies the staged bytes into
-its own code page. The [HAL](../../hal/docs/user.md) maps the page read-only
-and executable before entering ring 3. The live CPU frame and code page are
-private to HAL and Process.
+[Process](../process.c) owns one Stage 0 slot. On `RUN`, the Monitor checks
+the uploaded image and pins the named buffers. Process copies the code
+and writes only the supplied [stream grants](../../monitor/docs/program.md#choosing-streams)
+into the read-only launch page. It keeps the buffer identities, source
+cursor and two independent writer records private.
 
-For [a launch with streams](../../monitor/docs/program.md#choosing-streams),
-`bind_streams` puts only the supplied grants on the read-only launch page.
-Process keeps a private source cursor and two writer records. Each writer
-has its own buffer identity and failure flag. The program knows only its
-local handles. `stream_call` checks the operation and handle on each trap.
+Follow one trip through `execute`. Process supplies an entry offset and the
+launch record length. [The CPU port](../../hal/x86_64/execution.c) prepares
+its private frame. The HAL maps the pages. Each `cpu_step` returns one
+[event](../../hal/execution.h).
 
-A counted read or write fits in registers. `int 81h` saves the next
-instruction. Process records the status in RAX, the count in R8 and any
-read bytes in RDX before testing for BREAK. The original one-byte write
-preserves R8. A suspended slot retains its cursor, both writer records
-and the launch page. The [lifetime checks](../../tools/check_streams.py)
-interrupt the same producer twice between writes.
+| Event | What Process does next |
+| --- | --- |
+| Call | Check the operation, handle and bounds before moving any bytes. Give the answer to the CPU port before checking BREAK. |
+| Preemption | Decide whether to run again, suspend an upload or finish a bounded test. The port checks whether the saved state is safe to restore. |
+| Exit | Keep all 64 bits of the status, including a failure whose low 32 bits are zero. |
+| Fault | Report an address only when the CPU supplied one. A fault at zero has an address. |
 
-A terminal result copies both failure flags before Process clears its
-bindings and launch entries. The Monitor decides [which results are
-complete](../../monitor/docs/program.md#which-result-can-another-tool-use).
-For example, a good diagnostic log can explain a nonzero exit even though
-the output is unsuitable for another tool.
+A BREAK can arrive during a write. The port already saved the next
+instruction and encoded the confirmed byte count, so `CONT` cannot repeat
+that write. Suspension removes the user mappings but keeps the launch
+page, stack, grants, cursor and pins. `REGS` sees a diagnostic copy.
+Process checks the slot, machine readiness and CPU safety again on
+`CONT`. An unsafe stop stays inspectable until `ABORT` clears the slot.
+A refused launch leaves it alone.
 
-A timer, exit or fault returns to Process first. Process copies selected
-registers and fault facts into a value result, then clears the private frame
-on a terminal return. A BREAK during an uploaded `RUN` leaves the frame and
-stack in the slot; `REGS` gets a read-only snapshot, and `CONT` checks that
-frame again before resuming it. An unsafe frame stays inspectable until
-`ABORT`, which clears its private frame and diagnostic data. Built-in tests
-finish or fault at the prompt and do not leave a suspended slot. A refused
-`RUN` never changes an existing suspended frame. The Monitor keeps the
-named buffer pinned until the run ends or is aborted.
+On completion Process copies each writer's failure flag before clearing
+the slot. The Monitor decides [which results are complete](../../monitor/docs/program.md#which-result-can-another-tool-use).
+A complete log can explain a nonzero exit that makes the output unusable.
 
-The built-in NVMe driver uses the same result path. Process disconnects its
-user mapping, then HAL stops the controller and revokes DMA access. Only a
-successful driver exit after that retirement carries a data pointer to the
-Monitor. The Monitor separately checks the firmware boot identity before
-showing disk bytes. If HAL cannot prove safe retirement, it stops the machine
-instead of returning a result. [The Q35 checks](../../tools/check_storage.py)
-observe the live grants and the retired controller independently.
+The NVMe driver cannot be continued at the prompt. Process removes its
+user mapping, then asks the HAL to stop the controller and revoke DMA.
+Failed retirement stops the machine. Only a successful exit after
+retirement can supply a report. The Monitor checks the firmware boot
+identity before showing disk bytes.
+
+Run `make test-process` to feed [scripted events](../tests/test_process.c)
+through the same Process and buffer code on the host. Run `make portable`
+to compile Process for both CPUs. On Q35, `make native` exercises
+[the real entry path](../../hal/docs/user.md), [interrupted writes](../../tools/check_streams.py)
+and [driver retirement](../../tools/check_storage.py).
 
 ## Read a line of MAP
 

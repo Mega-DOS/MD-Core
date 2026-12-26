@@ -4,7 +4,8 @@
 
 `RUN name [input [output [log]]]` reads a complete program image from
 a named monitor buffer and validates the entire image before execution. [The microkernel](../../microkernel/process.c) owns the
-private pages and saved state. [The HAL](../../hal/docs/user.md) controls entry.
+private pages and grants. [The HAL](../../hal/docs/user.md) owns the saved
+CPU state and controls entry.
 
 ## Accepted image
 
@@ -113,7 +114,7 @@ Without it the program exits 1, even if it received a diagnostic grant.
 
 For this Stage 0 byte call, put 1 in RAX, the handle in RCX and the byte
 (0 through 255) in RDX. Zero the upper bits. Execute `int 81h`. The CPU
-saves the following instruction address. Process returns 0 in RAX for a
+saves the following instruction address. The x64 port returns 0 in RAX for a
 successful append or 1 for failure. The other general registers and saved
 flags are preserved. No program address is passed. The original byte call
 treats an unknown handle as an output failure when output was granted. See the

@@ -49,7 +49,6 @@ struct input console_read(void);
 // While a transfer owns the console, ignore local typing. On a failed
 // transfer, wait for the Q35 adapter to replace the entire byte stream.
 int serial_read(void);
-bool process_break(void);
 int serial_after_reset(void);
 uint64_t serial_interrupts(void);
 [[noreturn]] void stop(const char *reason);

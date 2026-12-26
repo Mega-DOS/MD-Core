@@ -6,6 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "uart.h"
+#include "execution.h"
 #include "board.h"
 #include "cpu.h"
 #include "keyboard.h"

@@ -28,6 +28,7 @@ an explicit QEMU data directory.
 
 ```sh
 make portable # Compile common guest C to x86-64 and AArch64 COFF on the host
+make test-process # Run Process with a scripted CPU and real buffers on the host
 make build    # Cross-build .build/monitor.efi
 make test     # Run host checks and the disposable guest suite
 make programs # Cross-build count, copy and the stream test programs

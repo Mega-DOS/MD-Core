@@ -54,6 +54,22 @@ def check_exit(port):
         result = port.line(b"RUN DONE")
         require(result == b"Running\r\nUser CS 33  exit 42\r\n*", f"Bad user exit: {result!r}")
 
+    # MOVABS RAX,2^40 / INT 80h. Losing the high word would promote a
+    # failed artifact to COMPLETE. The independent log still succeeds.
+    for name in (b"WIDE 4K", b"WO 8", b"WE 8"):
+        require(port.line(b"CREATE " + name) == b"OK\r\n*", f"Create {name!r}")
+    code = b"\x48\xb8" + (1 << 40).to_bytes(8, "little") + b"\xcd\x80"
+    upload(port, "WIDE", executable(code))
+    result = port.line(b"RUN WIDE - WO WE")
+    require(result == b"Running\r\nOutput incomplete\r\nUser CS 33  exit 1099511627776\r\n*",
+            f"Bad wide exit: {result!r}")
+    inventory = port.line(b"BUFFERS").decode()
+    for name, state in (("WO", "INCOMPLETE"), ("WE", "COMPLETE")):
+        require(f"{name:16}{0:10}{8:10}  {state}\r\n" in inventory, f"Bad {name} completion")
+    for name in (b"WIDE", b"WO", b"WE"):
+        require(port.line(b"DROP " + name) == b"OK\r\n*", f"Drop {name!r}")
+    print("Exit 2^40 kept the output incomplete and the log complete")
+
 
 def check_output(port):
     from artifacts import export
@@ -301,6 +317,11 @@ def check_unsafe(port):
     port.write(b"RUN UNSAFE\r\n")
     port.expect(b"Running\r\n")
     require(port.until(b"*") == b"Unsafe context  suspended\r\n*", "No unsafe stop")
+    saved = port.line(b"REGS")
+    require(b"User CS 33  RIP " in saved and b"  RSP 0  RAX " in saved,
+            f"Missing unsafe stack: {saved!r}")
     reply = port.line(b"CONT")
     require(reply == b"CONT refused Unsafe context\r\n*", f"Unsafe CONT: {reply!r}")
+    require(port.line(b"REGS") == saved, "Refused CONT changed unsafe registers")
     require(port.line(b"ABORT") == b"Aborted\r\n*", "Cannot clean up unsafe stop")
+    print("Unsafe stack remained inspectable across refused CONT until ABORT")

@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer
+.PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process
 
 build:
 	python3 -B tools/build.py
@@ -49,7 +49,7 @@ dma: build
 test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		display/tests/test_display.c display/text.c hal/video.c \
+		-Ihal/x86_64 display/tests/test_display.c display/text.c hal/video.c \
 		monitor/monitor.c monitor/hex.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
@@ -64,6 +64,12 @@ test-buffers:
 		monitor/tests/test_buffers.c monitor/hex.c monitor/buffers.c -o .build/test-buffers
 	.build/test-buffers
 
+test-process:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		microkernel/tests/test_process.c microkernel/process.c monitor/buffers.c -o .build/test-process
+	.build/test-process
+
 test-transfer:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
@@ -71,7 +77,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test: portable build programs test-display test-keys test-buffers test-transfer
+test: portable build programs test-display test-keys test-buffers test-transfer test-process
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif
