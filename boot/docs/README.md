@@ -36,6 +36,22 @@ firmware identifier, distinct from a [kernel handle](../../microkernel/GLOSSARY.
 Try `MAP` later. Its first three lines came from these reads. They survive
 because the loader copied bytes while the firmware interfaces were valid.
 
+## Which controller did firmware use?
+
+Read the `Device path` line of `MAP`. The [route parser](../route.c)
+walks the copied bytes, checking each node’s type and length before
+reading its payload. The supported ACPI root (PNP0A03, UID zero) identifies
+Q35 segment zero and bus zero. The PCI node has two bytes after its header.
+The function comes first. With bytes `00 03`, the device is in slot 3.
+
+A single NVMe namespace node, a GPT hard-drive node and End Entire must
+consume the rest of the path. The root and PCI hop select a candidate.
+The [board](../../hal/q35.c) must independently enumerate the same
+controller before enabling DMA. The [monitor](../../monitor/disk.c)
+checks the matched requester and disk evidence again before returning
+bytes from a native read. Run `make test-route` for truncation, extra
+nodes, wrong functions, overflow and a mismatched requester.
+
 ## Where the screen description comes from
 
 Follow `display_source` in [loader.c](../loader.c). The optional

@@ -16,6 +16,7 @@ const struct surface *board_screen(const struct machine *state);
 uint64_t board_free_pages(const struct machine *state);
 void board_status(const struct machine *state);
 const char *board_disk_serial(const struct machine *state);
+uint16_t board_disk_requester(const struct machine *state);
 void cpu_banner(void);
 void cpu_translation_status(const struct machine *state);
 void cpu_registers(const struct cpu_diagnostics *parked);

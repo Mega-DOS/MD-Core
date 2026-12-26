@@ -25,7 +25,7 @@ def compile_unit(source, cpu, obj):
 
 
 def check_inventory(root, portable, exceptions):
-    host = {"tools", "display/tests", "hal/tests", "microkernel/tests", "monitor/tests"}
+    host = {"tools", "boot/tests", "display/tests", "hal/tests", "microkernel/tests", "monitor/tests"}
     units = set()
     for folder, dirs, names in os.walk(root):
         base = Path(folder).relative_to(root)

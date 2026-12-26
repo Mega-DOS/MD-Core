@@ -8,7 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 PORTABLE = (
-    "boot/map.c",
+    "boot/map.c", "boot/route.c",
     "microkernel/memory.c",
     "display/text.c",
     "driver/nvme.c",
@@ -138,8 +138,8 @@ EXCEPTIONS = {
     ),
     "monitor/disk.c": (
         "Monitor boot identity, Q35/OVMF route and GPT protocol",
-        "Matches one OVMF PCI route and reads GPT words in native little-endian order.",
-        "Pass in board route evidence and decode little-endian fields explicitly. "
+        "Checks Q35 namespace geometry and reads GPT words in native little-endian order.",
+        "Generalize fixture geometry and decode little-endian fields explicitly. "
         "Reject a mismatched disk on the Q35 fixture.",
     ),
     "hal/x86_64/presentation.c": (

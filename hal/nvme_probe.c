@@ -94,7 +94,7 @@ static const char *exercise(uintptr_t base, struct dma_proof *proof) {
         proof->serial[i] = pages.answer[i + 4];
     proof->serial[sizeof proof->serial - 1] = 0;
     uintptr_t guard = (uintptr_t)pages.guard;
-    if (!identify(base, 1, guard) || !vtd_denied(&proof->outside, guard)
+    if (!identify(base, 1, guard) || !vtd_denied(&proof->outside, guard, proof->requester)
         || !intact(pages.guard, 0xa5)) return "DMA outside grant";
 
     // No request is outstanding. Remove only the answer mapping and
@@ -102,7 +102,7 @@ static const char *exercise(uintptr_t base, struct dma_proof *proof) {
     // makes a second copy of the same identity observable if it leaks.
     if (!vtd_revoke(proof->answer)) return "DMA invalidation";
     for (unsigned i = 0; i < PAGE; ++i) pages.answer[i] = 0x5a;
-    if (!identify(base, 2, proof->answer) || !vtd_denied(&proof->revoked, proof->answer)
+    if (!identify(base, 2, proof->answer) || !vtd_denied(&proof->revoked, proof->answer, proof->requester)
         || !intact(pages.answer, 0x5a)) return "DMA after revocation";
     return NULL;
 }
@@ -110,13 +110,13 @@ static const char *exercise(uintptr_t base, struct dma_proof *proof) {
 void prove_dma(struct machine *state) {
     for (unsigned i = 0; i < PAGE; ++i) pages.guard[i] = 0xa5;
     vtd_start(&state->dma, &pages);
-    enable_probe_master();
+    enable_probe_master(state);
     const char *error = exercise(state->nvme_bar, &state->dma);
     // Even a timeout must take the controller offline before reporting
     // failure. A failed stop itself resets the machine. Never free a page
     // based on the passage of time.
-    state->pci_after = stop_nvme(state->nvme_bar);
+    state->pci_after = stop_nvme(state);
     if (error) stop(error);
-    vtd_retire(&pages);
+    vtd_retire(&pages, state->dma.requester);
     if (!intact(pages.answer, 0x5a) || !intact(pages.guard, 0xa5)) stop("DMA late write");
 }

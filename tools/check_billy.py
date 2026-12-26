@@ -201,8 +201,8 @@ def surrender(port, fixture, entry, code, marker, video_bytes=None, *, send_go=N
     return actual
 
 
-def check_go(port, *, suspended=False):
-    fixture = raw_fixture(port)
+def check_go(port, *, suspended=False, status=None, video=None):
+    fixture = raw_fixture(port) if status is None else raw_layout(status)
     lo = fixture[2]
     # HLT at the base catches a jump that ignores the chosen offset.
     command(port, f"poke {lo:x} f4", f"Physical {lo:X}  F4")
@@ -218,7 +218,7 @@ def check_go(port, *, suspended=False):
         port.write(b"run loop\r\n")
         port.expect(b"Running\r\n")
         require(port.send_break() == b"BREAK  suspended\r\n*", "No parked process")
-    surrender(port, fixture, entry, code, b"!", video_bytes(port) if suspended else None)
+    surrender(port, fixture, entry, code, b"!", video_bytes(port) if suspended else video)
 
 
 def check_bad_go(port, line, reason="entry"):

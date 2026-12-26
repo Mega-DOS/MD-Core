@@ -79,6 +79,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | How do C and assembly become a bootable disk? | [Host tools](tools/docs/README.md) | [compile_image](tools/build.py) → [disk_image](tools/disk.py) → [guest](tools/q35.py) |
 | How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit](boot/efi.S) → [enter](hal/x86_64/takeover.S) |
 | How far does Arm boot? | [Serial checkpoint](boot/docs/README.md#armvirt-serial-checkpoint) | [ArmVirt](tools/virt.py) → [Stack switch](hal/aarch64/takeover.S) → [PL011 report](hal/virt/start.c) · [Stack check](tools/arm_stack.py) |
+| Which controller did firmware boot? | [Boot route](boot/docs/README.md#which-controller-did-firmware-use) | [UEFI path](boot/route.c) → [PCI scan](hal/q35.c) → [Requester and disk](monitor/disk.c) · [Fixtures](boot/tests/test_route.c) |
 | Where did firmware put PCIe configuration space? | [Q35 discovery](hal/docs/README.md#where-the-pcie-window-came-from) | [Host bridge](hal/q35.c) → [ACPI checks](hal/q35/discovery.c) → [Host fixtures](hal/tests/test_discovery.c) |
 | How does RAM get counted? | [Map walkthrough](microkernel/docs/README.md#read-a-line-of-map) | [UEFI ranges](boot/map.c) → [Board profile](hal/q35.c) → [Shared ledger](microkernel/memory.c) · [Fixtures](microkernel/tests/test_memory.c) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |

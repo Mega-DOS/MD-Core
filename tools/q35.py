@@ -233,7 +233,7 @@ class Console:
 
 @contextmanager
 def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iommu",
-          nvme_serial="MD0001"):
+          nvme_serial="MD0001", nvme_slot=1):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / "disk.raw").write_bytes(disk)
@@ -251,7 +251,7 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                     "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
                     "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
-                    "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr=0x1,drive=d,bootindex=1",
+                    "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr={nvme_slot:#x},drive=d,bootindex=1",
                     "-chardev", "stdio,id=com1,mux=off,signal=off", "-serial", "chardev:com1",
                     "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
                     *extra]
@@ -447,9 +447,58 @@ def main():
         check_artifacts(port, BUILD)
     check_dma(guest, base, vga, BUILD, BANNER)
     check_native(base, vga)
+    check_moved(base)
     inputs["boots"] = {"serial": serial, "vga": display}
     evidence(args.record, inputs, [serial["prompt"], display["prompt"]])
     print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
+
+
+def check_moved(base):
+    """Vary one endpoint at a time, then exercise a moved pair through GO."""
+    from check_guest import banner, check_status, pci_function, requester, require
+    from check_dma import EVENTS, check_memory, check_trace
+    from check_billy import check_go
+    from check_screen import compare, video_bytes
+    from check_storage import check_driver, check_read
+
+    # These devices share the same root as the loader. Neither a second
+    # matching controller nor a path through a bridge is a supported boot.
+    for extra in ("nvme,serial=MD0002,addr=0x4", "pcie-root-port,addr=0x4,chassis=1"):
+        with guest(*base, nvme_slot=3, extra=("-device", extra)) as port:
+            output, _ = port.proc.communicate(timeout=30)
+            require(port.proc.returncode == 0 and BANNER not in output and b"\r\n*" not in output
+                    and output.endswith(b"\r\nSTOP  unsupported PCI device\r\n"),
+                    f"Expected refusal of {extra}, got {output[-160:]!r}")
+            print(f"STOP   unsupported PCI device with {extra}")
+
+    trace = BUILD / "moved.trace"
+    options = ["-D", str(trace)]
+    for event in EVENTS:
+        options.extend(["-trace", event])
+    with guest(*base, nvme_slot=3, extra=options) as port:
+        ready = banner(port)
+        status = port.line(b"STATUS").decode()
+        check_status(port, ready, status)
+        sid = requester(port)
+        require(sid == 3 << 3, "NVMe did not move")
+        answer = check_memory(port, status)
+    check_trace(trace.read_text(), answer, sid)
+
+    vga = ("-device", "VGA,bus=pcie.0,addr=0x4,vgamem_mb=16")
+    for slot in (1, 3):
+        with guest(*base, nvme_slot=slot, extra=vga) as port:
+            ready = banner(port)
+            status = port.line(b"STATUS").decode()
+            video = video_bytes(port)
+            require(requester(port) == slot << 3 and pci_function(port, "VGA").requester == 4 << 3,
+                    "QEMU did not place the expected PCI endpoints")
+            check_status(port, ready, status, video)
+            compare(port, BUILD / f"moved-{slot}.png", ready + "STATUS\r\n" + status)
+            check_memory(port, status)
+            check_driver(port)
+            check_read(port, base[-1])
+            check_go(port, status=status, video=video)
+            print(f"PCI    NVMe 00:{slot:02x}.0 VGA 00:04.0 through BREAK, READ and GO")
 
 
 def check_native(base, vga):

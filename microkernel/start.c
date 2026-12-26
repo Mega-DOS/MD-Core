@@ -26,7 +26,7 @@
 
     // The controller registers are reachable through the inherited map.
     // Stop the device before we replace that map and lose those addresses.
-    contain_devices(&state);
+    contain_devices(boot, &state);
 
     // No process or operator runs until the device has demonstrated
     // both a permitted write and the loss of that permission. The HAL

@@ -3,7 +3,7 @@
 *Mega-DOS contributors and OpenAI Codex.*
 
 The [startup proof](dma.md) leaves translation enabled and the VT-d root empty.
-The HAL retains that root, the pinned PCI identity and the physical address of
+The HAL retains that root, the matched PCI requester and the physical address of
 BAR0. Each driver run starts with a stopped controller. The fixture has one
 CPU, one requester with a binding and no device translation caches.
 
@@ -31,7 +31,7 @@ sees a different address space. The startup probe and driver share
 | 0x20003000 | I/O completions | Write |
 | 0x20004000 | Read result | Write |
 
-Only 00:01.0 can walk these tables. The HAL publishes the new tables, waits
+Only the [verified requester](dma.md#two-sets-of-page-tables) can walk these tables. The HAL publishes the new tables, waits
 for global context and IOTLB invalidations and checks VT-d before enabling
 bus mastering. The driver programs queues and commands. These permissions
 limit RAM access. The driver has authority over the controller's storage.

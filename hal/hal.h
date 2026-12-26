@@ -19,7 +19,7 @@ struct dma_fault {
 struct dma_proof {
     uint64_t root, answer;
     struct dma_fault outside, revoked;
-    uint16_t requester;
+    uint8_t requester; // One segment, bus zero. The low byte selects a context.
     char serial[7]; // The six significant bytes of the pinned serial and a NUL.
 };
 
@@ -34,6 +34,7 @@ struct machine {
     uint16_t pci_before, pci_after;
     struct dma_proof dma;
     uint32_t video_bar;
+    uint8_t video_requester; // Zero means no VGA endpoint on this root bus.
     struct surface screen; // Null pixels keep the monitor on serial alone.
 };
 
@@ -41,7 +42,7 @@ void serial_init(void);
 uint64_t serial_interrupts(void);
 void install_exceptions(void);
 void account_board(const struct handoff *boot, struct machine *state);
-void contain_devices(struct machine *state);
+void contain_devices(const struct handoff *boot, struct machine *state);
 void prove_dma(struct machine *state);
 // Only the standard 16 MiB QEMU VGA window is eligible on this fixture.
 enum { VGA_BYTES = 16 * 1024 * 1024 };

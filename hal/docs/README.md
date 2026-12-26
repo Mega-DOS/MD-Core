@@ -155,7 +155,7 @@ ends at the jump, as specified in [C6](https://github.com/Mega-DOS/MD-Design/blo
 
 The firmware record claims that a display starts at a physical address.
 Before allowing writes, [`display_bar`](../q35.c) checks the QEMU standard
-VGA device in PCI slot 2. It disables bus mastering, then temporarily
+VGA function found by the PCI scan. It disables bus mastering, then temporarily
 turns off the device's response to memory addresses. That lets the HAL
 measure the first base address register (BAR0) without moving a live
 window over another device.

@@ -12,7 +12,8 @@ from typing import NamedTuple
 import re
 import time
 
-from check_guest import HELP, banner, boot_record, check_status, physical, region_range, require
+from check_guest import (HELP, banner, boot_record, check_status, pci_function, physical,
+                         region_range, require)
 from screen import capture, save_screen
 
 
@@ -58,11 +59,10 @@ def video_mode(port):
     require(depth == 32 and flags & 0x41 == 0x41 and stride >= w and x == y == 0,
             "Unexpected VGA pixel layout")
     base, capacity = region_range(port, "vga.vram")
-    ecam, _ = region_range(port, "pcie-mmcfg-mmio")
-    # ECAM allocates eight 4 KiB functions per slot. At slot 2, BAR0
-    # (+0x10) must be prefetchable (bit 3). BAR2 exposes Bochs registers
-    # at +0x500. Compare both decoders with the QEMU memory tree.
-    bar, _, control = physical(port, ecam + (2 << 15) + 0x10, "w", 3)
+    pci = pci_function(port, "VGA").configuration
+    # BAR0 (+0x10) must be prefetchable (bit 3). BAR2 exposes Bochs
+    # registers at +0x500. Compare both decoders with the QEMU memory tree.
+    bar, _, control = physical(port, pci + 0x10, "w", 3)
     size = 4 * ((h - 1) * stride + w)
     require(bar == base | 8 and control + 0x500 == registers
             and size <= capacity == 16 * 1024 * 1024, "VGA BAR or extent mismatch")

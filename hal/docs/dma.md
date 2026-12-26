@@ -34,17 +34,22 @@ the controller. [contain_devices](../q35.c) checks the single root bus,
 stops the inherited controller and clears bus mastering. This stops new
 device-initiated transfers on this fixture. The old queues stay reserved.
 The HAL refuses unknown devices before starting its own probe. The
-supported bus has the Q35 chipset, an empty SATA controller, NVMe in
-slot 1 and optional VGA in slot 2. On [this QEMU controller](https://github.com/qemu/qemu/blob/v10.0.12/hw/nvme/ctrl.c#L7149-L7210),
+supported topology has the Q35 host bridge in slot 0 and the chipset
+functions in slot 31, including an empty SATA controller. Slots 1 through
+30 accept one NVMe controller and optionally one standard VGA device,
+each at function zero. The [boot path](../../boot/docs/README.md#which-controller-did-firmware-use)
+must match the sole NVMe endpoint. Bridges, multiple segments, additional
+functions and hotplug are outside the fixture. On [this QEMU controller](https://github.com/qemu/qemu/blob/v10.0.12/hw/nvme/ctrl.c#L7149-L7210),
 disabling the controller drains namespaces and retires its queues.
 Require CC, RDY and CFS clear and read back the cleared PCI bus-master bit.
 
 Follow [vtd_start](../vtd.c). On this machine the remapping unit is at
 `0xFED90000`. Its root table selects a bus. Each bus can have a context
-table that selects a device and function. The PCI address `00:01.0`
+table that selects a device and function. The default PCI address `00:01.0`
 means bus zero, slot one, function zero. The [requester ID](../GLOSSARY.md)
-is `(bus << 8) | (slot << 3) | function`, which gives **8**. Only this
-requester gets a context. It selects domain 1 and a three-level page table.
+is `(bus << 8) | (slot << 3) | function`, which gives **8** by default.
+In slot 3 this becomes hexadecimal `18`. Only the observed requester gets
+a context. It selects domain 1 and a three-level page table.
 
 Each table starts empty. The HAL gives a device address the same numeric
 value as its physical address, so disabling translation would expose the

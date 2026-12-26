@@ -9,11 +9,12 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import re
 import time
 
-from check_guest import physical, require
+from check_guest import pci_function, physical, region_range, requester, require
 
 
 def check_admin_binding(port, *, interrupt=False):
     """Freeze the running fault fixture and walk the two hardware views."""
+    sid = requester(port)
     port.write(b"TEST DRIVERFAULT\r\n")
     deadline = time.monotonic() + 3
     while True:
@@ -39,7 +40,18 @@ def check_admin_binding(port, *, interrupt=False):
             root = descend(root, slot)
         cpu = physical(port, root, count=512)
         unit, = physical(port, 0xfed90020)
-        for slot in (0, 2 * 8, 0, 256):
+        root_entries = physical(port, unit, count=512)
+        # Legacy root entries index the bus; each context table indexes
+        # the requester within that bus. Entries in both tables are 16 bytes.
+        require(root_entries[0] & 1 and not any(root_entries[1:]),
+                "Expected a VT-d root entry for bus 0 only")
+        contexts = physical(port, root_entries[0] & 0xffffffffff000, count=512)
+        require([i for i, entry in enumerate(contexts[::2]) if entry & 1] == [sid],
+                "Expected only the NVMe requester in the live VT-d context table")
+        require(contexts[2 * sid] & 0xfff == 1 and contexts[2 * sid + 1] == 0x101,
+                "Wrong VT-d context type, depth or domain")
+        unit = contexts[2 * sid] & 0xffffffffff000
+        for slot in (0, 256):
             unit = descend(unit, slot)
         dma = physical(port, unit, count=512)
         require([i for i, p in enumerate(cpu) if p] == [0, 1, 2, 3, 6, 7],
@@ -51,7 +63,7 @@ def check_admin_binding(port, *, interrupt=False):
             require(page & 7 == (7 if rights == 1 else 5) and page >> 63,
                     "Wrong CPU permissions for a queue or answer")
             require(dma[index] == (page & 0xffffffffff000) | rights, "DMA mapping or rights")
-        print("QMP    live Identify grants only admin queues and answer for DMA")
+        print(f"QMP    live requester {sid:X} grants only admin queues and answer for DMA")
         if interrupt:
             # Queue BREAK while paused in ring 3 with the binding live.
             # The next timer tick should stop the driver before its fault.
@@ -62,15 +74,8 @@ def check_admin_binding(port, *, interrupt=False):
 
 
 def check_driver_dma(port):
-    tree = port.hmp("info mtree")
-
-    def region(name):
-        starts = set(re.findall(r"^\s*([0-9a-f]+)-[0-9a-f]+ .*: " + name + r"\s*$", tree, re.M))
-        require(len(starts) == 1, f"Missing or ambiguous {name}")
-        return int(starts.pop(), 16)
-
-    pci = region("pcie-mmcfg-mmio") + (1 << 15)  # bus 0, device 1, function 0
-    base = region("nvme-bar0")
+    pci = pci_function(port, "NVMe").configuration
+    base, _ = region_range(port, "nvme-bar0")
     require(physical(port, pci + 4, "h")[0] & 0x406 == 0x402, "NVMe PCI command")
     require(physical(port, pci + 0x40, "w")[0] & 0x800000ff == 0x11, "NVMe MSI-X enabled")
     require(physical(port, base + 0x14, "w") == [0]

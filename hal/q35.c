@@ -10,13 +10,14 @@
 #include "board.h"
 #include "cpu.h"
 #include "q35/discovery.h"
+#include "../boot/route.h"
 
 enum { COMMAND = 4, MEMORY = 2 };
 
 static void select_register(uint32_t function, unsigned offset) {
     // PCI configuration uses two ports. Write the selector to CF8 and read
     // a 32-bit value from CFC. Bit 31 enables the access. On bus zero the
-    // packed device and function number for slot 1, function 0 is 1 << 3.
+    // selector is (device << 3) | function. Each function gets 256 bytes.
     uint32_t address = 0x80000000 | (function << 8) | offset;
     out32(0xcf8, address);
 }
@@ -71,13 +72,14 @@ static uint16_t block_master(uint32_t function) {
 // The probe polls for completions. Mask the PCI interrupt pin (bit 10)
 // and require MSI-X disabled in the pinned controller's capability at
 // 0x40. A controller with a different layout needs its own checks.
-void enable_probe_master(void) {
-    uint32_t msix = config(NVME, 0x40);
-    if ((config(NVME, 0x34) & 255) != 0x40 || (msix & 0x800000ff) != 0x11)
+void enable_probe_master(const struct machine *state) {
+    unsigned fn = state->dma.requester;
+    uint32_t msix = config(fn, 0x40);
+    if ((config(fn, 0x34) & 255) != 0x40 || (msix & 0x800000ff) != 0x11)
         stop("NVMe interrupt mode");
-    uint16_t command = config(NVME, COMMAND) | (1 << 10) | BUS_MASTER;
-    write_command(NVME, command);
-    if ((uint16_t)config(NVME, COMMAND) != command) stop("NVMe master enable");
+    uint16_t command = config(fn, COMMAND) | (1 << 10) | BUS_MASTER;
+    write_command(fn, command);
+    if ((uint16_t)config(fn, COMMAND) != command) stop("NVMe master enable");
 }
 
 static void retire_nvme(uint32_t fn, struct machine *state) {
@@ -89,17 +91,18 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
     if ((bar & 7) == 4) base |= (uint64_t)config(fn, 0x14) << 32;
     else if (bar & 7) stop("NVMe BAR type");
     state->nvme_bar = base;
-    state->pci_before = config(fn, COMMAND);
     if (!(state->pci_before & MEMORY) || base < RAM_BYTES || (base & (PAGE - 1))
         || base >= (1ULL << 46)
         // Two register pages and two MSI-X pages on this QEMU model.
         || !outside_ecam(state->ecam, base, 4 * PAGE)) stop("NVMe BAR");
     state->nvme_cc = *(volatile uint32_t *)(base + CC);
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
-    state->pci_after = stop_nvme(base);
+    state->pci_after = stop_nvme(state);
 }
 
-uint16_t stop_nvme(uintptr_t base) {
+uint16_t stop_nvme(const struct machine *state) {
+    unsigned fn = state->dma.requester;
+    uintptr_t base = state->nvme_bar;
     // The caller has mapped the controller. In the pinned QEMU model CC.EN 1->0
     // drains namespaces and deletes queues. Never adopt firmware's queues.
     // CC is controller configuration. CSTS is controller status. Each
@@ -113,11 +116,11 @@ uint16_t stop_nvme(uintptr_t base) {
     for (unsigned i = 0; i < 1000000; ++i) {
         if (!(*csts & 1)) {
             if (*cc || (*csts & 3)) break;
-            return block_master(NVME);
+            return block_master(fn);
         }
         cpu_pause();
     }
-    block_master(NVME);
+    block_master(fn);
     stop("NVMe reset");
 }
 
@@ -163,29 +166,38 @@ static uint32_t display_bar(uint32_t fn) {
     return base;
 }
 
-void contain_devices(struct machine *state) {
-    // Single root bus, no bridges or hotplug in the supported fixture.
+void contain_devices(const struct handoff *boot, struct machine *state) {
+    // Finish the scan even after finding an extra endpoint. Clear every
+    // bus-master bit before accepting a route or touching a device BAR.
+    unsigned nvme = 0, vga = 0;
+    bool unsupported = false;
     for (unsigned fn = 0; fn < 256; ++fn) {
         uint32_t id = config(fn, 0);
         if (id == UINT32_MAX) continue;
-        // Offset 8 packs class, subclass, interface and revision. Ignore
-        // the revision. Require the QEMU vendor/device pair and NVMe class.
         uint32_t type = config(fn, 8) >> 8;
-        if (fn == NVME && type == 0x010802 && id == 0x00101b36) {
-            retire_nvme(fn, state);
-        } else if (fn == (2 << 3) && type == 0x030000 && id == 0x11111234) {
-            // Only QEMU standard VGA in slot 2, function 0 is optional.
-            state->video_bar = display_bar(fn);
-        } else if (fn == 0 || (fn == 0xf8 && id == 0x29188086)
-                   || (fn == 0xfa && id == 0x29228086)
-                   || (fn == 0xfb && id == 0x29308086)) {
-            // No AHCI media or other peripheral on this board.
-            block_master(fn);
-        } else {
-            stop("unsupported PCI device");
-        }
+        uint16_t before = config(fn, COMMAND);
+        block_master(fn);
+        if ((!fn && id == 0x29c08086) || (fn == 0xf8 && id == 0x29188086)
+            || (fn == 0xfa && id == 0x29228086) || (fn == 0xfb && id == 0x29308086))
+            continue;
+        if ((fn & 7) || fn < 8 || fn >= 0xf8 || (config(fn, 0xc) & 0xff0000))
+            unsupported = true;
+        else if (!nvme && type == 0x010802 && id == 0x00101b36) {
+            nvme = fn;
+            state->pci_before = before;
+        } else if (!vga && type == 0x030000 && id == 0x11111234)
+            vga = fn;
+        else unsupported = true;
     }
-    if (!state->nvme_bar) stop("missing NVMe");
+    if (unsupported) stop("unsupported PCI device");
+    if (!nvme) stop("missing NVMe");
+    struct boot_route route;
+    if (!boot_route(boot, &route) || route.segment || route.bus
+        || route.device != nvme >> 3 || route.function != (nvme & 7)) stop("boot PCI route");
+    state->dma.requester = nvme;
+    state->video_requester = vga;
+    retire_nvme(nvme, state);
+    if (vga) state->video_bar = display_bar(vga);
 }
 
 static void check_driver_binding(const struct machine *state, bool mastering) {
@@ -193,16 +205,17 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
     // The pinned 64-bit BAR has a 16 KiB aperture. Only its first two
     // pages go to the driver. Require the MSI-X table and pending bits
     // on the other two pages with MSI-X disabled and INTx blocked.
-    uint32_t low = config(NVME, 0x10);
-    uintptr_t base = ((uintptr_t)config(NVME, 0x14) << 32) | (low & ~15u);
-    if (config(NVME, 0) != 0x00101b36 || config(NVME, 8) >> 8 != 0x010802
+    unsigned fn = state->dma.requester;
+    uint32_t low = config(fn, 0x10);
+    uintptr_t base = ((uintptr_t)config(fn, 0x14) << 32) | (low & ~15u);
+    if (config(fn, 0) != 0x00101b36 || config(fn, 8) >> 8 != 0x010802
         || (low & 7) != 4 || base != state->nvme_bar || (base & (4 * PAGE - 1))
         || base < RAM_BYTES || base >= (1ULL << 46)
-        || (config(NVME, 0x34) & 255) != 0x40 || (config(NVME, 0x40) & 0x800000ff) != 0x11
-        || config(NVME, 0x44) != NVME_REGISTER_PAGES * PAGE
-        || config(NVME, 0x48) != (NVME_REGISTER_PAGES + 1) * PAGE
-        || (config(NVME, COMMAND) & 0x406) != (0x402u | (mastering ? BUS_MASTER : 0))) {
-        block_master(NVME);
+        || (config(fn, 0x34) & 255) != 0x40 || (config(fn, 0x40) & 0x800000ff) != 0x11
+        || config(fn, 0x44) != NVME_REGISTER_PAGES * PAGE
+        || config(fn, 0x48) != (NVME_REGISTER_PAGES + 1) * PAGE
+        || (config(fn, COMMAND) & 0x406) != (0x402u | (mastering ? BUS_MASTER : 0))) {
+        block_master(fn);
         stop("NVMe driver binding");
     }
 }
@@ -215,12 +228,12 @@ void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io)
     if (CTRL32(CC) || (CTRL32(CSTS) & 3))
         stop("NVMe driver inherited state");
 
-    driver_grant(frames, io);
-    enable_probe_master();
+    driver_grant(frames, io, state->dma.requester);
+    enable_probe_master(state);
 }
 
 static void retire_queues(const struct machine *state) {
-    stop_nvme(state->nvme_bar);
+    stop_nvme(state);
     check_driver_binding(state, false);
     CTRL64(ASQ) = 0;
     CTRL64(ACQ) = 0;
@@ -229,7 +242,7 @@ static void retire_queues(const struct machine *state) {
         && !CTRL32(CC) && !(CTRL32(CSTS) & 3);
 
     if (!stopped) stop("NVMe queues still bound");
-    driver_revoke();
+    driver_revoke(state->dma.requester);
 }
 
 void driver_dma_stop(const struct machine *state) {
@@ -249,6 +262,11 @@ void quiesce_devices(const struct machine *state) {
             stop("GO active bus master");
         }
     }
+    unsigned video = state->video_requester;
+    if (video && (config(video, 0) != 0x11111234 || config(video, 8) >> 8 != 0x030000
+        || (state->video_bar && (config(video, 0x10) != (state->video_bar | 8)
+                                || !(config(video, COMMAND) & MEMORY)))))
+        stop("GO VGA binding");
     check_driver_binding(state, false);
     if (!vtd_clean()) stop("GO VT-d");
     retire_queues(state);

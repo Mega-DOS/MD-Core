@@ -99,15 +99,15 @@ void vtd_start(struct dma_proof *proof, const struct dma_pages *pages) {
     if (REG32(STATUS) || REG32(FAULTS) || REG64(FAULT_INFO) >> 63
         || !(REG32(FAULT_CONTROL) & (1u << 31))) stop("VT-d inherited state");
 
-    // Only bus 0 has a context table. Only slot 1 function 0 is present.
+    // Only bus 0 has a context table. Only the matched endpoint is present.
     // Context high word: domain 1 in bits 23:8, address width code 1
     // for three levels. No pass-through, no fault suppression.
-    proof->requester = NVME;
+    uint8_t requester = proof->requester;
     proof->root = (uintptr_t)root;
     proof->answer = (uintptr_t)pages->answer;
     root[0] = (uintptr_t)context | 1;
-    context[2 * NVME] = (uintptr_t)top | 1;
-    context[2 * NVME + 1] = (1 << 8) | 1;
+    context[2 * requester] = (uintptr_t)top | 1;
+    context[2 * requester + 1] = (1 << 8) | 1;
     top[0] = (uintptr_t)directory | BOTH;
     grant((uintptr_t)pages->submit, READ);
     grant((uintptr_t)pages->complete, WRITE);
@@ -122,7 +122,7 @@ void vtd_start(struct dma_proof *proof, const struct dma_pages *pages) {
     if (!acknowledged(SET_ROOT | TRANSLATE) || !vtd_clean()) stop("VT-d enable");
 }
 
-bool vtd_denied(struct dma_fault *fault, uintptr_t address) {
+bool vtd_denied(struct dma_fault *fault, uintptr_t address, uint8_t requester) {
     // Exactly one pending fault, no overflow. No other device is active.
     // The NVMe completion orders the data attempt before this inspection.
     if (REG32(FAULTS) != 2) return false;
@@ -133,7 +133,7 @@ bool vtd_denied(struct dma_fault *fault, uintptr_t address) {
     // The low word contains the offending page.
     uint64_t info = fault->info;
     if (fault->address != address || (info >> 62) != 2
-        || (uint8_t)(info >> 32) != 5 || (info & (1u << 31)) || (uint16_t)info != NVME) return false;
+        || (uint8_t)(info >> 32) != 5 || (info & (1u << 31)) || (uint16_t)info != requester) return false;
     REG64(FAULT_INFO) = 1ULL << 63; // Write one to clear before the next attempt.
     return vtd_clean();
 }
@@ -143,13 +143,13 @@ bool vtd_revoke(uintptr_t answer) {
     return flush(false) && vtd_clean();
 }
 
-void vtd_retire(const struct dma_pages *pages) {
+void vtd_retire(const struct dma_pages *pages, uint8_t requester) {
     // Controller stopped and bus mastering off. Retire the two remaining
     // grants and detach the requester. Leave translation ON, with an empty
     // root, before allowing any of the pages to change owners.
     *leaf((uintptr_t)pages->submit) = 0;
     *leaf((uintptr_t)pages->complete) = 0;
-    context[2 * NVME] = 0;
+    context[2 * requester] = 0;
     root[0] = 0;
     if (!flush(true) || !vtd_clean()) stop("VT-d retirement");
 }
@@ -173,7 +173,7 @@ static void clear_buffers(void) {
     dma_fence();
 }
 
-void driver_grant(uintptr_t frames[5], bool io) {
+void driver_grant(uintptr_t frames[5], bool io, uint8_t requester) {
     if (!vtd_clean() || !empty_root()) stop("VT-d inherited binding");
     // Retire any startup directory pointers while the empty root blocks
     // all walks. Identify needs only admin queues and a result page.
@@ -189,16 +189,16 @@ void driver_grant(uintptr_t frames[5], bool io) {
         driver_table[i] = frames[i] | (i == 0 || i == 2 ? READ : WRITE);
     }
     directory[DRIVER_SLOT] = (uintptr_t)driver_table | BOTH;
-    context[2 * NVME] = (uintptr_t)top | 1;
+    context[2 * requester] = (uintptr_t)top | 1;
     publish(driver_table);
     dma_fence();
     root[0] = (uintptr_t)context | 1;
     if (!flush(true) || !vtd_clean()) stop("VT-d driver activation");
 }
 
-void driver_revoke(void) {
+void driver_revoke(uint8_t requester) {
     root[0] = 0;
-    context[2 * NVME] = 0;
+    context[2 * requester] = 0;
     directory[DRIVER_SLOT] = 0;
     for (unsigned i = 0; i < 5; ++i) driver_table[i] = 0;
     publish(driver_table);

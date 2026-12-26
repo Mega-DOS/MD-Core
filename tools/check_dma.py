@@ -8,7 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 import re
 
-from check_guest import banner, check_status, physical, require
+from check_guest import banner, check_status, physical, requester, require
 from check_screen import compare, video_bytes
 
 PAGE = 4096
@@ -17,18 +17,20 @@ EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update", "vtd_reg
 
 
 def check_memory(port, status):
-    # Require two valid write faults (reason 05) for requester 00:01.0.
+    # Require two valid write faults (reason 05) for the QMP requester.
     # The PASID field is unused on this legacy path, so ignore its value.
     match = re.search(
-        r"VT-d root ([0-9A-F]+)  requester 8  RAM mappings cleared\r\n"
+        r"VT-d root ([0-9A-F]+)  requester ([0-9A-F]+)  RAM mappings cleared\r\n"
         r"Identify MD0001  allowed write ([0-9A-F]+)\r\n"
         r"Outside buffer ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n"
         r"After revoke   ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n", status)
     require(match, "Missing DMA records")
-    root, answer, guard, first, revoked, last = (int(v, 16) for v in match.groups())
+    root, reported, answer, guard, first, revoked, last = (int(v, 16) for v in match.groups())
+    sid = requester(port)
+    require(reported == sid, f"STATUS requester {reported:#x} differs from QMP {sid:#x}")
     require(answer == revoked and guard == answer + PAGE, "Wrong protected page")
     for record in first, last:
-        require(record & 0xc00000ff8000ffff == 0x8000000500000008, "Wrong write fault")
+        require(record & 0xc00000ff8000ffff == 0x8000000500000000 | sid, "Wrong write fault")
     base = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
     end = base + PAGE * int(re.search(r"image (\d+)  retained", status)[1])
     require(all(base <= p < end and not p % PAGE for p in (root, answer - 2*PAGE, guard)),
@@ -67,7 +69,7 @@ def check_memory(port, status):
     return answer
 
 
-def check_trace(log, answer):
+def check_trace(log, answer, requester):
     # OVMF also issues Identify. Start where native code enables VT-d.
     before, enabled, native = log.partition("vtd_dmar_enable enable 1")
     require(enabled and "pci_nvme_mmio_stopped" in before
@@ -75,10 +77,15 @@ def check_trace(log, answer):
     # Observe which translations the remapper actually used. In this
     # fixture the two preceding pages hold the admin queues, in order.
     translations = set()
-    for sid, addr, entry, domain in re.findall(
-            r"page update sid (\w+) iova (\w+) slpte (\w+) domain (\w+)", native):
-        require(int(sid, 16) == 8 and int(domain, 16) == 1, "Unexpected requester or domain")
-        translations.add((int(addr, 16) & -PAGE, int(entry, 16)))
+    for line in native.splitlines():
+        if not line.startswith("vtd_iotlb_page_update "):
+            continue
+        event = re.fullmatch(r"vtd_iotlb_page_update IOTLB page update sid (0x[0-9a-f]+)"
+                             r" iova (0x[0-9a-f]+) slpte (0x[0-9a-f]+) domain (0x[0-9a-f]+)", line)
+        require(event, f"Unexpected translation {line}")
+        sid, addr, entry, domain = (int(v, 16) for v in event.groups())
+        require(sid == requester and domain == 1, "Unexpected requester or domain")
+        translations.add((addr & -PAGE, entry))
     sq, cq = answer - 2*PAGE, answer - PAGE
     require(translations == {(sq, sq | 1), (cq, cq | 2), (answer, answer | 2)},
             f"Unexpected device translations {translations}")
@@ -93,8 +100,10 @@ def check_trace(log, answer):
         faults = [line for line in command.splitlines() if "vtd_dmar_fault" in line]
         require(bool(faults) == (expected is not None), f"Unexpected fault count on command {cid}")
         for line in faults:
-            event = re.search(r"sid 0x8 fault 5 addr (0x[0-9a-f]+) write 1$", line)
-            require(event and int(event[1], 16) & -PAGE == expected, f"Unexpected fault {line}")
+            event = re.fullmatch(r"vtd_dmar_fault sid (0x[0-9a-f]+) fault 5"
+                                 r" addr (0x[0-9a-f]+) write 1", line)
+            require(event and int(event[1], 16) == requester and int(event[2], 16) & -PAGE == expected,
+                    f"Unexpected fault {line}")
         completion = f"pci_nvme_enqueue_req_completion cid {cid} cqid 0 "
         require(command.count(completion) == 1, f"Missing admin completion {cid}")
         after = command.split(completion)[1]
@@ -103,7 +112,8 @@ def check_trace(log, answer):
         if cid == 3:
             require(invalidate in after.partition("pci_nvme_mmio_stopped")[2],
                     "No final invalidation after controller stop")
-    print("Trace  00:01.0 domain 1, SQ read, CQ write, Identify allowed / denied / revoked")
+    print(f"Trace  {requester >> 8:02x}:{requester >> 3 & 31:02x}.{requester & 7} domain 1, "
+          "SQ read, CQ write, Identify allowed / denied / revoked")
 
 
 def check_dma(guest, base, vga, directory, banner_prefix):
@@ -117,11 +127,12 @@ def check_dma(guest, base, vga, directory, banner_prefix):
         status = port.line(b"STATUS").decode()
         print(status)
         check_status(port, ready, status, video_bytes(port))
+        sid = requester(port)
         answer = check_memory(port, status)
         compare(port, directory / "dma.png", ready + "STATUS\r\n" + status)
         require(port.line(b"RUN DEMO") == b"RUN refused No such buffer\r\n*",
                 "DMA alone must never authorize a missing program")
-    check_trace(trace.read_text(), answer)
+    check_trace(trace.read_text(), answer, sid)
 
     # Boot the exact same disk. The last case goes past VT-d setup,
     # then fails the first command's identity check. None may prompt.

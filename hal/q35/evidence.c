@@ -11,6 +11,7 @@
 const struct surface *board_screen(const struct machine *state) { return &state->screen; }
 uint64_t board_free_pages(const struct machine *state) { return state->memory.free; }
 const char *board_disk_serial(const struct machine *state) { return state->dma.serial; }
+uint16_t board_disk_requester(const struct machine *state) { return state->dma.requester; }
 
 static void denied(const char *label, const struct dma_fault *fault) {
     text(label); number(fault->address, 16);

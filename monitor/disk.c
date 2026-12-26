@@ -23,19 +23,17 @@ static uint64_t disk_word(const uint8_t *p) {
 }
 
 bool boot_match(const struct handoff *boot, const struct nvme_report *r,
-                const char *serial, uint64_t block) {
-    // Only the measured ACPI root / PCI 00:01.0 / NVMe / HD / end path.
-    // The NVMe node carries the namespace ID followed by eight EUI bytes.
-    // An all-zero EUI on this fixture gives no independent identity.
-    static const uint8_t route[] = {
-        2,1,12,0,0xd0,0x41,3,0x0a,0,0,0,0, 1,1,6,0,0,1, 3,23,16,0
-    };
-    const uint8_t *path = boot->device, *hd = path + 34;
-    if (boot->device_bytes != 80 || !same(path, route, sizeof route)
-        || !same(path + 22, &r->nsid, 4) || r->nsid != 1 || !same(path + 26, r->eui, 8)
-        || !same(r->serial, serial, 6) || !same(r->serial + 6, "              ", 14)
-        || !same(hd, "\x04\x01\x2a\0\x01\0\0\0", 8)
-        || !same(hd + 40, "\x02\x02\x7f\xff\x04\0", 6)) return false;
+                const char *serial, uint64_t block, uint16_t requester) {
+    // Reparse the whole firmware path at the point where disk evidence is
+    // published, then bind it to the independently discovered PCI requester.
+    struct boot_route route;
+    if (!boot_route(boot, &route) || route.segment != 0 || route.bus != 0
+        || requester != (uint16_t)(((uint16_t)route.bus << 8)
+            | ((uint16_t)route.device << 3) | route.function)
+        || route.nsid != r->nsid || r->nsid != 1
+        || !same(route.eui, r->eui, sizeof route.eui)
+        || !same(r->serial, serial, 6)
+        || !same(r->serial + 6, "              ", 14)) return false;
 
     // Check geometry, the primary header and the first partition entry.
     // The disk GUID occupies 16 bytes at 56. The unique ESP GUID follows
@@ -46,13 +44,15 @@ bool boot_match(const struct handoff *boot, const struct nvme_report *r,
     static const uint8_t efi_type[] = {
         0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b
     };
-    uint64_t first = disk_word(hd + 8), length = disk_word(hd + 16);
+
     return r->mode == NVME_READ_BLOCK && r->lba == block && r->block_bytes == 512
         && block < r->blocks && r->blocks == 135168
         && same(header, "EFI PART", 8) && disk_word(header + 24) == 1
         && disk_word(header + 32) == r->blocks - 1 && same(header + 56, boot->disk_guid, 16)
         && disk_word(header + 72) == 2 && disk_word(header + 80) == 0x8000000080ULL
-        && same(esp, efi_type, 16) && same(esp + 16, hd + 24, 16)
-        && first == 2048 && length == 131072
-        && disk_word(esp + 32) == first && disk_word(esp + 40) == first + length - 1;
+        && same(esp, efi_type, 16)
+        && same(esp + 16, route.partition_guid, sizeof route.partition_guid)
+        && route.first_lba == 2048 && route.sectors == 131072
+        && disk_word(esp + 32) == route.first_lba
+        && disk_word(esp + 40) == route.first_lba + route.sectors - 1;
 }

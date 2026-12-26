@@ -6,7 +6,8 @@
 
 #pragma once
 #include "../boot/stage0.h"
+#include "../boot/route.h"
 #include "../driver/nvme.h"
 
 bool boot_match(const struct handoff *boot, const struct nvme_report *report,
-                const char *serial, uint64_t block);
+                const char *serial, uint64_t block, uint16_t requester);

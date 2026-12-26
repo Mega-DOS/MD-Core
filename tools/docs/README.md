@@ -393,6 +393,17 @@ must reject the next result. Check write and discard counters above the
 snapshot throughout. Comparing only the original host file would miss
 writes absorbed by the snapshot.
 
+## Follow a moved endpoint
+
+`make test` also boots the same disk with NVMe in slot 3, VGA in slot 4,
+then both changes together. [QMP and ECAM](../check_guest.py) identify the
+endpoints independently. [Trace events](../check_dma.py) must name the
+moved requester for both the successful transfer and the denied writes.
+During a driver stop the host [walks the context table](../check_driver_dma.py)
+and requires exactly one present requester. The default slot has no
+grant after the move. Check the `PCI` lines after BREAK, native reads and
+GO. An extra NVMe function or a PCIe bridge must reset before the prompt.
+
 ## How to check DMA isolation
 
 Run `make dma` from MD-Core. `make test` includes these five boots.

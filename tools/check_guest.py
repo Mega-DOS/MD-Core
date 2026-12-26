@@ -8,6 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 import re
 import time
+from typing import NamedTuple
 from uuid import UUID
 
 HELP = ("HELP  TEST FAIL  TEST USER  TEST FAULT  TEST TIMER  STATUS  REGS  MAP\r\n"
@@ -42,6 +43,47 @@ def region_range(port, name):
     return start, end - start + 1
 
 
+class PciFunction(NamedTuple):
+    requester: int
+    configuration: int
+
+
+def pci_function(port, name):
+    # query-pci enumerates the pinned Q35 machine's single segment. Its
+    # class field excludes the programming interface, which we read in ECAM.
+    vendor, device, pci_class = {
+        "NVMe": (0x1b36, 0x0010, 0x010802),
+        "VGA": (0x1234, 0x1111, 0x030000),
+    }[name]
+    buses = port.execute("query-pci")
+    require(len(buses) == 1 and buses[0]["bus"] == 0, "Expected Q35 root bus 0")
+    devices = buses[0]["devices"]
+    require(all(entry["bus"] == 0 and "pci_bridge" not in entry for entry in devices),
+            "Expected a flat Q35 PCI topology")
+    matches = [entry for entry in devices
+               if entry["id"]["vendor"] == vendor and entry["id"]["device"] == device]
+    require(len(matches) == 1, f"Missing or ambiguous {name} PCI device")
+    entry, = matches
+    slot = entry["slot"]
+    require(0 < slot < 31 and entry["function"] == 0
+            and entry["class_info"]["class"] == pci_class >> 8,
+            f"Unsupported {name} PCI function")
+    requester_id = slot << 3
+    ecam, size = region_range(port, "pcie-mmcfg-mmio")
+    offset = requester_id << 12  # 4 KiB of PCI configuration per function
+    require(offset + 4096 <= size, f"{name} PCI function outside ECAM")
+    config = ecam + offset
+    identity, _, class_rev, header = physical(port, config, "w", 4)
+    require(identity == device << 16 | vendor and class_rev >> 8 == pci_class
+            and not header & 0xff0000,
+            f"{name} PCI identity or class differs in ECAM")
+    return PciFunction(requester_id, config)
+
+
+def requester(port):
+    return pci_function(port, "NVMe").requester
+
+
 def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
@@ -60,7 +102,7 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
         video, capacity = region_range(port, "vga.vram")
         if not video_bytes:
             require(capacity == 8 * 1024 * 1024, "Wrong negative VGA fixture")
-        vga_command, = physical(port, region("pcie-mmcfg-mmio") + (2 << 15) + 4, "h")
+        vga_command, = physical(port, pci_function(port, "VGA").configuration + 4, "h")
         require(vga_command & 6 == 2, "VGA decoding or bus mastering")
         mmio.update(range(video, video + video_bytes, 4096))
         print(f"QMP    VGA at {video:X}, {(video_bytes+4095)//4096} mapped pages, bus mastering off")
@@ -103,10 +145,7 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     print(f"QMP    ring 0, WP, NX, {len(tables)} tables, {len(guards)} guards, no W+X")
 
     nvme = region("nvme-bar0")
-    # Read the PCI command register through QEMU's configuration window.
-    # The fixture puts NVMe at device 1, function 0. Eight functions per
-    # device times 4096 bytes per function gives a 1 << 15 byte offset.
-    pci = region("pcie-mmcfg-mmio") + (1 << 15)
+    pci = pci_function(port, "NVMe").configuration
     command, = physical(port, pci + 4, "h")
     cc, _, csts = physical(port, nvme + 0x14, "w", 3)
     require(not (command & 4 or cc & 1 or csts & 3), "Controller still active")
