@@ -51,7 +51,9 @@ authority.
 **Placement rules for future work.** The [microkernel boundary](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/07-microkernel-and-hal.md#k1--what-stays-in-the-kernel)
 protects a grant because it binds rights to a recipient, scope and
 lifetime. A notification can coalesce arrivals when the source retains
-the actual queue or count. A deadline can belong to a single wait.
+the actual queue or count. A deadline can belong to a single wait because
+expiry is one way that wait can finish. If data arrives first, the
+deadline goes away with the wait. No separate timer object is needed.
 The HAL reads counters and arms the timer. The kernel enforces deadlines
 and wakes the thread once. A service above it can offer [scheduled
 notifications](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/13-kernel-and-ports.md#waiting-and-time).
