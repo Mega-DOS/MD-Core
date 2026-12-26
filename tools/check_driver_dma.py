@@ -163,9 +163,10 @@ def check_live_binding(port, *, interrupt=False, read=False):
     sid = nvme_requester(port)
     unit = vtd_aperture(port)
     if read:
-        # Space out the three disk reads so QMP can stop the real driver
-        # in ring 3 without a timing loop in the guest or a modified image.
-        port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=8192,
+        # Keep the initial burst below one sector. At 8192 B/s the
+        # first two sectors could finish before the host froze ring 3.
+        # Lift the limit as soon as QMP captures the actual grant.
+        port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=4096,
                      bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
     port.write(b"READ 1\r\n" if read else b"TEST DRIVERFAULT\r\n")
     deadline = time.monotonic() + 3
@@ -233,12 +234,11 @@ def check_live_binding(port, *, interrupt=False, read=False):
             # The next timer tick should stop the driver before its fault.
             port.execute("chardev-send-break", id="com1")
     finally:
+        if read:
+            port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=0,
+                         bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
         port.execute("cont")
-    reply = port.until(b"*")
-    if read:
-        port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=0,
-                     bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
-    return reply
+    return port.until(b"*")
 
 
 def check_driver_dma(port):
