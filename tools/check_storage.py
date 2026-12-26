@@ -11,6 +11,13 @@ from check_driver_dma import check_admin_binding, check_driver_dma
 
 def check_driver(port):
     identity = b"NVMe MD0001 NS 1 blocks 135168 bytes 512"
+    # Timer vector 80 interrupted the driver before it could exit.
+    # A driver stop must neither invent an exit code nor offer CONT.
+    reply = check_admin_binding(port, interrupt=True)
+    check_driver_dma(port)
+    require(reply == b"Driver failed  vector 80\r\n*", f"Interrupted driver: {reply!r}")
+    require(port.line(b"CONT") == b"No suspended process\r\n*", "Resumed a retired driver")
+    print("Driver BREAK retired DMA without an exit code or continuation")
     for command, expected in ((b"TEST NVME", identity),
                               (b"TEST DRIVERFAULT", b"Driver fault 40204000"),
                               (b"TEST NVME", identity)):

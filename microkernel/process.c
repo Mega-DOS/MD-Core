@@ -145,6 +145,10 @@ static void prepare(unsigned entry, uint32_t length, bool driver) {
     cpu_prepare(entry, length, driver);
 }
 
+static bool can_resume(const struct machine *state) {
+    return stopped && user_ready(state) && cpu_safe();
+}
+
 static struct process_result observation(const struct machine *state, enum outcome outcome) {
     // Only a parked process can be continued. Diagnostics are an output
     // copy and have no role in either eligibility or restoration.
@@ -152,7 +156,7 @@ static struct process_result observation(const struct machine *state, enum outco
         .outcome = outcome,
         .ticks = process_ticks,
         .output_failed = output.failed, .diagnostics_failed = diagnostics.failed,
-        .resumable = stopped && user_ready(state) && cpu_safe()
+        .resumable = can_resume(state)
     };
     cpu_snapshot(&result.diagnostic);
     return result;
@@ -252,7 +256,7 @@ struct process_result process_run(const struct machine *state, const uint8_t *co
 }
 
 struct process_result process_continue(const struct machine *state) {
-    if (!stopped || !user_ready(state) || !cpu_safe())
+    if (!can_resume(state))
         return (struct process_result){.outcome = REFUSED};
     stopped = false;
     return execute(state, UPLOADED);

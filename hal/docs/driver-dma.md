@@ -49,9 +49,12 @@ the machine.
 
 [The QMP check](../../tools/check_driver_dma.py) pauses the fault fixture in
 ring 3. It walks the CPU and device page tables independently, matches
-the physical pages and checks the permissions. The guest then resumes,
-faults on the absent I/O queue and returns to the monitor. After every
-return the host checks the PCI command and MSI-X state, controller status,
-queue registers, active root, invalidations and pending faults. These
+the physical pages and checks the permissions. On the first run the host
+queues BREAK while the binding is live. The next timer tick stops the
+driver. The monitor reports vector 80 without an exit code and refuses
+`CONT`. On a second run the driver reaches the absent I/O queue and
+faults at `40204000`. After every return the host checks the PCI command
+and MSI-X state, controller status, queue registers, active root,
+invalidations and pending faults. These
 observations cannot establish when a physical device finishes a delayed
 transfer.

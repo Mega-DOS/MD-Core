@@ -35,8 +35,8 @@ cursor and two independent writer records private.
 
 Follow one trip through `execute`. Process supplies an entry offset and the
 launch record length. [The CPU port](../../hal/x86_64/execution.c) prepares
-its private frame. The HAL maps the pages. Each `cpu_step` returns one
-[event](../../hal/execution.h).
+its private frame. The HAL maps the pages. Each [`cpu_step`](../../hal/execution.h)
+returns one [CPU event](../../hal/GLOSSARY.md).
 
 | Event | What Process does next |
 | --- | --- |

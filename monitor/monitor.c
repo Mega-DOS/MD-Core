@@ -493,7 +493,9 @@ static void storage(const struct machine *state, const struct handoff *boot,
     const struct nvme_report *r = event.data;
     if (!r) {
         text("Driver failed  vector "); number(view.vector, 10);
-        text("  code "); number(event.status, 10); text("\r\n");
+        // An interrupted or faulted driver never supplied an exit status.
+        if (event.outcome == EXITED) { text("  code "); number(event.status, 10); }
+        text("\r\n");
         return;
     }
     if (mode == NVME_READ_BLOCK) {

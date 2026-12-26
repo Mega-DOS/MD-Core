@@ -12,7 +12,7 @@ import time
 from check_guest import physical, require
 
 
-def check_admin_binding(port):
+def check_admin_binding(port, *, interrupt=False):
     """Freeze the running fault fixture and walk the two hardware views."""
     port.write(b"TEST DRIVERFAULT\r\n")
     deadline = time.monotonic() + 3
@@ -52,6 +52,10 @@ def check_admin_binding(port):
                     "Wrong CPU permissions for a queue or answer")
             require(dma[index] == (page & 0xffffffffff000) | rights, "DMA mapping or rights")
         print("QMP    live Identify grants only admin queues and answer for DMA")
+        if interrupt:
+            # Queue BREAK while paused in ring 3 with the binding live.
+            # The next timer tick should stop the driver before its fault.
+            port.execute("chardev-send-break", id="com1")
     finally:
         port.execute("cont")
     return port.until(b"*")
