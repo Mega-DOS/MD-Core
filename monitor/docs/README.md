@@ -33,7 +33,7 @@ renderer. `put_byte` itself can send any value without moving the cursor.
 The [host check](../../display/tests/test_display.c) exercises all 256
 values between two prompts in the real monitor loop.
 
-The [command list](../README.md#at-the-prompt) describes the operations you
+The [command list](operator.md#at-the-prompt) describes the operations you
 can try now. The host handles `:break` separately over the emulator's control
 connection. The guest sees a line condition. It discards the partial command
 without treating a zero byte as BREAK.
@@ -56,7 +56,7 @@ if the operator deletes characters.
 On Return, `submit` commits just that one line to the display and runs
 the same parser for both devices. A serial reply can scroll while the
 local draft waits in RAM. The next `prompt` paints the draft again.
-Try the [two-input example](../README.md#use-the-keyboard).
+Try the [two-input example](operator.md#use-the-keyboard).
 
 ## Why the failure is useful
 
@@ -77,7 +77,7 @@ that the command loop can still accept input.
 
 ## Follow a named buffer
 
-Try the [operator example](../README.md#try-a-named-buffer). At
+Try the [operator example](operator.md#try-a-named-buffer). At
 `CREATE SOURCE 64K`, [`command`](../monitor.c) hands two strings to
 [`buffer_create`](../buffers.c). The monitor already owns the backing
 RAM. The linker reserved 2 MiB of zero-initialized storage in the image.
@@ -155,7 +155,7 @@ before and after placement.
 
 ## Interrupt an upload
 
-Run [the experiment](../README.md#try-break-during-an-upload) with
+Run [the experiment](operator.md#try-break-during-an-upload) with
 `make recovery`. One `LOAD CUT` crosses three boundaries.
 
 1. **From text to binary.** [`transfer`](../monitor.c) resolves the name
@@ -187,7 +187,7 @@ the guest's pixels with this exact history.
 
 ## Follow a file through COM1
 
-Try [the boot file round trip](../README.md#transfer-host-files). For
+Try [the boot file round trip](operator.md#transfer-host-files). For
 `:save IMAGE .build/returned.efi`, [the host](../../tools/artifacts.py)
 sends `SAVE IMAGE FRAMES`. Three checks happen before a file can appear.
 
@@ -221,7 +221,7 @@ diagnostic copy therefore leaves the failed producer's state untouched.
 
 ## How EXAM reads a row
 
-Follow [`examine`](../monitor.c) with [the operator examples](../README.md#examine-memory).
+Follow [`examine`](../monitor.c) with [the operator examples](operator.md#examine-memory).
 The argument count selects the source, just as it does for `PEEK`.
 This lets a buffer named `FACE` coexist with hexadecimal addresses.
 

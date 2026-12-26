@@ -2,7 +2,12 @@
 
 MD-Core is the implementation monorepo for [Mega-DOS](https://mega-dos.dev/). The [design repository](https://github.com/Mega-DOS/MD-Design) holds the specifications and architecture decisions.
 
-Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Operate it over COM1, the emulated PS/2 keyboard or both. [Run it](#run-the-monitor), try the [monitor tutorial](https://mega-dos.dev/docs/quick-start/) or read the [first boot measurements](boot/README.md#first-serial-run).
+[Boot the monitor](https://mega-dos.dev/docs/quick-start/) on a disposable
+x86-64 Q35 guest. The same EFI image works with the reference OVMF and
+UTM 5.0.9 firmware pairs. The [ArmVirt checkpoint](boot/docs/README.md#armvirt-serial-checkpoint)
+reports memory after firmware exit and stops there.
+
+**Use QEMU only. Keep this developer image off physical hardware.**
 
 [Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
 The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
@@ -27,91 +32,41 @@ to Make. Include `--resources /path/to/qemu` there if the emulator needs
 an explicit QEMU data directory.
 
 ```sh
-make portable # Compile common guest C to x86-64 and AArch64 COFF on the host
-make test-process # Run Process with a scripted CPU and real buffers on the host
-make build    # Cross-build .build/monitor.efi
-make test-host # Run host checks without either emulator
-make test     # Run host checks and the full Q35 suite
-make regression # Run host checks, both Q35 OVMF pairs and the Arm UEFI checkpoint
-make programs # Cross-build count, copy and the stream test programs
-make billy    # Exercise hand entry, editing and privileged transfer on Q35
-make native   # Exercise programs, streams, driver recovery and native reads
-make dma      # Trace NVMe DMA and check four startup refusals
-make run      # Operate COM1 interactively
-make display  # Add VGA and refresh .build/live.png at each prompt
-make keyboard # Open the guest display with AppKit on macOS or Tk elsewhere
-make recovery # Break a COM1 upload, replay stale commands and check guest RAM
-make artifacts # Send monitor.efi through the running monitor and verify the returned file
+make run
 ```
 
-The [CPU and board selectors](tools/docs/README.md#select-the-cpu-and-board)
-default to `ARCH=x86_64 PLATFORM=q35`. Run `make arm` to boot the separate
-[AArch64 UEFI checkpoint](boot/docs/README.md#armvirt-serial-checkpoint).
-The Arm guest stops after memory accounting and serial output.
+At the star, enter `HELP` and then `STATUS`. Expect deliberate VT-d
+permission errors during the [startup DMA check](hal/docs/dma.md).
+Type `:quit` in the host terminal to close QEMU. Every start gets a
+private variables copy and disposable disk.
 
-For the [combined regression](tools/docs/README.md#check-both-uefi-guests),
-use both COFF targets and both QEMU engines. Supply the reference pair
-above and UTM 5.0.9's x86 pair, either installed or with explicit paths.
-The runner builds Q35 once, checks both firmware pairs with and without
-VGA, and runs ArmVirt separately. Look for `q35.json`, `q35-utm.json`
-and `virt.json` under `.build/regression/`. Single-pair `make test` and
-`make arm` remain independent.
+## Choose a session
 
-At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
-for a real serial line BREAK or `:quit` to exit. These two commands belong
-to the host. The host terminal edits serial input. Each launch uses a fresh
-variables copy and disposable GPT disk. The tests need no network, host drive
-or window. Never boot this temporary image on physical hardware.
+| Goal | Host command | Read next |
+| --- | --- | --- |
+| Operate the serial console | `make run` | [Commands and examples](monitor/docs/operator.md#at-the-prompt) |
+| See the screen without a window | `make display` | [Follow a pixel in `.build/live.png`](display/docs/README.md) |
+| Type in a guest window | `make keyboard` | [Keyboard and COM1](monitor/docs/operator.md#use-the-keyboard) |
+| Pass one program’s result to another | `make programs`, then `make run` | [Copy and count in RAM](programs/docs/README.md) |
+| Inspect the image that booted the guest | `make artifacts Q35_ARGS=--serial` | [Read the DOS stub](https://mega-dos.dev/docs/inspect-the-boot-image/) |
+| Interrupt an upload | `make recovery` | [Recover COM1](monitor/docs/operator.md#try-break-during-an-upload) |
+| Hand the CPU to 18 bytes of code | `make billy` | [Billy Gets the Computer](monitor/docs/billy.md) |
 
-Try [Billy Gets the Computer](monitor/docs/billy.md) for a complete
-18-byte program you can type at the prompt. The final `go` hands that
-disposable guest to your program. Start a fresh guest for each run.
+## Check the build
 
-Run `TEST NVME`, `TEST DRIVERFAULT` and `READ 1` to [read the GPT header](driver/docs/README.md#read-a-block)
-after recovering from a deliberate driver failure. Block numbers are decimal.
-The [host checks](tools/docs/README.md#how-to-check-native-reads) also swap
-the disposable backing disk after boot to exercise identity checks.
+| Scope | Host command |
+| --- | --- |
+| [Build Q35](tools/docs/README.md#select-the-cpu-and-board) in `.build/x86_64-q35/` | `make build` |
+| [Portability](tools/docs/README.md#check-guest-portability) or [Process decisions](microkernel/docs/README.md#follow-a-process-result) alone | `make portable` or `make test-process` |
+| Host checks without a guest | `make test-host` |
+| [Protected programs and storage](tools/docs/README.md#how-to-check-native-reads) or [DMA](tools/docs/README.md#how-to-check-dma-isolation) | `make native` or `make dma` |
+| Host checks and Q35 with one firmware pair | `make test` |
+| [ArmVirt alone](tools/docs/README.md#boot-the-arm-checkpoint) | `make arm` |
+| [Both OVMF pairs and ArmVirt](tools/docs/README.md#check-both-uefi-guests) | `make regression` |
 
-During startup, expect QEMU to report a VT-d write permission error.
-The HAL deliberately checks two denied writes before the prompt. Type
-`STATUS` to see the controller identity, addresses and saved faults.
-[Follow the three attempts](hal/docs/dma.md) or [check the emulator trace](tools/docs/README.md#how-to-check-dma-isolation).
-
-To [see the framebuffer](display/docs/README.md), open `.build/live.png`
-after `make display` reaches the prompt. Try `HELP`, `STATUS` and `MAP`.
-The guest draws the text. The host captures it without opening a window.
-
-For [keyboard input](monitor/README.md#use-the-keyboard), run `make keyboard`
-on a graphical desktop. macOS uses Clang and AppKit. Other hosts need a
-Python that includes `tkinter`. Click the window, type
-`HELX`, press Backspace, type `P` and press Return. The terminal remains
-connected to COM1. Close the window or type `:quit` in the terminal to exit.
-
-[Launch a program in ring 3](monitor/README.md#run-an-uploaded-program)
-with `RUN`, send `:break`, inspect `REGS`, resume with `CONT` and end with
-`ABORT`. Use the [example generator](tools/program.py) to create the images.
-
-[Run the standalone copy tool](programs/docs/README.md) with
-`run copy source dest log`. Build it with `make programs`, upload
-`.build/copy.exe` and pass the result straight to another program in RAM.
-
-Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
-`CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it
-five bytes. Try [`EXAM SOURCE 0`](monitor/README.md#examine-memory) to
-see `BILLY` beside its hex bytes. Compare `PEEK SOURCE 4` with `PEEK SOURCE 5`, then use
-`BUFFERS` and `DROP SOURCE`.
-
-To [try BREAK during an upload](monitor/README.md#try-break-during-an-upload),
-run `make recovery`. The host replaces COM1 without restarting QEMU.
-Compare the incomplete and verified results in `.build/recovery.png`.
-
-To [move a file through guest RAM](monitor/README.md#transfer-host-files),
-use `:load NAME PATH`, `:save NAME PATH` or `:dump NAME PATH` in the host
-terminal. Run `make artifacts Q35_ARGS=--serial` to keep the same guest
-at the COM1 prompt after the automated round trip. Use `--keyboard` in
-place of `--serial` for the optional desktop window. Try `PEEK BOOT 0` and `PEEK BOOT 1`
-to read the first two bytes of its own EFI image. `EXAM BOOT 40` shows
-the next 64 bytes starting at hexadecimal offset `40`.
+For debugging, start with the [context map](CONTEXT-MAP.md) or compare
+the [first boot measurements](boot/docs/first-boot.md) with today’s
+[regression reports](tools/docs/README.md#read-the-results).
 
 ## License
 

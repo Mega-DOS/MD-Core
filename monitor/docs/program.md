@@ -222,7 +222,7 @@ Run `python3 -B tools/program.py [directory]` to write `HELLO.EXE`, `MIX.EXE`,
 status 42 through the initial Stage 0 `int 0x80` exit stub. These examples
 exercise the envelope and are not a general compiler or linker output claim.
 
-Follow [the operator example](../README.md#run-an-uploaded-program).
+Follow [the operator example](operator.md#run-an-uploaded-program).
 The [guest checks](../../tools/check_program_image.py) upload valid and malformed
 images, inspect user mappings and the launch record, interrupt the same
 program twice and verify that a stale or unsafe continuation is refused.

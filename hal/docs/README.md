@@ -91,7 +91,7 @@ Before switching page tables, the HAL [tests device memory permissions](dma.md)
 with three NVMe admin commands. Follow the same page from a permitted
 write to a denied retry, then see why the controller stops a second time.
 
-The [measured register values](../../boot/README.md#first-serial-run) come
+The [measured register values](../../boot/docs/first-boot.md) come
 from this particular emulated device. The monitor retains those values so
 `STATUS` can report them after the controller's registers disappear from
 the CPU's address space. The native guest leaves the disk offline.
@@ -117,7 +117,7 @@ current stack, tables and fault handlers must all remain reachable.
 
 ## What go leaves running
 
-At the [armed developer prompt](../../monitor/README.md#give-up-the-machine),
+At the [armed developer prompt](../../monitor/docs/operator.md#give-up-the-machine),
 `go` accepts one hexadecimal address inside the physical scratch page.
 The monitor discards a parked process without resuming it. The HAL checks
 the entry against the actual array, independently of any earlier placement.

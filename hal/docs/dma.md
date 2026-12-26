@@ -33,7 +33,11 @@ have ended. The processor can still use OVMF's address mappings to reach
 the controller. [contain_devices](../q35.c) checks the single root bus,
 stops the inherited controller and clears bus mastering. This stops new
 device-initiated transfers on this fixture. The old queues stay reserved.
-The HAL refuses unknown devices before starting its own probe.
+The HAL refuses unknown devices before starting its own probe. The
+supported bus has the Q35 chipset, an empty SATA controller, NVMe in
+slot 1 and optional VGA in slot 2. On [this QEMU controller](https://github.com/qemu/qemu/blob/v10.0.12/hw/nvme/ctrl.c#L7149-L7210),
+disabling the controller drains namespaces and retires its queues.
+Require CC, RDY and CFS clear and read back the cleared PCI bus-master bit.
 
 Follow [vtd_start](../vtd.c). On this machine the remapping unit is at
 `0xFED90000`. Its root table selects a bus. Each bus can have a context

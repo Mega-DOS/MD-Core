@@ -283,8 +283,13 @@ hand-written assembly against a small set of known stubs.
 If A calls B and then C, A's frame stays live for both calls. B and C
 take turns. Count A plus the larger child and the return address.
 [The build tests](../test_build.py) include a shared child, a cycle and
-unresolved destinations. See the [first run](../../boot/README.md#first-serial-run)
-for measured inputs, budgets and limits on this check.
+unresolved destinations. See the [first run](../../boot/docs/first-boot.md)
+for the first measured inputs. Count call alignment, return addresses,
+the switch to the kernel stack and one non-nesting interrupt. The 4 KiB
+EFI budget covers our adapter. We assume firmware manages its own stack
+and makes no callback into the image. This check depends on the current
+Clang output and stubs. A general linker proof is still open under
+[Spec 06 C6](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/06-base-languages.md#c6--recursion-and-assembly).
 
 ### Stage 0 critical programs
 
@@ -533,7 +538,7 @@ without the i8042 controller and verifies an empty inventory, the full
 
 ### How to check EXAM
 
-The buffer boot also compares [`EXAM`](../../monitor/README.md#examine-memory)
+The buffer boot also compares [`EXAM`](../../monitor/docs/operator.md#examine-memory)
 with known bytes and saves `.build/exam-scratch.png`. It checks the final
 scratch byte and both invalid neighboring addresses. The [artifact
 boot](../check_artifacts.py) saves `.build/exam.png` after displaying
@@ -584,7 +589,7 @@ excess capacity requests, a skipped index and a swap of two blocks whose
 individual checksums still match. Two [pixel checks](../check_screen.py)
 save `.build/round-trip.png` and `.build/artifacts.png`.
 
-Follow [`file_command`](../artifacts.py) from the [operator example](../../monitor/README.md#transfer-host-files).
+Follow [`file_command`](../artifacts.py) from the [operator example](../../monitor/docs/operator.md#transfer-host-files).
 The host checks the name and handles paths itself. Its largest input is
 the guest's entire 2 MiB pool. Reading one extra byte detects an oversized
 file before issuing `LOAD`. The [guest](../../monitor/docs/README.md#follow-a-file-through-com1)

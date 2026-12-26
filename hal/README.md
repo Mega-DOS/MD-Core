@@ -2,10 +2,16 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-The [microkernel](../microkernel/README.md) calls the HAL to take control of the machine after firmware exit. On the reference PC these include protected mappings, exception entry, interrupt routing and device containment.
+The [microkernel](../microkernel/docs/README.md) calls the HAL to take
+control of the machine after firmware exit. Start with the
+[CPU and board walkthrough](docs/README.md).
 
-[Follow the CPU, device and interrupt changes](docs/README.md) or return to the [context map](../CONTEXT-MAP.md).
+| Question | Read |
+| --- | --- |
+| Where did firmware put PCI configuration space? | [Q35 discovery](docs/README.md#where-the-pcie-window-came-from) |
+| Which device can write to RAM? | [Startup DMA proof](docs/dma.md) · [Driver bindings](docs/driver-dma.md) |
+| How do programs yield the CPU? | [User execution](docs/user.md) |
+| How does a command reach the monitor? | [COM1](docs/README.md#how-a-byte-wakes-the-cpu) · [PS/2](docs/README.md#how-the-keyboard-wakes-the-cpu) |
+| Where can the guest draw? | [Framebuffer checks](docs/README.md#which-video-pages-are-safe) |
 
-Stage 0 brings up polled COM1 first. Before the prompt, the HAL [checks DMA isolation](docs/dma.md) with the boot controller and leaves it offline. While the [monitor](../monitor/README.md) is armed, the HAL owns the UART and its interrupt. It saves BREAK even when checking transmitter readiness. With a mapped screen, the HAL also checks for the Q35 [PS/2 keyboard](docs/README.md#how-the-keyboard-wakes-the-cpu). Each input event carries its source to the monitor.
-
-The HAL [checks the framebuffer](docs/README.md#which-video-pages-are-safe) against the optional QEMU VGA device and supplies a bounded pixel surface to the [shared renderer](../display/docs/README.md). The serial path stays usable when the display is absent or unsuitable.
+[Glossary](GLOSSARY.md) · [Context map](../CONTEXT-MAP.md)

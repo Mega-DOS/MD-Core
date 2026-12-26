@@ -17,8 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def headings(page):
-    # Our links point to simple, unique GitHub-style Markdown headings.
-    for title in re.findall(r"^#{1,6} (.+)$", page.read_text(), re.MULTILINE):
+    # Directory indexes keep the old GitHub fragments next to the new links.
+    text = page.read_text()
+    yield from re.findall(r'<a name="([a-z0-9-]+)"></a>', text)
+    # The remaining links point to simple, unique Markdown headings.
+    for title in re.findall(r"^#{1,6} (.+)$", text, re.MULTILINE):
         yield re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
 
 
@@ -85,6 +88,17 @@ def check_links(root):
 
 
 class Documentation(unittest.TestCase):
+    def test_old_section_links_follow_named_anchors(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "README.md").write_text("[Old guide](monitor.md#old-guide)\n")
+            page = root / "monitor.md"
+            page.write_text('# Monitor\n\n- <a name="old-guide"></a>[Guide](#monitor)\n')
+            check_links(root)
+            page.write_text("# Monitor\n")
+            with self.assertRaisesRegex(AssertionError, "monitor.md#old-guide"):
+                check_links(root)
+
     def test_component_ownership(self):
         check_ownership(ROOT)
 

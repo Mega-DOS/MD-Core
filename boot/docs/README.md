@@ -103,22 +103,37 @@ when we load a startup process or try a separately built kernel.
 See [physical accounting](../../microkernel/docs/README.md#read-a-line-of-map)
 for the [board memory profile and page ledger](../../microkernel/GLOSSARY.md), coverage checks and host fixtures.
 
+## Private boundary for the first prompt
+
+The disposable Q35 disk combines the loader, HAL, microkernel and monitor
+in one relocatable PE32+ application. Boot it only in QEMU with trusted
+OVMF, a single CPU and a private disk. The loader uses the fallback EFI
+path. There is no installer or native media write path.
+
+The temporary record has its own magic, version, length and explicit armed
+value. This experiment leaves the installed [MDBH contract](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#a4--handoff-directory)
+unchanged. No installed boot flags can select this path. See [boot review #11](https://github.com/Mega-DOS/MD-Design/issues/11).
+
+The x64 build uses Clang’s COFF calling convention with fixed-width
+fields. The stack switch passes no arguments in vector registers.
+After the switch, `kernel_entry` receives the physical record address in
+`RCX` and the byte count in `RDX`. It runs in ring 0 and never returns.
+
 ## The first call on our own stack
 
 On success firmware returns to the C loader. From there, `enter` in [takeover.S](../../hal/x86_64/takeover.S)
-has a different job. Follow its three arguments in the
-[entry contract](../README.md#private-boundary-for-the-first-prompt).
+receives a third argument in `R8`, the aligned top of the new 16 KiB stack.
 It masks ordinary interrupts, clears the direction flag and loads RSP
 with the high end of the new stack. RSP is the stack pointer. A push
 moves it down toward lower addresses.
 
 `sub $32, %rsp` reserves four eight-byte slots. The dollar sign makes 32
-a literal. This time we **do** want `call` because the new stack has no
+a literal. The four slots keep the stack 16-byte aligned before the call.
+This time we **do** want `call` because the new stack has no
 return address yet. If the kernel ever returns, `ud2` deliberately faults.
 
 Next, follow [the kernel startup checks](../../microkernel/docs/README.md).
 The old firmware page tables are still active at this point.
-
 
 ## ArmVirt serial checkpoint
 

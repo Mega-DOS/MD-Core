@@ -18,7 +18,7 @@ operations. A failure such as an unknown device prevents the later calls.
 | --- | --- |
 | `serial_init` | Report a fatal error by polling the serial port before interrupts work. |
 | `install_exceptions` | Give the CPU a known place to go if an instruction faults. |
-| Check the handoff and call `memory_account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
+| Check the handoff and call [`account_board`](../../hal/q35.c) | Verify the armed image, [discover the PCIe window](../../hal/docs/README.md#where-the-pcie-window-came-from) and reconcile the final map with installed RAM. |
 | `contain_devices` | Stop the inherited disk controller and check the optional VGA window while the firmware map is active. |
 | `prove_dma` | [Check device permissions](../../hal/docs/dma.md) on a fresh admin queue and stop the controller again. |
 | `protect_image` | Map the image, interrupt controllers and any [validated framebuffer](../../hal/docs/README.md#which-video-pages-are-safe). |
@@ -110,7 +110,7 @@ and the page tables all count toward the image. So does the monitor's
 [2 MiB buffer pool](../../monitor/docs/README.md#follow-a-named-buffer).
 Creating a buffer changes how much of that pool is free. The conventional
 RAM snapshot from firmware stays the same. Count each page only once.
-See the [measured frame totals](../../boot/README.md#first-serial-run).
+See the [measured frame totals](../../boot/docs/first-boot.md).
 
 ## Who owns the process?
 
@@ -123,15 +123,29 @@ A suspended program keeps its pages and buffer reservation. An exit,
 fault or ABORT releases the slot. The driver always finishes teardown
 before the next launch and can never be continued from the prompt.
 
+## Private object kinds
+
+[object_kind.h](../object_kind.h) assigns zero to an invalid kind and one
+to a monitor buffer. Add kinds as the kernel needs to distinguish them.
+
+Keep these numbers inside the kernel. A buffer name selects storage for
+the operator. A launched program receives a stream grant. The grant supplies
+authority and its launch role identifies input, output or diagnostics.
+The Executive uses uniform type identifiers for object types. All three
+interfaces keep the kernel enum private.
+
 ## Where startup can stop
 
 - **`unarmed or invalid handoff`** means the loader and kernel disagree on
   the record or the temporary boot did not arm the console.
+- **`Q35 PCIEXBAR`**, **`Q35 reservations`** and **`Q35 ACPI/MCFG`**
+  identify the decoder, the firmware reservations and the ACPI tables
+  respectively. [Trace the checks](../../hal/docs/README.md#where-the-pcie-window-came-from).
 - **`memory map`** means a range was empty, overlapping,
   misaligned or too large for the address calculation. It also covers
   incomplete RAM coverage, invalid apertures and missing loader ownership.
 - **`unsupported PCI device`** comes from [q35.c](../../hal/q35.c).
-  The second boot in `make test` deliberately adds a USB controller.
+  One boot in `make test` deliberately adds a USB controller.
 - **`VT-d`** errors mean the remapping unit is absent, unsuitable or
   failed to acknowledge a change. **`DMA`** errors mean the transfer
   checks or invalidation failed. See the [negative boots](../../tools/docs/README.md#how-to-check-dma-isolation).

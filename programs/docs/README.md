@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-[Operator guide](../../monitor/README.md#run-an-uploaded-program) · [Program calls](../../monitor/docs/program.md#counted-raw-transfers) · [Context map](../../CONTEXT-MAP.md)
+[Operator guide](../../monitor/docs/operator.md#run-an-uploaded-program) · [Program calls](../../monitor/docs/program.md#counted-raw-transfers) · [Context map](../../CONTEXT-MAP.md)
 
 Run `make programs` in MD-Core, then `make run`. The first command builds
 ordinary PE32+ programs on the host. The second boots a fresh machine.
