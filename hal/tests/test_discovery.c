@@ -84,6 +84,13 @@ int main(void) {
     put(DIRECTORY + 52, 0x4100, 8);
     seal(DIRECTORY, 60, 9);
     assert(discover(RAM_BYTES, window | 1));
+    memcpy(ram + 0x4100, "APIC", 4);
+    seal(0x4100, 64, 9);
+    assert(!discover(RAM_BYTES, window | 1));
+    assert(machine.madt.base == 0x4100 && machine.madt.bytes == 64);
+    memcpy(ram + 0x4000, "APIC", 4);
+    seal(0x4000, 64, 9);
+    assert(discover(RAM_BYTES, window | 1));
     fixture();
     assert(!discover(RAM_BYTES, window | 1) && !machine.dmar.bytes);
     assert(!outside_ecam(machine.ecam, window - PAGE, 4 * PAGE));

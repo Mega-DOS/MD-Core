@@ -8,6 +8,7 @@
 #pragma once
 #include "console.h"
 #include "q35/msix.h"
+#include "q35/madt.h"
 #include "q35/vtd_layout.h"
 #include "../microkernel/memory.h"
 #include "../display/surface.h"
@@ -33,7 +34,8 @@ struct machine {
     uint64_t cr3, nvme_bar, nvme_bytes, nvme_cap;
     struct msix_layout msix;
     struct ledger memory;
-    struct span dmar; // Retained ACPI extent, consumed before changing CR3.
+    struct madt apics;
+    struct span dmar, madt; // Retained ACPI extent, consumed before changing CR3.
     struct span ecam; // Numeric PCI configuration extent, never a live pointer.
     uint32_t tables, nvme_cc;
     uint16_t pci_before, pci_after;
@@ -53,7 +55,7 @@ void prove_dma(struct machine *state);
 enum { VGA_BYTES = 16 * 1024 * 1024 };
 size_t video_span(const struct video_mode *mode, const struct machine *state);
 void protect_image(const struct handoff *boot, struct machine *state);
-void route_console(bool have_screen);
+void route_console(const struct machine *state);
 // REGS samples the running monitor. There is no interrupted user process.
 struct registers {
     uintptr_t cr0, cr3, cr4, rsp;

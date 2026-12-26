@@ -41,7 +41,7 @@ CPUS = {
     "aarch64": CPU("aarch64", 0xaa64, ("hal/aarch64/efi.S", "hal/aarch64/takeover.S"), 16384),
 }
 BOARDS = {
-    "q35": ("boot/route.c", "hal/q35.c", "hal/q35/bar.c", "hal/q35/msix.c",
+    "q35": ("boot/route.c", "hal/q35.c", "hal/q35/bar.c", "hal/q35/apic.c", "hal/q35/madt.c", "hal/q35/msix.c",
             "hal/q35/dmar.c", "hal/q35/vtd_layout.c",
             "hal/q35/discovery.c", "hal/q35/timer.c", "hal/q35/evidence.c", "hal/video.c", "hal/serial.c",
             "hal/keyboard.c", "hal/nvme_probe.c", "hal/vtd.c"),

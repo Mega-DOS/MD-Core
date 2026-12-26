@@ -435,6 +435,8 @@ def main():
     print("\nNo keyboard controller")
     with guest(*base, extra=(*vga, "-machine", "i8042=off")) as port:
         check_absent(port, BUILD)
+        from check_apic import check_routes
+        check_routes(port, keyboard=False)
         if port.line(b"buffers").decode() != inventory(2097152):
             raise RuntimeError("Fresh guest inherited monitor buffers")
     from check_recovery import check_recovery
@@ -516,6 +518,8 @@ def check_moved(base):
             # Capture just the native probe before any driver commands.
             check_trace(trace.read_text(), answer, sid, unit)
             memory_map = port.line(b"MAP").decode()
+            from check_apic import check_routes
+            check_routes(port, keyboard=True, memory_map=memory_map)
             require("UEFI type" in memory_map and "Device path " in memory_map, "Missing boot map")
             print(name, status, memory_map)
             check_driver(port)

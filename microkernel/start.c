@@ -36,6 +36,6 @@
 
     // Only the new map and IDT together make console interrupts safe.
     // Accept local commands only where the operator can see the prompt.
-    route_console(state.screen.pixels != NULL);
+    route_console(&state);
     monitor(boot, &state);
 }

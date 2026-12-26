@@ -429,6 +429,15 @@ Each denied 4 KiB write can produce many smaller faults. Expect two
 denied commands. Check the [saved records](../../hal/docs/dma.md) for
 their pages and requester. An emulator warning alone cannot pass the test.
 
+Run `make test-apic` for [alternate wiring](../../hal/tests/test_madt.c)
+and [controller checks](../../hal/tests/test_apic.c). The [QMP checks](../check_apic.py)
+compare the firmware records with the guest page tables and the controllers
+at the prompt. Watch the active timer during a spinner, then check that GO
+leaves every input masked with no pending vectors or countdown. The
+[stale tick check](../test_switch.py) also tests the assembly guard. In
+long mode, five hardware words, worst-case alignment and one saved RAX
+cost at most 63 bytes on the interrupted kernel stack.
+
 Run `make test-remapping` for [DMAR routing](../../hal/tests/test_dmar.c)
 and [register layout](../../hal/tests/test_vtd.c) fixtures. These cover
 relocation, reservations, ambiguous scopes and unsafe offsets. Live

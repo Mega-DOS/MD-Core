@@ -6,6 +6,8 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "uart.h"
+#include "hal.h"
+#include "q35/apic.h"
 #include "execution.h"
 #include "board.h"
 #include "cpu.h"
@@ -163,51 +165,17 @@ int serial_after_reset(void) {
     return first;
 }
 
-static void route(unsigned line, unsigned vector) {
-    volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
-    volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
-    // Each input has two 32-bit redirection registers starting at 0x10.
-    // Select the high half and write our CPU ID through the window at
-    // byte 16. Only then does writing the low half unmask this vector.
-    *io = 0x11 + 2 * line;
-    io[4] = local[0x20/4];
-    *io = 0x10 + 2 * line;
-    io[4] = vector;
-}
-
-void route_console(bool have_screen) {
-    // Mask both legacy interrupt controllers. Route the board's line
-    // through the I/O APIC to the local APIC instead. Divide byte offsets
-    // by four here because each array element is a 32-bit register.
-    out8(0x21, 0xff);
-    out8(0xa1, 0xff);
-    volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
-    local[0x320/4] = local[0x350/4] = 1 << 16;
-    local[0x360/4] = 4 << 8; // LINT1 delivers NMI to its dedicated IST
-    local[0xf0/4] = (1 << 8) | SPURIOUS_VECTOR;
-    local[0x80/4] = 0;
-    if (have_screen && keyboard_init()) route(1, KEYBOARD_VECTOR);
-    route(4, SERIAL_VECTOR);
+void route_console(const struct machine *state) {
+    start_interrupts(&state->apics);
+    if (state->screen.pixels && can_route(1) && keyboard_init()) enable_input(1, KEYBOARD_VECTOR);
+    enable_input(4, SERIAL_VECTOR);
     // Enable received data (bit 0) and line status (bit 2, including BREAK).
     out8(IER, 5);
 }
 
 void quiesce_console(void) {
-    // No more interrupt windows. Mask the two monitor routes, cancel
-    // any slice timer and leave the legacy PICs masked as at startup.
     cpu_mask_interrupts();
-    volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
-    volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
-    const unsigned masked = 1 << 16;
-    local[0x320/4] = masked;
-    local[0x380/4] = 0;
-    if (!(local[0x320/4] & masked) || local[0x380/4]) stop("GO timer");
-    for (unsigned line = 1; line <= 4; line += 3) {
-        *io = 0x10 + 2 * line;
-        io[4] = masked;
-        if (!(io[4] & masked)) stop("GO IRQ");
-    }
-
+    stop_interrupts();
     // LCR still selects the data registers. Disable UART interrupts,
     // discard queued input and wait for both FIFO and shift register
     // empty (TEMT, bit 6). Leave the port ready for polled output.

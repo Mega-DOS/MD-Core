@@ -129,12 +129,12 @@ void install_exceptions(void) {
 // One table fits a page (512 eight-byte slots). DEVICE combines the
 // write-through and cache-disable bits for device memory.
 // No entry sets the user bit. NX means data cannot be executed.
-// One root, one directory pointer table, two directories for RAM and
+// One root, one directory pointer table, up to three directories for RAM and
 // APICs, then two APIC leaf tables. Each leaf covers 2 MiB. The image
 // with the buffer pool is under 4 MiB but can straddle THREE leaves
 // after relocation. The aligned VGA window needs one more directory.
 enum { PRESENT = 1, WRITE = 2, DEVICE = 24,
-       TABLES = 6 + 3 + 1 + VGA_BYTES / (512 * PAGE) };
+       TABLES = 7 + 3 + 1 + VGA_BYTES / (512 * PAGE) };
 static const uint64_t NX = 1ULL << 63;
 alignas(PAGE) static uint64_t tables[TABLES][512];
 static unsigned used = 1;
@@ -212,8 +212,8 @@ void protect_image(const struct handoff *boot, struct machine *state) {
     // Two pages deliver interrupts. The optional screen gets only the
     // pages through its last visible pixel, even if the BAR is larger.
     // NVMe has already stopped. Its register page disappears at MOV CR3.
-    map(IO_APIC, NX | WRITE | DEVICE);
-    map(LOCAL_APIC, NX | WRITE | DEVICE);
+    map(state->apics.io, NX | WRITE | DEVICE);
+    map(state->apics.local, NX | WRITE | DEVICE);
     size_t span = video_span(&boot->video, state);
     if (span) {
         const struct video_mode *v = &boot->video;

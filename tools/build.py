@@ -35,8 +35,10 @@ ASM = {
 
 def check_switch(path, stack):
     """Check the two straight-line stack changes separately from CALL stubs."""
-    # One active caller saves 8 nonvolatiles. Hardware uses a different
-    # stack for traps. Check its 5 hardware words + 2 tags + 15 registers.
+    # One active caller saves 8 nonvolatiles. A user trap uses the kernel
+    # stack for 5 hardware words + 2 tags + 15 registers (176 bytes). The
+    # stale kernel tick stays on the interrupted kernel stack: 5 hardware
+    # words, saved RAX, and up to 15 bytes of alignment slack (63 bytes).
     lines = [s.partition("//")[0].strip() for s in path.read_text().splitlines()]
     code = [s for s in lines if s and not s.startswith(".")]
     saved = "rbx rbp rsi rdi r12 r13 r14 r15".split()
@@ -54,7 +56,7 @@ def check_switch(path, stack):
         "lea user_cpu(%rip), %rsp",
         *("pop %" + r for r in user), "add $16, %rsp", "iretq",
         *traps, "timer_entry:", "testb $3, 8(%rsp)", "jnz .Luser_tick",
-        "push %rax", "mov $0xfee000b0, %eax", "movl $0, (%rax)", "pop %rax",
+        "push %rax", "mov apic_eoi(%rip), %rax", "movl $0, (%rax)", "pop %rax",
         "iretq", "pushq $0", "pushq $80", "jmp .Lcapture",
         "stream_entry:", "pushq $0", "pushq $129", "jmp .Lcapture",
         "exit_entry:", "pushq $0", "pushq $128",
@@ -66,7 +68,7 @@ def check_switch(path, stack):
         "mov %ax, %ss", "mov %ax, %ds", "mov %ax, %es", "mov parked(%rip), %rsp",
         *("pop %" + r for r in reversed(saved)), "ret",
     ]
-    if code != expected or 22 * 8 > stack:
+    if code != expected or 22 * 8 > stack or 3 * 8 + 8 + 15 > stack:
         raise ValueError("Unchecked ring transition or interrupt stack usage")
 
 
@@ -330,7 +332,8 @@ def compile_image(port, work):
     # already on the kernel stack. Charge it to that separate root.
     final["efi_main"].remove("enter")
     sizes = bounds(final, frames)
-    irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
+    kernel_tick_save = 8  # check_switch verifies the single RAX push
+    irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0], kernel_tick_save)
     for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, stack),
                                  ("raw_handoff", 8, stack),
                                  ("irq_entry", 55, stack), ("fault_entry", 48, stack)):

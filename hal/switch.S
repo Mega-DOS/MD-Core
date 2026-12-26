@@ -133,7 +133,7 @@ timer_entry:
     testb $3, 8(%rsp)
     jnz .Luser_tick
     push %rax
-    mov $APIC_EOI_ADDRESS, %eax
+    mov apic_eoi(%rip), %rax
     movl $0, (%rax)
     pop %rax
     iretq

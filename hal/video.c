@@ -13,7 +13,7 @@ size_t video_span(const struct video_mode *v, const struct machine *state) {
     // address space. Stop below the I/O APIC, VT-d, local APIC and flash.
     // Check the entire aligned window, including the part we never map.
     uint64_t base = state->video_bar;
-    if (base < (2ULL << 30) || base > IO_APIC - VGA_BYTES || base % VGA_BYTES
+    if (base < (2ULL << 30) || base > CHIPSET_START - VGA_BYTES || base % VGA_BYTES
         || !outside_ecam(state->ecam, base, VGA_BYTES)
         || v->base != base || !v->bytes || v->bytes > VGA_BYTES) return 0;
     // The whole NVMe decoder is reserved, including private MSI-X state.

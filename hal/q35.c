@@ -13,6 +13,7 @@
 #include "q35/route.h"
 #include "q35/bar.h"
 #include "q35/dmar.h"
+#include "q35/apic.h"
 
 enum { COMMAND = 4, MEMORY = 2, DISABLE_INTX = 1 << 10 };
 
@@ -136,6 +137,7 @@ static void retire_nvme(struct machine *state, struct q35_bus *bus) {
         limits->vga_regs = config(state->video_requester, 0x18);
     if (config(0xfa, 0) == 0x29228086 && (config(0xfa, COMMAND) & MEMORY))
         limits->ahci = config(0xfa, 0x24);
+    if (!q35_apic_pages(limits, &state->apics)) stop("APIC register pages");
     if (!q35_bar(raw, mask, limits, &bus->nvme)) stop("NVMe BAR");
     // All decoders are known and BAR0 is still disabled. Check every
     // DMAR register extent against this inventory under the inherited
@@ -240,7 +242,7 @@ static bool is_vga(uint32_t id, uint32_t type) {
 void contain_devices(const struct handoff *boot, struct machine *state) {
     // Finish the scan even after finding an extra endpoint. Clear every
     // bus-master bit before accepting a route or touching a device BAR.
-    struct q35_bus bus = {0};
+    static struct q35_bus bus;
     unsigned nvme = 0, vga = 0;
     bool unsupported = false;
     for (unsigned fn = 0; fn < 256; ++fn) {
@@ -271,6 +273,11 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     state->dma.requester = nvme;
     state->video_requester = vga;
     if (!state->dmar.bytes) stop("VT-d missing or unsupported");
+    if (!state->madt.bytes || !q35_madt((const uint8_t *)state->madt.base, state->madt.bytes,
+                                        &state->apics)) stop("Q35 MADT");
+    uint64_t apic_base;
+    unsigned id = cpu_apic_id(&apic_base);
+    if (id > 255 || !xapic_mode(&state->apics, id, apic_base)) stop("xAPIC mode");
     if (vga) state->video_bar = display_bar(vga, &bus.peers.video);
     retire_nvme(state, &bus);
 }

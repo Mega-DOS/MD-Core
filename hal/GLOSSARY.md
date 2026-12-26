@@ -22,6 +22,18 @@ The [UEFI device path](../boot/docs/README.md#which-controller-did-firmware-use)
 
 The PCI Express enhanced configuration access mechanism. The host bridge decodes a physical window with one 4 KiB page per function. The ACPI MCFG table describes its base, segment and buses. [Board discovery](docs/README.md#where-the-pcie-window-came-from) checks that description against the decoder.
 
+**APIC**
+
+An advanced programmable interrupt controller. The I/O APIC routes an external signal to the processor. The local APIC delivers it to the CPU and also supplies the one-shot timer.
+
+**MADT**
+
+The ACPI multiple APIC description table. It names the processors, interrupt controllers, nonmaskable interrupt inputs and any changes to legacy interrupt routing.
+
+**Global system interrupt**
+
+The firmware number of an interrupt input. Subtract the I/O APIC's first global system interrupt from that number to find the pin. The interrupt vector names the CPU handler and is chosen separately.
+
 **BAR**
 
 A PCI base address register. [The HAL](docs/driver-dma.md#bind-before-dispatch) measures the full decoded range and grants selected pages inside it.

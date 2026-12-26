@@ -14,10 +14,28 @@ static bool clear_of_peers(const struct bar_limits *limits, uint64_t base, uint6
         && limits->video.base < base + bytes) return false;
     // VGA BAR2 and the empty SATA controller each occupy a single
     // aligned page. Reject malformed peer ranges before comparing them.
-    uint64_t peers[] = {limits->vga_regs, limits->ahci};
-    for (unsigned i = 0; i < 2; ++i)
+    uint64_t peers[] = {limits->vga_regs, limits->ahci, limits->local, limits->io};
+    for (unsigned i = 0; i < sizeof peers / sizeof *peers; ++i)
         if ((peers[i] & (PAGE - 1)) || (peers[i] >= base && peers[i] < base + bytes))
             return false;
+    return true;
+}
+
+bool q35_apic_pages(struct bar_limits *limits, const struct madt *m) {
+    // Both register pages must be distinct, clear of PCI decoders, and
+    // outside the HPET, LPC, MSI and flash windows. Only the local
+    // controller can occupy the CPU's traditional MSI destination page.
+    if (m->local == m->io) return false;
+    uint64_t pages[] = {m->local, m->io};
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t base = pages[i];
+        if (base < (2ULL << 30) || (base & (PAGE - 1))
+            || (base >= 0xfed00000 && base < 0xfed20000)
+            || (base >= MSI_START && (i || base != MSI_START))
+            || !clear_of_peers(limits, base, PAGE)) return false;
+    }
+    limits->local = m->local;
+    limits->io = m->io;
     return true;
 }
 
@@ -26,8 +44,8 @@ bool q35_remapper(uint64_t base, const struct bar_limits *limits, struct span nv
     // MMIO hole. Exclude the I/O APIC and the HPET and LPC register
     // areas, then the entire MSI and flash area from the local APIC up.
     // A DRHD outside these limits cannot justify even a version read.
-    if (base < (2ULL << 30) || base >= LOCAL_APIC || (base & (PAGE - 1))
-        || (base >= IO_APIC && base < 0xfed20000)) return false;
+    if (base < (2ULL << 30) || base >= MSI_START || (base & (PAGE - 1))
+        || (base >= CHIPSET_START && base < 0xfed20000)) return false;
     if (base >= nvme.base && base - nvme.base < nvme.bytes) return false;
     return clear_of_peers(limits, base, PAGE);
 }
@@ -48,7 +66,7 @@ bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struc
     // Keep the whole decoder clear of RAM, the process aperture,
     // interrupt controllers through pflash and every active peer BAR.
     if (base < RAM_BYTES || (base < (2ULL << 30) && base + bytes > (1ULL << 30))
-        || (base < (1ULL << 32) && base + bytes > IO_APIC)
+        || (base < (1ULL << 32) && base + bytes > CHIPSET_START)
         || !clear_of_peers(limits, base, bytes)) return false;
     *bar = (struct span){base, bytes};
     return true;

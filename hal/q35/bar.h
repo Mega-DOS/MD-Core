@@ -11,8 +11,9 @@
 struct bar_limits {
     unsigned address_bits;
     struct span ecam, video;
-    uint64_t vga_regs, ahci;
+    uint64_t vga_regs, ahci, local, io;
 };
 
+bool q35_apic_pages(struct bar_limits *limits, const struct madt *m);
 bool q35_bar(uint64_t raw, uint64_t mask, const struct bar_limits *limits, struct span *bar);
 bool q35_remapper(uint64_t base, const struct bar_limits *limits, struct span nvme);

@@ -37,6 +37,19 @@ static inline uint32_t in32(uint16_t port) {
     return value;
 }
 
+// Read IA32_APIC_BASE only with both MSR and APIC support.
+static inline unsigned cpu_apic_id(uint64_t *base) {
+    uint32_t leaf = 0, ebx, edx;
+    __asm__ volatile("cpuid" : "+a"(leaf) :: "rbx", "rcx", "rdx");
+    if (!leaf) return 256;
+    leaf = 1;
+    __asm__ volatile("cpuid" : "+a"(leaf), "=b"(ebx), "=d"(edx) :: "rcx");
+    if ((edx & 0x220) != 0x220) return 256;
+    __asm__ volatile("rdmsr" : "=a"(leaf), "=d"(edx) : "c"(0x1b));
+    *base = (uint64_t)edx << 32 | leaf;
+    return ebx >> 24;
+}
+
 // The extended leaf limit must cover the physical-width leaf before
 // using its low byte to bound a firmware-assigned register aperture.
 static inline unsigned cpu_physical_bits(void) {

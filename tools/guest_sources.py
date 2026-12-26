@@ -117,6 +117,14 @@ EXCEPTIONS = {
         "Q35 board", "The QEMU capability policy excludes MSI-X from two register pages.",
         "Keep the allowlist and grant geometry with the Q35 board.",
     ),
+    "hal/q35/apic.c": (
+        "Q35 board", "Owns the live xAPIC, I/O APIC and PIC registers.",
+        "Keep the physical interrupt routes with the board that masks them.",
+    ),
+    "hal/q35/madt.c": (
+        "Q35 board", "Checks the MADT for the single CPU and legacy IRQ wiring.",
+        "Keep topology restrictions with the Q35 interrupt controller.",
+    ),
     "hal/q35/bar.c": (
         "Q35 board", "Checks PCI BAR sizing and conflicts with Q35 address ranges.",
         "Keep board apertures on Q35 when sharing PCI field decoding.",

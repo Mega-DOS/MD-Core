@@ -11,6 +11,7 @@ import select
 import time
 
 from artifacts import upload
+from check_apic import apic_pages, check_handoff, check_timer_idle, check_timer_running
 from check_buffers import examination, inventory, ram
 from check_driver_dma import check_driver_dma
 from check_guest import banner, check_status, inspect, require
@@ -140,7 +141,7 @@ def check_patch(port, directory):
     command(port, f"exam {lo:x}", examination(lo, expected))
     command(port, f"exam {hi:x}", examination(hi, b"\x55"))
     image = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
-    for address in (lo-1, hi+1, image, 0xfee00000):
+    for address in (lo-1, hi+1, image, *apic_pages(port)):
         for verb in ("peek", "exam", "poke"):
             suffix = " 00" if verb == "poke" else ""
             command(port, f"{verb} {address:x}{suffix}", "Outside physical scratch. See STATUS")
@@ -192,6 +193,7 @@ def surrender(port, fixture, entry, code, marker, video_bytes=None, *, send_go=N
             f"Unexpected stop after GO: {regs[:850]}")
     require(port.hmp("i /b 0x3f9").strip().endswith("= 0x00")
             and port.hmp("i /b 0x3fb").strip().endswith("= 0x03"), "COM1 not ready")
+    check_handoff(port)
     check_driver_dma(port)
     after = inspect(port, image, pages, lo, video_bytes, handoff=True)
     require(after == (rights[0] - {lo}, rights[1] | {lo}), "GO changed another mapping")
@@ -217,7 +219,9 @@ def check_go(port, *, suspended=False, status=None, video=None):
         upload(port, "loop", executable(SPIN))
         port.write(b"run loop\r\n")
         port.expect(b"Running\r\n")
+        check_timer_running(port)
         require(port.send_break() == b"BREAK  suspended\r\n*", "No parked process")
+        check_timer_idle(port)
     surrender(port, fixture, entry, code, b"!", video_bytes(port) if suspended else video)
 
 

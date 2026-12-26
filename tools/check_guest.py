@@ -127,13 +127,15 @@ def nvme_requester(port):
 
 
 def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
+    from check_apic import apic_pages
+
     # Walk the live page tables from the actual CPU state. No guest helper.
     regs = port.hmp("info registers")
     require("CPL=0" in regs, "monitor must be privileged")
     reg = {k: int(v, 16) for k, v in re.findall(r"(CR0|CR3|EFER|RIP|RSP)=([0-9a-f]+)", regs)}
     require(reg["CR0"] & (1 << 16) and reg["EFER"] & (1 << 11), "WP or NX disabled")
     ram = set(range(base, base + pages * 4096, 4096))
-    mmio = {0xfec00000, 0xfee00000}
+    mmio = set(apic_pages(port))
 
     def region(name):
         return region_range(port, name)[0]
@@ -228,6 +230,8 @@ def boot_record(port, ready, status, help_reply, memory_map):
 
 
 def check(port, output):
+    from check_apic import apic_pages, check_routes
+
     ready = banner(port)
 
     def exchange(command, expected=None):
@@ -254,6 +258,7 @@ def check(port, output):
             and r"\EFI\BOOT\BOOTX64.EFI".encode("utf-16le").hex().upper() in file, "Boot path")
     require(f"map entries {len(regions)}\r\n" in status and header.startswith("UEFI type"),
             "Truncated memory map")
+    check_routes(port, keyboard=False, memory_map=boot)
     serial = boot_record(port, ready, status, help_reply, boot)
     output.write_bytes((status + "\r\n" + boot).encode())
     for address in (lo, hi):
@@ -261,7 +266,7 @@ def check(port, output):
         exchange(f"poke {address:x} a5", f"Physical {address:X}  A5\r\n*")
         exchange(f"peek {address:x}", f"Physical {address:X}  A5\r\n*")
         require(physical(port, address, "b") == [0xa5], "RAM write missing")
-    for address in (lo - 1, hi + 1, 0xfee00000):
+    for address in (lo - 1, hi + 1, *apic_pages(port)):
         exchange(f"POKE {address:X} 20", "Outside physical scratch. See STATUS\r\n*")
     exchange(f"POKE {lo:X} 100", "Expected hexadecimal address and byte\r\n*")
     exchange(f"PEEK 10000000000{lo:06X}", "Expected hexadecimal address and byte\r\n*")

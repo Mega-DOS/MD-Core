@@ -126,10 +126,10 @@ At the [armed developer prompt](../../monitor/docs/operator.md#give-up-the-machi
 The monitor discards a parked process without resuming it. The HAL checks
 the entry against the actual array, independently of any earlier placement.
 
-1. [Quiesce the console](../serial.c). Keep IF clear, mask the keyboard
-   and COM1 routes, and mask and stop the local APIC timer. Disable UART
+1. [Quiesce the console](../serial.c). Keep IF clear, verify the active
+   routes, mask every external and local input and cancel the timer. Disable UART
    interrupts, clear queued receive bytes and wait for the transmitter to
-   empty. COM1 remains at 115200 8N1 with FIFOs enabled. NMI and processor
+   empty. COM1 remains at 115200 8N1 with FIFOs enabled. Direct NMI and processor
    exceptions can still take the emergency path.
 2. [Retire devices](../q35.c). Between driver calls no device may own the
    bus. Check all functions on the pinned board, verify the NVMe binding,
@@ -170,7 +170,7 @@ window returns `0xFF000000` after dropping the four attribute bits.
 The 24 low zero bits mean 2²⁴ bytes per aligned window. The guest never
 needs the adapter to initiate transfers. It verifies the restored command
 with bus mastering off. The BAR must fit between the 2 GiB end of the user
-window and the I/O APIC. This excludes low RAM and its legacy hole, VT-d,
+window and the Q35 chipset reservation. This excludes low RAM and its legacy hole, VT-d,
 both APICs and flash. We also exclude the active ECAM, all four NVMe pages,
 the adapter's own register page and the chipset's AHCI BAR. An enabled
 VGA option ROM is unsupported.
@@ -197,6 +197,41 @@ cross two 2 MiB boundaries, requiring three leaf tables for the image alone.
 An absent or unsuitable mode leaves the surface empty. The same monitor
 then operates over COM1 alone. To follow a pixel store, continue to the
 [bitmap renderer](../../display/docs/README.md).
+
+## Where the interrupt routes came from
+
+An ISA interrupt number, an I/O APIC pin and a CPU vector answer
+different questions. Which device needs service? Which wire carries the
+signal? Which handler should run?
+
+Both tested OVMF configurations supply a 120-byte [MADT](../GLOSSARY.md).
+The I/O APIC starts at global system interrupt zero. The timer on ISA
+line 0 goes to pin 2. Lines 5, 9, 10 and 11 request active-high,
+level-triggered delivery. The table leaves COM1 on line 4 and the
+keyboard on line 1, with the ISA defaults of active-high, edge-triggered
+delivery. It routes the nonmaskable interrupt to local input 1.
+
+The [decoder](../q35/madt.c) accepts revision 3, one enabled processor,
+one I/O controller, PC/AT PICs and one local NMI. It applies a local
+address override and converts each global interrupt to a pin by
+subtracting the controller's first interrupt. Conflicts and unknown
+records stop startup. A missing optional keyboard leaves its pin masked.
+
+The [board](../q35/apic.c) checks the CPU ID and enabled xAPIC base,
+the two register pages and the live controller IDs, versions and pin
+count. It requires the integrated six-entry local controller and a
+version 0x20 I/O APIC. It masks both legacy PICs and all inherited
+routes, clears the old countdown, then installs the selected NMI input
+and console routes. The [timer](../q35/timer.c) checks the divide-by-16
+setting and 250,000 initial count on each arm and zero on cancellation.
+
+At the monitor prompt, QEMU's `info pic` shows the destination, vector,
+polarity, trigger and mask on each pin. `info lapic` reports the local
+timer, interrupt inputs and pending vectors. In a serial-only boot look
+for vector 68 on the COM1 route. With a working local keyboard and
+display, look for vector 65 on the keyboard route as well. The kernel
+uses vector 80 for preemption. Its countdown limits one turn on the
+tested machine. It provides no elapsed-time guarantee.
 
 ## How a byte wakes the CPU
 

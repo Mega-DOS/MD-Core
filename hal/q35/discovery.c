@@ -34,7 +34,7 @@ static const uint8_t *table(const struct handoff *boot, uintptr_t bias, uint64_t
 }
 
 static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t base,
-                        struct span *dmar) {
+                        struct span *dmar, struct span *madt) {
     // ACPI 2+ root. Check the original 20 bytes and the extended record
     // separately. The XSDT address at +24 is physical, not a UEFI handle.
     uint64_t root = boot->platform_table;
@@ -72,6 +72,10 @@ static bool acpi_agrees(const struct handoff *boot, uintptr_t bias, uint64_t bas
             if (dmar->bytes) return false;
             *dmar = seen[i];
         }
+        if (read_le32(p) == 0x43495041 /* APIC */) {
+            if (madt->bytes) return false;
+            *madt = seen[i];
+        }
         if (read_le32(p) != 0x4746434d /* MCFG */) continue;
         // Exactly one 16-byte allocation after the eight reserved bytes.
         // Segment 0, first bus 0 and last bus 255 form one LE dword.
@@ -89,7 +93,7 @@ const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t ins
     // addresses and overlap with the PC interrupt and flash area.
     uint64_t base = pciexbar & ~1ULL;
     if (!(pciexbar & 1) || base % ECAM_BYTES || base < RAM_BYTES
-        || base > IO_APIC - ECAM_BYTES) return "Q35 PCIEXBAR";
+        || base > CHIPSET_START - ECAM_BYTES) return "Q35 PCIEXBAR";
     // One bootstrap CPU, once per boot. Static backing avoids a runtime
     // library clear before the kernel has its own page tables.
     static struct memory_profile profile = {
@@ -103,9 +107,10 @@ const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t ins
     struct span flash = profile.devices[1];
     if (!map_confirms(boot, base, ECAM_BYTES, RESERVED_WINDOW)
         || !map_confirms(boot, flash.base, flash.bytes, MMIO_WINDOW)) return "Q35 reservations";
-    struct span dmar = {0};
-    if (!acpi_agrees(boot, bias, base, &dmar)) return "Q35 ACPI/MCFG";
+    struct span dmar = {0}, madt = {0};
+    if (!acpi_agrees(boot, bias, base, &dmar, &madt)) return "Q35 ACPI/MCFG";
     state->dmar = dmar;
+    state->madt = madt;
     state->memory = sum;
     state->ecam = profile.devices[0];
     return NULL;
