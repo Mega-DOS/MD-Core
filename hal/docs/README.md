@@ -260,7 +260,8 @@ input and uses the emergency reset mechanism.
 Both tested FADTs request a byte write of `0F` to I/O port `CF9`
 for reset. This Q35 port also accepts `06`, the board's fallback before
 validation or when firmware supplies no reset register. An unsupported
-advertised reset is a startup error. If the transmitter sticks, the HAL
+advertised reset is a startup error. A conflicting host or LPC bridge ID
+removes even the fallback and the CPU halts. If the transmitter sticks, the HAL
 requests reset directly. If that returns it halts with interrupts masked.
 
 ## Where the interrupt routes came from

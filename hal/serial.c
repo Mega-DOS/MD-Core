@@ -22,35 +22,24 @@ static struct console_resources active = {
 static volatile int condition;
 static volatile uint64_t interrupts;
 
-// Every LSR read can acknowledge BREAK, including transmitter polling.
-// Only enable interrupts in the idle wait. No concurrent queue consumer.
 static uint8_t status(void) {
-    uint8_t sample = in8(active.port + LSR);
-    condition = uart_condition(condition, sample);
+    uint8_t sample = uart_sample(active.port, &condition);
+    if (sample == UINT8_MAX) reset_board(&active);
     return sample;
 }
 
-[[noreturn]] static void reset_board(void) {
-    // Only the board-approved byte can reach this fixed reset port.
-    // A missing device, stuck transmitter or failed reset cannot call
-    // STOP recursively or return to a command interpreter.
-    out8(RESET_PORT, active.reset);
-    cpu_halt();
-}
-
 void serial_init(void) {
-    if (!uart_prepare(active.port, active.clock)) reset_board();
+    if (!uart_prepare(active.port, active.clock)) reset_board(&active);
 }
 
 void bind_console(const struct console_resources *resources) {
-    if (!uart_prepare(resources->port, resources->clock)) reset_board();
+    if (!uart_prepare(resources->port, resources->clock)) reset_board(resources);
     active = *resources;
     condition = 0;
 }
 
 void serial_write(uint8_t byte) {
-    if (!uart_wait(active.port, 0x20, &condition)) reset_board();
-    out8(active.port + DATA, byte);
+    uart_send(&active, byte, &condition);
 }
 
 bool serial_write_data(uint8_t byte) {
@@ -67,7 +56,14 @@ bool serial_write_data(uint8_t byte) {
     while (*reason) serial_write(*reason++);
     serial_write('\r');
     serial_write('\n');
-    reset_board();
+    reset_board(&active);
+}
+
+[[noreturn]] void wrong_board(void) {
+    // The host or LPC bridge disproved the bootstrap assumption. Keep
+    // the diagnostic port, but do not try a chipset reset at CF9.
+    active.reset = 0;
+    stop("expected Q35");
 }
 
 void console_interrupt(void) {
@@ -172,8 +168,7 @@ void quiesce_console(void) {
     // LCR still selects the data registers. Disable UART interrupts,
     // discard queued input and wait for both FIFO and shift register
     // empty (TEMT, bit 6). Leave the port ready for polled output.
-    out8(active.port + IER, 0);
-    if (in8(active.port + IER) || in8(active.port + LCR) != 3) stop("GO UART");
+    if (!uart_disable(active.port)) stop("GO UART");
     out8(active.port + IIR, 3);
-    if (!uart_wait(active.port, 0x40, &condition)) reset_board();
+    if (!uart_wait(active.port, 0x40, &condition)) reset_board(&active);
 }

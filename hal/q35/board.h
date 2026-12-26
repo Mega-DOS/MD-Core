@@ -33,4 +33,5 @@ static inline void acknowledge_interrupt(void) {
 void arm_slice_timer(void);
 void disarm_slice_timer(void);
 void quiesce_console(void);
+[[noreturn]] void wrong_board(void);
 #endif

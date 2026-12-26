@@ -7,6 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include <assert.h>
+#include <setjmp.h>
 #include <stdint.h>
 
 static struct fake_uart {
@@ -34,9 +35,15 @@ static uint8_t in8(uint16_t port) {
     return 0;
 }
 
+static jmp_buf halted;
+static unsigned reset_byte;
+
+[[noreturn]] static void cpu_halt(void) { longjmp(halted, 1); }
+
 static void out8(uint16_t port, uint8_t data) {
     ++device.writes;
     switch (port) {
+        case 0xcf9: reset_byte = data; return;
         case 0x3f8:
             assert(device.line_control & 0x80);
             if (!device.divisor_stuck) device.divisor_low = data;
@@ -67,13 +74,24 @@ static void wait_for_transmitter(void) {
     assert(!uart_wait(0x3f8, 0x20, &condition));
     assert(!condition);
     assert(device.reads == 1);
+    assert(uart_sample(COM1_PORT, &condition) == UINT8_MAX && !condition);
 
     device.reads = 0;
     device.line_status = 0x20; // Can accept data, but the shift register is busy.
     assert(!uart_wait(0x3f8, 0x40, &condition));
     assert(device.reads > 1 && device.reads <= 1000000);
+    device.line_status = 0;
+    device.reads = 0;
+    assert(!uart_wait(COM1_PORT, 0x20, &condition));
+    assert(device.reads == 1000000);
     device.line_status = 0x60;
     assert(uart_wait(0x3f8, 0x40, &condition));
+    device.line_control = 0x83; // DATA and IER now alias the divisor.
+    device.writes = 0;
+    assert(!uart_wait(COM1_PORT, 0x20, &condition));
+    assert(!uart_disable(COM1_PORT) && !device.writes);
+    device.line_control = 3;
+    assert(uart_disable(COM1_PORT) && device.writes == 1);
 }
 
 static void prepare_designated_uart(void) {
@@ -121,7 +139,25 @@ static void prepare_designated_uart(void) {
     assert(!device.scratch);
 }
 
+static void failed_diagnostic_stops_once(void) {
+    // A returning reset write models hardware that failed to reset.
+    // The only possible continuation must be the terminal CPU halt.
+    struct console_resources r = {.port = COM1_PORT, .reset = 0x0f};
+    device = (struct fake_uart){.line_control = 3};
+    volatile int pending = 0;
+    if (!setjmp(halted)) {
+        uart_send(&r, 'S', &pending);
+        assert(false);
+    }
+    assert(device.reads == 1000000 && device.writes == 1 && reset_byte == 0x0f);
+    r.reset = 0; // Hardware disproved the assumed board identity.
+    device.writes = 0;
+    if (!setjmp(halted)) reset_board(&r);
+    assert(device.writes == 0);
+}
+
 int main(void) {
+    failed_diagnostic_stops_once();
     wait_for_transmitter();
     prepare_designated_uart();
 }

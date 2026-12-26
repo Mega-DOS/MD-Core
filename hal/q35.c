@@ -15,6 +15,9 @@
 #include "q35/dmar.h"
 #include "q35/apic.h"
 
+// The LPC bridge is function 0 of PCI slot 31 on bus zero. Dword
+// zero places Intel's vendor ID 8086 below the ICH9 device ID 2918.
+enum { LPC = 31 << 3, LPC_ID = 0x29188086 };
 enum { COMMAND = 4, MEMORY = 2, DISABLE_INTX = 1 << 10 };
 
 static void select_register(uint32_t function, unsigned offset) {
@@ -37,7 +40,7 @@ void account_board(const struct handoff *boot, struct machine *state) {
     if (!cpu_addressable(0, 1ULL << 32)) stop("Q35 address width");
     // Only the Q35 host bridge at 00:00.0 has this PCIEXBAR layout.
     // Read both halves through CF8/CFC without assuming ECAM is usable.
-    if (config(0, 0) != 0x29c08086) stop("expected Q35");
+    if (config(0, 0) != 0x29c08086 || config(LPC, 0) != LPC_ID) wrong_board();
     uint64_t decoder = config(0, 0x60);
     decoder |= (uint64_t)config(0, 0x64) << 32;
 
@@ -58,9 +61,8 @@ void account_board(const struct handoff *boot, struct machine *state) {
     // A description of some other port cannot arm a second monitor.
     struct console_resources console;
     struct span fadt = state->acpi.fadt, spcr = state->acpi.spcr;
-    if (config(0xf8, 0) != 0x29188086
-        || !q35_resources((const uint8_t *)fadt.base, fadt.bytes,
-                          (const uint8_t *)spcr.base, spcr.bytes, &console))
+    if (!q35_resources((const uint8_t *)fadt.base, fadt.bytes,
+                       (const uint8_t *)spcr.base, spcr.bytes, &console))
         stop("Q35 console resources");
     bind_console(&console);
 }
@@ -266,7 +268,7 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
         uint32_t type = config(fn, 8) >> 8;
         uint16_t before = config(fn, COMMAND);
         block_master(fn);
-        if ((!fn && id == 0x29c08086) || (fn == 0xf8 && id == 0x29188086)
+        if ((!fn && id == 0x29c08086) || (fn == LPC && id == LPC_ID)
             || (fn == 0xfa && id == 0x29228086) || (fn == 0xfb && id == 0x29308086))
             continue;
         // Header Type at byte 0x0e must describe a single-function
