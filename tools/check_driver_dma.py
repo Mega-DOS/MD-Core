@@ -9,12 +9,12 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import re
 import time
 
-from check_guest import pci_function, physical, region_range, requester, require
+from check_guest import pci_function, physical, region_range, nvme_requester, require
 
 
 def check_admin_binding(port, *, interrupt=False):
     """Freeze the running fault fixture and walk the two hardware views."""
-    sid = requester(port)
+    sid = nvme_requester(port)
     port.write(b"TEST DRIVERFAULT\r\n")
     deadline = time.monotonic() + 3
     while True:

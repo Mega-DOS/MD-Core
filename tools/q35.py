@@ -455,7 +455,7 @@ def main():
 
 def check_moved(base):
     """Vary one endpoint at a time, then exercise a moved pair through GO."""
-    from check_guest import banner, check_status, pci_function, requester, require
+    from check_guest import banner, check_status, pci_function, nvme_requester, require
     from check_dma import EVENTS, check_memory, check_trace
     from check_billy import check_go
     from check_screen import compare, video_bytes
@@ -471,34 +471,31 @@ def check_moved(base):
                     f"Expected refusal of {extra}, got {output[-160:]!r}")
             print(f"STOP   unsupported PCI device with {extra}")
 
-    trace = BUILD / "moved.trace"
-    options = ["-D", str(trace)]
-    for event in EVENTS:
-        options.extend(["-trace", event])
-    with guest(*base, nvme_slot=3, extra=options) as port:
-        ready = banner(port)
-        status = port.line(b"STATUS").decode()
-        check_status(port, ready, status)
-        sid = requester(port)
-        require(sid == 3 << 3, "NVMe did not move")
-        answer = check_memory(port, status)
-    check_trace(trace.read_text(), answer, sid)
-
-    vga = ("-device", "VGA,bus=pcie.0,addr=0x4,vgamem_mb=16")
-    for slot in (1, 3):
-        with guest(*base, nvme_slot=slot, extra=vga) as port:
+    for slot, screen in ((3, 2), (1, 4), (3, 4)):
+        name = f"moved-{slot}-{screen}"
+        trace = BUILD / f"{name}.trace"
+        options = ["-device", f"VGA,bus=pcie.0,addr={screen:#x},vgamem_mb=16", "-D", str(trace)]
+        for event in EVENTS:
+            options.extend(["-trace", event])
+        with guest(*base, nvme_slot=slot, extra=options) as port:
             ready = banner(port)
             status = port.line(b"STATUS").decode()
             video = video_bytes(port)
-            require(requester(port) == slot << 3 and pci_function(port, "VGA").requester == 4 << 3,
+            sid = nvme_requester(port)
+            require(sid == slot << 3 and pci_function(port, "VGA").requester == screen << 3,
                     "QEMU did not place the expected PCI endpoints")
             check_status(port, ready, status, video)
-            compare(port, BUILD / f"moved-{slot}.png", ready + "STATUS\r\n" + status)
-            check_memory(port, status)
+            compare(port, BUILD / f"{name}.png", ready + "STATUS\r\n" + status)
+            answer = check_memory(port, status)
+            # Capture just the native probe before any driver commands.
+            check_trace(trace.read_text(), answer, sid)
+            memory_map = port.line(b"MAP").decode()
+            require("UEFI type" in memory_map and "Device path " in memory_map, "Missing boot map")
+            print(name, status, memory_map)
             check_driver(port)
             check_read(port, base[-1])
             check_go(port, status=status, video=video)
-            print(f"PCI    NVMe 00:{slot:02x}.0 VGA 00:04.0 through BREAK, READ and GO")
+            print(f"PCI    NVMe 00:{slot:02x}.0 VGA 00:{screen:02x}.0 through BREAK, READ and GO")
 
 
 def check_native(base, vga):

@@ -14,6 +14,10 @@ The reason user execution [returned to the kernel](execution.h). A call requests
 
 The transfer of control from firmware and the boot program to the native system. The system assumes responsibility for resources and device activity inherited at handoff.
 
+**Boot route**
+
+The [UEFI device path](../boot/docs/README.md#which-controller-did-firmware-use) from the firmware root through a PCI function to the boot namespace and partition. The HAL matches the root and function to the hardware before granting DMA.
+
 **ECAM**
 
 The PCI Express enhanced configuration access mechanism. The host bridge decodes a physical window with one 4 KiB page per function. The ACPI MCFG table describes its base, segment and buses. [Board discovery](docs/README.md#where-the-pcie-window-came-from) checks that description against the decoder.

@@ -7,6 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "disk.h"
+#include "../hal/q35/route.h"
 
 static bool same(const void *left, const void *right, unsigned count) {
     const uint8_t *a = left, *b = right;
@@ -27,10 +28,7 @@ bool boot_match(const struct handoff *boot, const struct nvme_report *r,
     // Reparse the whole firmware path at the point where disk evidence is
     // published, then bind it to the independently discovered PCI requester.
     struct boot_route route;
-    if (!boot_route(boot, &route) || route.segment != 0 || route.bus != 0
-        || requester != (uint16_t)(((uint16_t)route.bus << 8)
-            | ((uint16_t)route.device << 3) | route.function)
-        || route.nsid != r->nsid || r->nsid != 1
+    if (!q35_boot_route(boot, requester, &route) || route.nsid != r->nsid
         || !same(route.eui, r->eui, sizeof route.eui)
         || !same(r->serial, serial, 6)
         || !same(r->serial + 6, "              ", 14)) return false;

@@ -80,7 +80,7 @@ def pci_function(port, name):
     return PciFunction(requester_id, config)
 
 
-def requester(port):
+def nvme_requester(port):
     return pci_function(port, "NVMe").requester
 
 

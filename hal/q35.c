@@ -10,7 +10,7 @@
 #include "board.h"
 #include "cpu.h"
 #include "q35/discovery.h"
-#include "../boot/route.h"
+#include "q35/route.h"
 
 enum { COMMAND = 4, MEMORY = 2 };
 
@@ -82,7 +82,8 @@ void enable_probe_master(const struct machine *state) {
     if ((uint16_t)config(fn, COMMAND) != command) stop("NVMe master enable");
 }
 
-static void retire_nvme(uint32_t fn, struct machine *state) {
+static void retire_nvme(struct machine *state) {
+    unsigned fn = state->dma.requester;
     // A base address register (BAR) locates the controller's registers.
     // Strip the four attribute bits. A 64-bit BAR uses the next 32-bit register
     // for the high half of the address.
@@ -166,6 +167,16 @@ static uint32_t display_bar(uint32_t fn) {
     return base;
 }
 
+// Ignore only the revision byte at offset 8. Compare class, subclass
+// and programming interface as well as both PCI identifiers.
+static bool is_nvme(uint32_t id, uint32_t type) {
+    return id == 0x00101b36 && type == 0x010802;
+}
+
+static bool is_vga(uint32_t id, uint32_t type) {
+    return id == 0x11111234 && type == 0x030000;
+}
+
 void contain_devices(const struct handoff *boot, struct machine *state) {
     // Finish the scan even after finding an extra endpoint. Clear every
     // bus-master bit before accepting a route or touching a device BAR.
@@ -180,23 +191,24 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
         if ((!fn && id == 0x29c08086) || (fn == 0xf8 && id == 0x29188086)
             || (fn == 0xfa && id == 0x29228086) || (fn == 0xfb && id == 0x29308086))
             continue;
+        // Header Type at byte 0x0e must describe a single-function
+        // endpoint. Bridges and multifunction devices need a wider policy.
         if ((fn & 7) || fn < 8 || fn >= 0xf8 || (config(fn, 0xc) & 0xff0000))
             unsupported = true;
-        else if (!nvme && type == 0x010802 && id == 0x00101b36) {
+        else if (!nvme && is_nvme(id, type)) {
             nvme = fn;
             state->pci_before = before;
-        } else if (!vga && type == 0x030000 && id == 0x11111234)
+        } else if (!vga && is_vga(id, type))
             vga = fn;
         else unsupported = true;
     }
     if (unsupported) stop("unsupported PCI device");
     if (!nvme) stop("missing NVMe");
     struct boot_route route;
-    if (!boot_route(boot, &route) || route.segment || route.bus
-        || route.device != nvme >> 3 || route.function != (nvme & 7)) stop("boot PCI route");
+    if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
     state->video_requester = vga;
-    retire_nvme(nvme, state);
+    retire_nvme(state);
     if (vga) state->video_bar = display_bar(vga);
 }
 
@@ -208,7 +220,7 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
     unsigned fn = state->dma.requester;
     uint32_t low = config(fn, 0x10);
     uintptr_t base = ((uintptr_t)config(fn, 0x14) << 32) | (low & ~15u);
-    if (config(fn, 0) != 0x00101b36 || config(fn, 8) >> 8 != 0x010802
+    if (!is_nvme(config(fn, 0), config(fn, 8) >> 8)
         || (low & 7) != 4 || base != state->nvme_bar || (base & (4 * PAGE - 1))
         || base < RAM_BYTES || base >= (1ULL << 46)
         || (config(fn, 0x34) & 255) != 0x40 || (config(fn, 0x40) & 0x800000ff) != 0x11
@@ -263,7 +275,7 @@ void quiesce_devices(const struct machine *state) {
         }
     }
     unsigned video = state->video_requester;
-    if (video && (config(video, 0) != 0x11111234 || config(video, 8) >> 8 != 0x030000
+    if (video && (!is_vga(config(video, 0), config(video, 8) >> 8)
         || (state->video_bar && (config(video, 0x10) != (state->video_bar | 8)
                                 || !(config(video, COMMAND) & MEMORY)))))
         stop("GO VGA binding");

@@ -25,7 +25,8 @@ one component can serve several layers.
 
 **Across layers.** The [host tools](tools/docs/README.md) build and test
 the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
-its evidence to the kernel. For the screen the HAL maps the framebuffer,
+its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
+and the [board matches the route](hal/q35/route.h). For the screen the HAL maps the framebuffer,
 the [shared renderer](display/docs/README.md) draws into a supplied
 surface and the [monitor](monitor/monitor.c) chooses the font and prompt.
 A future console service can reuse the renderer. Likewise, the Executive

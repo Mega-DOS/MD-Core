@@ -5,7 +5,7 @@
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
-#include "../route.h"
+#include "../../hal/q35/route.h"
 #include "../../monitor/disk.h"
 
 // Q35 MAP output for the default UTM disk, from Device path through End.
@@ -29,7 +29,7 @@ static int valid_moved_endpoint(void) {
     setup();
     handoff.device[17] = 3;
     struct boot_route route;
-    return boot_route(&handoff, &route) && route.segment == 0 && route.bus == 0
+    return q35_boot_route(&handoff, 24, &route) && !q35_boot_route(&handoff, 280, &route)
         && route.device == 3 && route.function == 0 && route.nsid == 1
         && route.partition_number == 1;
 }
@@ -38,14 +38,14 @@ static int rejects_invalid_pci_function(void) {
     setup();
     handoff.device[16] = 1;
     struct boot_route route;
-    return !boot_route(&handoff, &route);
+    return !q35_boot_route(&handoff, 8, &route);
 }
 
 static int rejects_wrapped_partition(void) {
     setup();
     for (unsigned i = 0; i < 8; ++i) handoff.device[42 + i] = 0xff;
     struct boot_route route;
-    return !boot_route(&handoff, &route);
+    return !q35_boot_route(&handoff, 8, &route);
 }
 
 static int rejects_bad_paths(void) {
@@ -53,19 +53,19 @@ static int rejects_bad_paths(void) {
     setup();
     for (unsigned i = 0; i < sizeof fixture; ++i) {
         handoff.device_bytes = i;
-        if (boot_route(&handoff, &route)) return 0;
+        if (q35_boot_route(&handoff, 8, &route)) return 0;
     }
     handoff.device_bytes = sizeof fixture + 4; // Second instance after End Entire.
-    if (boot_route(&handoff, &route)) return 0;
+    if (q35_boot_route(&handoff, 8, &route)) return 0;
     handoff.device_bytes = sizeof handoff.device + 1;
-    if (boot_route(&handoff, &route)) return 0;
+    if (q35_boot_route(&handoff, 8, &route)) return 0;
     // Unknown root UID, oversized PCI node, bridge hop, non-GPT signature,
     // End Instance and a short End Entire all fail before granting access.
     static const uint8_t offsets[] = {8, 15, 18, 75, 77, 78};
     for (unsigned i = 0; i < sizeof offsets; ++i) {
         setup();
         handoff.device[offsets[i]] = 1;
-        if (boot_route(&handoff, &route)) return 0;
+        if (q35_boot_route(&handoff, 8, &route)) return 0;
     }
     return 1;
 }

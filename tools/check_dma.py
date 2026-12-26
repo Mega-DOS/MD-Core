@@ -8,7 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 import re
 
-from check_guest import banner, check_status, physical, requester, require
+from check_guest import banner, check_status, physical, nvme_requester, require
 from check_screen import compare, video_bytes
 
 PAGE = 4096
@@ -26,7 +26,7 @@ def check_memory(port, status):
         r"After revoke   ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n", status)
     require(match, "Missing DMA records")
     root, reported, answer, guard, first, revoked, last = (int(v, 16) for v in match.groups())
-    sid = requester(port)
+    sid = nvme_requester(port)
     require(reported == sid, f"STATUS requester {reported:#x} differs from QMP {sid:#x}")
     require(answer == revoked and guard == answer + PAGE, "Wrong protected page")
     for record in first, last:
@@ -127,7 +127,7 @@ def check_dma(guest, base, vga, directory, banner_prefix):
         status = port.line(b"STATUS").decode()
         print(status)
         check_status(port, ready, status, video_bytes(port))
-        sid = requester(port)
+        sid = nvme_requester(port)
         answer = check_memory(port, status)
         compare(port, directory / "dma.png", ready + "STATUS\r\n" + status)
         require(port.line(b"RUN DEMO") == b"RUN refused No such buffer\r\n*",
