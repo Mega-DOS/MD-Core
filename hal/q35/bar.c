@@ -1,7 +1,7 @@
-// hal/q35/bar.c  |  Validate the complete hardware-decoded NVMe aperture.
+// hal/q35/bar.c  |  Separate APIC, VT-d and NVMe register windows.
 //
 // The board supplies both halves of BAR0 and its sizing readback with
-// decoding disabled. See ../docs/driver-dma.md before using this range.
+// decoding disabled. See ../docs/driver-dma.md and ../docs/README.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 

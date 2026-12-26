@@ -16,7 +16,14 @@ volatile uint32_t *lapic, *apic_eoi;
 static volatile uint32_t *io;
 static const struct madt *wiring;
 static unsigned pins;
-enum { MASKED = 1 << 16, NMI = 4 << 8, REDIRECT = 0x10 };
+enum { NMI = 4 << 8, REDIRECT = 0x10 };
+
+static void check_pics(void) {
+    if (in8(0x21) != 0xff || in8(0xa1) != 0xff) stop("legacy PIC mask");
+}
+
+// Byte 0 selects the register visible through the window at byte 16.
+// No other instruction stream may change that selection mid-access.
 
 static uint32_t read_io(unsigned index) {
     io[0] = index;
@@ -55,48 +62,61 @@ void start_interrupts(const struct madt *m) {
     // Firmware confirmed the PC/AT pair. Keep both legacy PICs masked.
     out8(0x21, 0xff);
     out8(0xa1, 0xff);
-    if (in8(0x21) != 0xff || in8(0xa1) != 0xff) stop("legacy PIC mask");
+    check_pics();
     mask_inputs();
     unsigned lint = (0x350 + 16 * m->lint) / 4;
     lapic[lint] = NMI | m->nmi_flags;
+    // SPIV bit 8 enables delivery. Zero task priority admits every vector.
     lapic[0xf0/4] = (1 << 8) | SPURIOUS_VECTOR;
     lapic[0x80/4] = 0;
     if (lapic[lint] != (NMI | m->nmi_flags) || lapic[0xf0/4] != (0x100 | SPURIOUS_VECTOR)
         || lapic[0x80/4]) stop("local APIC setup");
 }
 
-struct binding { unsigned low; uint32_t vector, destination; };
-static struct binding routes[2];
+static struct binding routes[INPUT_COUNT];
+static bool polling;
 
-bool can_route(unsigned source) {
-    unsigned pin;
-    return q35_pin(wiring, pins, source, &pin);
+bool keyboard_routable(void) {
+    struct binding route;
+    return input_binding(wiring, pins, KEY_INPUT, &route);
 }
 
 static void verify(const struct binding *r) {
     // Delivery status and remote IRR belong to the controller.
-    uint32_t low = read_io(r->low) & ~((1u << 12) | (1u << 14));
-    if (low != r->vector || read_io(r->low + 1) != r->destination)
+    uint32_t low = read_io(r->index) & ~((1u << 12) | (1u << 14));
+    if (low != wake_entry(r->entry, !polling) || read_io(r->index + 1) != r->destination)
         stop("console IRQ binding");
 }
 
-void enable_input(unsigned source, unsigned vector) {
-    unsigned pin;
-    if (!q35_pin(wiring, pins, source, &pin)) stop("console IRQ");
-    struct binding *r = &routes[vector == KEYBOARD_VECTOR];
-    r->low = REDIRECT + 2 * pin;
-    r->destination = (uint32_t)wiring->cpu_id << 24;
-    r->vector = vector | wiring->isa[source].flags;
+void enable_input(enum console_input input) {
+    struct binding *r = &routes[input];
+    if (!input_binding(wiring, pins, input, r)) stop("console IRQ");
     // Write the destination while masked. The low word unmasks last.
-    write_io(r->low + 1, r->destination);
-    write_io(r->low, r->vector);
+    write_io(r->index + 1, r->destination);
+    write_io(r->index, r->entry);
     verify(r);
 }
 
+void console_wake(bool waiting) {
+    // Both devices share a handler. A level may remain asserted until
+    // polling consumes a byte. Mask before EOI and rearm just before
+    // sleeping. An edge must remain enabled throughout to avoid loss.
+    if (polling == !waiting) return;
+    polling = !waiting;
+    for (unsigned i = 0; i < INPUT_COUNT; ++i) {
+        const struct binding *r = &routes[i];
+        if (r->entry & LEVEL) {
+            write_io(r->index, wake_entry(r->entry, waiting));
+            verify(r);
+        }
+    }
+}
+
 void stop_interrupts(void) {
-    // Verify what we actually enabled before masking the entire unit.
-    for (unsigned i = 0; i < 2; ++i)
-        if (routes[i].low) verify(&routes[i]);
+    for (unsigned i = 0; i < INPUT_COUNT; ++i)
+        if (routes[i].index) verify(&routes[i]);
     mask_inputs();
-    if (in8(0x21) != 0xff || in8(0xa1) != 0xff) stop("GO legacy PIC");
+    check_pics();
+    // Masking cannot recall a vector already accepted by the CPU.
+    if (!apic_idle(lapic)) stop("GO pending interrupt");
 }

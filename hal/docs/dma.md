@@ -63,8 +63,8 @@ before the HAL allows the controller to use it.
    of every unit, including any assigned to other functions. A second
    unit claiming the controller's BAR would make that address ambiguous.
    This profile supports aligned register pages in the upper half of the
-   32-bit address space below the local APIC. Exclude ECAM, PCI decoders
-   and the chipset range from the I/O APIC through the LPC registers.
+   32-bit address space below the MSI window. Exclude ECAM, PCI decoders,
+   both discovered APICs and the Q35 chipset reservation through LPC.
    Both tested machines supplied `FED90000`. A host fixture moves the page
    to `D1234000`, outside the I/O APIC's page table.
 3. [Read the capabilities](../q35/vtd_layout.c) on a version 1.0 unit.

@@ -1,7 +1,7 @@
-// hal/q35/bar.h  |  Describe the windows that bound a Q35 NVMe BAR.
+// hal/q35/bar.h  |  Describe Q35 APIC, VT-d and device register ranges.
 //
 // Addresses and lengths are bytes. Zero peer windows mean no decoder.
-// See ../docs/driver-dma.md for the supported topology.
+// See ../docs/README.md and ../docs/driver-dma.md for the topology.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 

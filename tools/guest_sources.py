@@ -146,8 +146,8 @@ EXCEPTIONS = {
     ),
     "hal/switch.S": (
         "x64 CPU",
-        "Exchanges the kernel stack and x64 ring 3 register frame.",
-        "Saving and restoring the native frame stays with the CPU.",
+        "Exchanges x64 frames and writes the Q35 xAPIC EOI pointer on stale ticks.",
+        "The CPU owns native frames. Q35 supplies the mapped 32-bit EOI register.",
     ),
     "hal/video.c": (
         "Q35 board",

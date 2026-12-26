@@ -127,7 +127,10 @@ trap19:
 
 // A just-expired timer may be pending when the next monitor wait
 // enables interrupts. Acknowledge that stale tick on the kernel stack.
-// Only an interrupted user task has a parked caller to return to.
+// The low two bits of saved CS (above RIP at RSP+8) distinguish a
+// user task with a parked caller from a kernel wait. Before enabling
+// interrupts the board maps the EOI register and publishes its address.
+// Borrow RAX for that pointer only while its original value is saved.
 .globl timer_entry
 timer_entry:
     testb $3, 8(%rsp)

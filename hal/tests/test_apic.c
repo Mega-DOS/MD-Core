@@ -9,6 +9,16 @@
 #include "../q35/bar.h"
 
 int main(void) {
+    uint32_t bank[1024] = {0};
+    assert(apic_idle(bank));
+    bank[0x120 / 4] = 1u << 4; // COM1 in service
+    assert(!apic_idle(bank));
+    bank[0x120 / 4] = 0;
+    bank[0x220 / 4] = 1u << 16; // timer queued before it was masked
+    assert(!apic_idle(bank));
+    assert(wake_entry(0xa044, false) == 0x1a044); // active-low level
+    assert(wake_entry(0xa044, true) == 0xa044);
+    assert(wake_entry(0x2041, false) == 0x2041); // edge stays enabled
     struct madt m = {.local = 0xda110000, .io = 0xda220000, .cpu_id = 3, .io_id = 2};
     assert(xapic_mode(&m, 3, 0xda110900));
     assert(!xapic_mode(&m, 3, 0xda110d00)); // x2APIC uses MSRs.

@@ -6,6 +6,7 @@
 
 #pragma once
 #include "madt.h"
+#include "board.h"
 
 static inline bool xapic_mode(const struct madt *m, uint8_t initial_id, uint64_t base_msr) {
     // IA32_APIC_BASE must name the same page, with just BSP and enable
@@ -24,7 +25,35 @@ static inline unsigned apic_pins(const struct madt *m, uint32_t cpu_id, uint32_t
     return pins <= Q35_IO_PINS_MAX ? pins : 0;
 }
 
+enum console_input { UART_INPUT, KEY_INPUT, INPUT_COUNT };
+enum { MASKED = 1 << 16, LEVEL = 1 << 15 };
+struct binding { unsigned index; uint32_t entry, destination; };
+
+static inline bool input_binding(const struct madt *m, unsigned pins, enum console_input input,
+                                 struct binding *route) {
+    unsigned pin, source = input == UART_INPUT ? 4 : 1;
+    unsigned vector = input == UART_INPUT ? SERIAL_VECTOR : KEYBOARD_VECTOR;
+    if (!q35_pin(m, pins, source, &pin)) return false;
+    // Each pin uses two 32-bit registers from selector 0x10 onwards.
+    route->index = 0x10 + 2 * pin;
+    route->destination = (uint32_t)m->cpu_id << 24;
+    route->entry = vector | m->isa[source].flags;
+    return true;
+}
+
+static inline uint32_t wake_entry(uint32_t entry, bool waiting) {
+    return !waiting && (entry & LEVEL) ? entry | MASKED : entry;
+}
+
+static inline bool apic_idle(volatile const uint32_t *bank) {
+    // Each 32-vector group has an in-service and a pending bitmap.
+    for (unsigned offset = 0; offset < 0x80; offset += 16)
+        if (bank[(0x100 + offset) / 4] || bank[(0x200 + offset) / 4]) return false;
+    return true;
+}
+
 void start_interrupts(const struct madt *m);
-bool can_route(unsigned source);
-void enable_input(unsigned source, unsigned vector);
+bool keyboard_routable(void);
+void enable_input(enum console_input input);
+void console_wake(bool waiting);
 void stop_interrupts(void);

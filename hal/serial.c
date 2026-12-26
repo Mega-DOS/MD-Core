@@ -90,6 +90,7 @@ void console_interrupt(void) {
         status();
         ++interrupts;
     }
+    console_wake(false);
     acknowledge_interrupt();
 }
 
@@ -111,6 +112,7 @@ struct input console_read(void) {
         if (sample & 1) return (struct input){COM1, in8(DATA)};
         int key = keyboard_poll();
         if (key != NO_KEY) return (struct input){KEYBOARD, key};
+        console_wake(true);
         cpu_wait();
     }
 }
@@ -167,8 +169,8 @@ int serial_after_reset(void) {
 
 void route_console(const struct machine *state) {
     start_interrupts(&state->apics);
-    if (state->screen.pixels && can_route(1) && keyboard_init()) enable_input(1, KEYBOARD_VECTOR);
-    enable_input(4, SERIAL_VECTOR);
+    if (state->screen.pixels && keyboard_routable() && keyboard_init()) enable_input(KEY_INPUT);
+    enable_input(UART_INPUT);
     // Enable received data (bit 0) and line status (bit 2, including BREAK).
     out8(IER, 5);
 }

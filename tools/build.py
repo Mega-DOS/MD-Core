@@ -33,14 +33,18 @@ ASM = {
 }
 
 
-def check_switch(path, stack):
+IRQ_HARDWARE = 15 + 5 * 8  # alignment, SS, RSP, RFLAGS, CS, RIP
+TICK_SAVE = 8  # check_switch verifies the single RAX push
+
+
+def check_switch(path, stack, *, kernel_stack=None):
     """Check the two straight-line stack changes separately from CALL stubs."""
     # One active caller saves 8 nonvolatiles. A user trap uses the kernel
     # stack for 5 hardware words + 2 tags + 15 registers (176 bytes). The
     # stale kernel tick stays on the interrupted kernel stack: 5 hardware
     # words, saved RAX, and up to 15 bytes of alignment slack (63 bytes).
     lines = [s.partition("//")[0].strip() for s in path.read_text().splitlines()]
-    code = [s for s in lines if s and not s.startswith(".")]
+    code = [s for s in lines if s and (not s.startswith(".") or s.endswith(":"))]
     saved = "rbx rbp rsi rdi r12 r13 r14 r15".split()
     user = "rax rbx rcx rdx rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
     traps = []
@@ -57,10 +61,10 @@ def check_switch(path, stack):
         *("pop %" + r for r in user), "add $16, %rsp", "iretq",
         *traps, "timer_entry:", "testb $3, 8(%rsp)", "jnz .Luser_tick",
         "push %rax", "mov apic_eoi(%rip), %rax", "movl $0, (%rax)", "pop %rax",
-        "iretq", "pushq $0", "pushq $80", "jmp .Lcapture",
+        "iretq", ".Luser_tick:", "pushq $0", "pushq $80", "jmp .Lcapture",
         "stream_entry:", "pushq $0", "pushq $129", "jmp .Lcapture",
         "exit_entry:", "pushq $0", "pushq $128",
-        "testb $3, 24(%rsp)", "jz fault_entry",
+        ".Lcapture:", "testb $3, 24(%rsp)", "jz fault_entry",
         *("push %" + r for r in reversed(user)), "cld", "mov %rsp, %rsi",
         "lea user_cpu(%rip), %rdi", "mov $22, %ecx", "rep movsq",
         *(f"movw %{s}, {2*i}(%rdi)" for i, s in enumerate(("ds", "es", "fs", "gs"))),
@@ -68,7 +72,9 @@ def check_switch(path, stack):
         "mov %ax, %ss", "mov %ax, %ds", "mov %ax, %es", "mov parked(%rip), %rsp",
         *("pop %" + r for r in reversed(saved)), "ret",
     ]
-    if code != expected or 22 * 8 > stack or 3 * 8 + 8 + 15 > stack:
+    if kernel_stack is None:
+        kernel_stack = stack
+    if code != expected or 22 * 8 > stack or IRQ_HARDWARE + TICK_SAVE > kernel_stack:
         raise ValueError("Unchecked ring transition or interrupt stack usage")
 
 
@@ -332,11 +338,10 @@ def compile_image(port, work):
     # already on the kernel stack. Charge it to that separate root.
     final["efi_main"].remove("enter")
     sizes = bounds(final, frames)
-    kernel_tick_save = 8  # check_switch verifies the single RAX push
-    irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0], kernel_tick_save)
+    irq = IRQ_HARDWARE + max(sizes["irq_entry"][0], sizes["spurious_entry"][0], TICK_SAVE)
     for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, stack),
                                  ("raw_handoff", 8, stack),
-                                 ("irq_entry", 55, stack), ("fault_entry", 48, stack)):
+                                 ("irq_entry", IRQ_HARDWARE, stack), ("fault_entry", 48, stack)):
         check_budget(sizes, entry, extra, budget)
 
     command = linker()

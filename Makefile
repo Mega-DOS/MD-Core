@@ -111,8 +111,8 @@ test-apic:
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		hal/tests/test_apic.c hal/q35/bar.c -o .build/test-apic
 	.build/test-apic
-	$(CLANG) -std=c23 -Wall -Wextra -Werror \
-		hal/tests/test_madt.c hal/q35/madt.c -o .build/test-madt
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		hal/tests/test_madt.c hal/q35/madt.c hal/q35/bar.c -o .build/test-madt
 	.build/test-madt
 
 test-discovery:

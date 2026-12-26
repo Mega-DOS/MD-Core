@@ -7,7 +7,8 @@
 
 #include <assert.h>
 #include <string.h>
-#include "../q35/madt.h"
+#include "../q35/apic.h"
+#include "../q35/bar.h"
 
 // Captured from the pinned Q35 guest running under UTM.
 static const uint8_t qemu_madt[] = {
@@ -51,7 +52,7 @@ static void seal(uint8_t *table, uint32_t bytes) {
 
 static const uint8_t moved_records[] = {
     4, 6, 7, 3, 0, 0,                              // UID 7, active-low edge NMI on LINT0
-    5, 12, 0, 0, 0, 0x10, 0xe0, 0xfe, 1, 0, 0, 0, // 64-bit local APIC address override
+    5, 12, 0, 0, 0, 0x10, 0x11, 0xda, 0, 0, 0, 0, // 64-bit local APIC address override
     2, 10, 0, 0, 2, 0, 0, 0, 0, 0,                // PIT moves to GSI2
     2, 10, 0, 1, 18, 0, 0, 0, 5, 0,               // Keyboard, high edge on GSI18
     2, 10, 0, 4, 21, 0, 0, 0, 15, 0,              // COM1, low level on GSI21
@@ -72,11 +73,19 @@ static struct madt moved_layout(void) {
 
 static void relocated_q35_routes(void) {
     struct madt m = moved_layout();
-    assert(m.local == 0x1fee01000ULL && m.io == 0xfec01000);
+    assert(m.local == 0xda111000ULL && m.io == 0xfec01000);
     assert(m.cpu_id == 0x31 && m.io_id == 6 && m.first_gsi == 2);
     assert(m.isa[1].gsi == 18 && m.isa[1].flags == 0);
     assert(m.isa[4].gsi == 21 && m.isa[4].flags == 0xa000);
     assert(m.lint == 0 && m.nmi_flags == 0x2000);
+    struct bar_limits limits = {.ecam = {0xb0000000, 1ULL << 28}};
+    assert(q35_apic_pages(&limits, &m) && xapic_mode(&m, 0x31, 0xda111900));
+    unsigned pins = apic_pins(&m, 0x31000000, 0x50014, 6u << 24, 0x130020);
+    struct binding route;
+    assert(input_binding(&m, pins, UART_INPUT, &route));
+    assert(route.index == 0x36 && route.entry == 0xa044 && route.destination == 0x31000000);
+    assert(input_binding(&m, pins, KEY_INPUT, &route));
+    assert(route.index == 0x30 && route.entry == 0x41);
 }
 
 static void measured_pin_width(void) {

@@ -220,9 +220,13 @@ records stop startup. A missing optional keyboard leaves its pin masked.
 The [board](../q35/apic.c) checks the CPU ID and enabled xAPIC base,
 the two register pages and the live controller IDs, versions and pin
 count. It requires the integrated six-entry local controller and a
-version 0x20 I/O APIC. It masks both legacy PICs and all inherited
+version 0x20 I/O APIC. Both pages must fit between 2 GiB and the MSI
+window, clear of chipset registers and other decoders. Only the local
+APIC may occupy the first MSI page. It masks both legacy PICs and all inherited
 routes, clears the old countdown, then installs the selected NMI input
-and console routes. The [timer](../q35/timer.c) checks the divide-by-16
+and console routes. A level-triggered input stays masked from the
+interrupt acknowledgement until polling has drained both devices.
+GO refuses to proceed with a pending or in-service vector. The [timer](../q35/timer.c) checks the divide-by-16
 setting and 250,000 initial count on each arm and zero on cancellation.
 
 At the monitor prompt, QEMU's `info pic` shows the destination, vector,
