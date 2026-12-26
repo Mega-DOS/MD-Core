@@ -9,7 +9,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import re
 
 from check_guest import banner, check_status, physical, require
-from check_screen import compare
+from check_screen import compare, video_bytes
 
 PAGE = 4096
 EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update", "vtd_reg_write",
@@ -116,7 +116,7 @@ def check_dma(guest, base, vga, directory, banner_prefix):
         ready = banner(port)
         status = port.line(b"STATUS").decode()
         print(status)
-        check_status(port, ready, status, 1280 * 800 * 4)
+        check_status(port, ready, status, video_bytes(port))
         answer = check_memory(port, status)
         compare(port, directory / "dma.png", ready + "STATUS\r\n" + status)
         require(port.line(b"RUN DEMO") == b"RUN refused No such buffer\r\n*",

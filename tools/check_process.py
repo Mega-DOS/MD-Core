@@ -8,6 +8,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 import re
 
+from check_screen import video_bytes
 from check_guest import HELP, banner, check_status, physical, require
 
 
@@ -18,7 +19,7 @@ def check_no_nx(port):
     print("STOP   NX missing, reset before user code")
 
 
-def check_process(port, video_bytes=None):
+def check_process(port):
     ready = banner(port)
     status = port.line(b"STATUS").decode()
     scratch = int(re.search(r"Physical scratch ([0-9A-F]+)", status)[1], 16)
@@ -35,7 +36,7 @@ def check_process(port, video_bytes=None):
                 f"Supervisor write did not fault: {denied!r}")
         require(physical(port, scratch, "b") == [0x6d], "Changed kernel memory")
         require(port.line(b"BUFFERS") == inventory, "Changed reservations")
-    check_status(port, ready, port.line(b"STATUS").decode(), video_bytes)
+    check_status(port, ready, port.line(b"STATUS").decode(), video_bytes(port))
     print("User   repeated ring 3 exit, intact scratch, buffers and kernel CPU mappings")
 
 

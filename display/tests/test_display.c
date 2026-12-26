@@ -62,6 +62,27 @@ static void modes(void) {
     v.base = board.video_bar = 0x80001000;
     assert(!video_span(&v, &board));
     board.video_bar = good.base;
+    board.ecam.base = 0xb0000000;
+    v = (struct video_mode){.base=0xc0000000, .bytes=1920000, .width=800, .height=600,
+                            .stride=800, .format=1};
+    board.video_bar = v.base;
+    assert(video_span(&v, &board) == 1920000);
+    board.video_bar = 0xd0000000;
+    assert(!video_span(&v, &board));
+    v.base = board.video_bar;
+    assert(video_span(&v, &board) == 1920000);
+    board.nvme_bar = v.base - PAGE;
+    assert(!video_span(&v, &board));
+    board.nvme_bar = v.base - 4 * PAGE;
+    assert(video_span(&v, &board) == 1920000);
+    board.nvme_bar = 0x800000000;
+    v.base = board.video_bar = 0xbf000000;
+    assert(!video_span(&v, &board));
+    v.base = board.video_bar = 0xfe000000;
+    assert(!video_span(&v, &board));
+    v.base = board.video_bar = 0xff000000;
+    assert(!video_span(&v, &board));
+    board.video_bar = good.base;
     board.nvme_bar = good.base + PAGE;
     assert(!video_span(&good, &board));
 }

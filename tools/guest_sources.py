@@ -123,7 +123,7 @@ EXCEPTIONS = {
     ),
     "hal/video.c": (
         "Q35 board",
-        "Validates a fixed VGA aperture against Q35 PCI windows and the NVMe BAR.",
+        "Checks the measured VGA BAR against Q35 ECAM, chipset limits and NVMe.",
         "Keep aperture checks on the board when sharing surface geometry checks.",
     ),
     "hal/vtd.c": (

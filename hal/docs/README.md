@@ -164,7 +164,12 @@ Write all ones, read back the address bits, then restore and verify the
 old base before turning memory decoding back on. The pinned 16 MiB
 window returns `0xFF000000` after dropping the four attribute bits.
 The 24 low zero bits mean 2²⁴ bytes per aligned window. The guest never
-needs the adapter to initiate transfers.
+needs the adapter to initiate transfers. It verifies the restored command
+with bus mastering off. The BAR must fit between the 2 GiB end of the user
+window and the I/O APIC. This excludes low RAM and its legacy hole, VT-d,
+both APICs and flash. We also exclude the active ECAM, all four NVMe pages,
+the adapter's own register page and the chipset's AHCI BAR. An enabled
+VGA option ROM is unsupported.
 
 [`video_span`](../video.c) requires the firmware base to match that
 window and accepts direct RGB or BGR pixels. A row can have padding.
@@ -175,10 +180,13 @@ Even very large input values cannot wrap a large request into a small one.
 
 On our 1280 × 800 guest the last pixel ends at byte 4,096,000.
 [`protect_image`](../protection.c) maps 1,000 writable, supervisor-only,
-non-executable 4 KiB pages at `0x80000000`. Video memory lies outside the
+non-executable 4 KiB pages at `0x80000000`. UTM's 800 × 600 mode needs
+1,920,000 bytes starting at `0xC0000000`. Rounding up covers 469 pages.
+No other part of either BAR is mapped. Video memory lies outside the
 128 MiB RAM ledger. The extra page tables live inside the guest image.
 With the [buffer pool](../../monitor/docs/README.md#follow-a-named-buffer),
-the display boot used eleven tables and the serial boot eight. The image
+the two display boots used eleven and nine tables respectively.
+The serial boot used eight. The image
 reserves eighteen slots. A different load address can make this image
 cross two 2 MiB boundaries, requiring three leaf tables for the image alone.
 

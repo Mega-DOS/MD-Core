@@ -27,6 +27,13 @@ void board_status(const struct machine *state) {
     text("  COM1 IRQs "); number(serial_interrupts(), 10);
     text("\r\nPCIe ECAM "); number(state->ecam.base, 16);
     text("  bytes "); number(state->ecam.bytes, 16);
+    if (state->screen.pixels) {
+        text("\r\nGOP "); number(state->video_bar, 16);
+        text("  "); number(state->screen.width, 10);
+        text("x"); number(state->screen.height, 10);
+        text("  stride "); number(state->screen.stride, 10);
+        text(state->screen.red_first ? "  RGBx" : "  BGRx");
+    }
     text("\r\nNVMe BAR "); number(state->nvme_bar, 16);
     text("  CC "); number(state->nvme_cc, 16);
     text(" -> 0  PCI "); number(state->pci_before, 16);

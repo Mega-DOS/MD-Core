@@ -53,6 +53,23 @@ framebuffer base. The `volatile` qualifier tells the compiler that each
 store has an observable effect. The HAL sets the page permissions and
 cache flags separately.
 
+With UTM 5.0.9's OVMF the same star appears in an 800 × 600 mode.
+The cell stays 7 × 12. The 88 × 32 grid occupies 616 × 384 pixels,
+so its origin is (92, 108). Row 3 starts at y = 144. The dot at
+**(95, 146)** is pixel 116,895 at byte offset 467,580.
+
+| OVMF pair | PCI BAR0 | Mode and stride | Scale | Grid origin | Mapped pages |
+| --- | --- | --- | --- | --- | --- |
+| Reference | `80000000` | 1280 × 800, 1280 | 2 | (24, 16) | 1,000 |
+| UTM | `C0000000` | 800 × 600, 800 | 1 | (92, 108) | 469 |
+
+These are measured results. Both PCI windows are 16 MiB. The
+[guest test](../../tools/check_screen.py) reads the active VGA registers
+and PCI BARs through QMP, checks them against the screen dump and
+`STATUS`, and reads the first dot directly from video RAM. In both
+captures its BGRx word was `0052F7CB`. The [page walk](../../tools/check_guest.py)
+independently counts the mapped pages through the last visible byte.
+
 ## What moves when the screen fills?
 
 `terminal_put` records one character in ordinary RAM. Carriage return

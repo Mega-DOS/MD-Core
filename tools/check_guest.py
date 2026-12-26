@@ -57,11 +57,13 @@ def inspect(port, base, pages, scratch, video_bytes=None, *, handoff=False):
     # None means there is no card. Zero means a real card that the HAL
     # must leave unmapped. Get its address from QEMU independently of EFI.
     if video_bytes is not None:
-        video = region("vga.vram")
+        video, capacity = region_range(port, "vga.vram")
+        if not video_bytes:
+            require(capacity == 8 * 1024 * 1024, "Wrong negative VGA fixture")
         vga_command, = physical(port, region("pcie-mmcfg-mmio") + (2 << 15) + 4, "h")
         require(vga_command & 6 == 2, "VGA decoding or bus mastering")
         mmio.update(range(video, video + video_bytes, 4096))
-        print(f"QMP    VGA at {video:X}, expected {video_bytes} mapped bytes, bus mastering off")
+        print(f"QMP    VGA at {video:X}, {(video_bytes+4095)//4096} mapped pages, bus mastering off")
     # Start with the CPU's root, not the address reported by STATUS.
     # Each pending tuple carries a table frame, the next group of nine
     # address bits and the virtual prefix reconstructed so far.

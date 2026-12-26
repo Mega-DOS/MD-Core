@@ -6,16 +6,21 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "q35/discovery.h"
+#include "q35/board.h"
 
 size_t video_span(const struct video_mode *v, const struct machine *state) {
-    // Stay in the low PCI aperture of this Q35, clear of RAM, PCI
-    // configuration space and interrupt controllers. Requiring the exact
-    // aligned BAR base also bounds the page rounding in protect_image.
+    // The first 2 GiB contain RAM, legacy holes and the protected user
+    // address space. Stop below the I/O APIC, VT-d, local APIC and flash.
+    // Check the entire aligned window, including the part we never map.
     uint64_t base = state->video_bar;
-    if (base < 0x80000000 || base >= 0xb0000000 || base % VGA_BYTES
+    if (base < (2ULL << 30) || base > IO_APIC - VGA_BYTES || base % VGA_BYTES
         || !outside_ecam(state->ecam, base, VGA_BYTES)
-        || v->base != base || !v->bytes || v->bytes > VGA_BYTES
-        || (state->nvme_bar >= base && state->nvme_bar < base + VGA_BYTES)) return 0;
+        || v->base != base || !v->bytes || v->bytes > VGA_BYTES) return 0;
+    // The NVMe BAR includes two private MSI-X pages after the doorbells.
+    // Also reject a collision beginning just before the framebuffer.
+    uint64_t nvme = state->nvme_bar;
+    if (!nvme || nvme > UINT64_MAX - 4 * PAGE
+        || (nvme < base + VGA_BYTES && base < nvme + 4 * PAGE)) return 0;
 
     // UEFI format 0 = RGBx bytes, 1 = BGRx bytes. Bit masks (2) need a
     // different packer. Blit-only (3) needs firmware services that ended.

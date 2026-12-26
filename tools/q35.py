@@ -459,7 +459,7 @@ def check_native(base, vga):
     with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
         check_no_nx(port)
     with guest(*base, extra=vga) as port:
-        check_process(port, 1280 * 800 * 4)
+        check_process(port)
         check_timer(port)
         check_program_image(port)
         check_exit(port)

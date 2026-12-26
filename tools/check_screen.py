@@ -1,6 +1,6 @@
 """tools/check_screen.py  |  Compare actual Q35 pixels with the serial transcript.
 
-Reconstruct the pinned 1280 by 800 display independently of the guest C
+Reconstruct both measured OVMF displays independently of the guest C
 renderer. The two share only the font data. See docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
@@ -8,10 +8,11 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 from ast import literal_eval
 from pathlib import Path
+from typing import NamedTuple
 import re
 import time
 
-from check_guest import HELP, banner, check_status, physical, require
+from check_guest import HELP, banner, check_status, physical, region_range, require
 from screen import capture, save_screen
 
 
@@ -29,15 +30,57 @@ def font_rows():
     return font
 
 
+def layout(width, height):
+    # Worked layouts from display/docs. Keep these independent of the
+    # guest's scaling and centering decisions.
+    if (width, height) == (1280, 800):
+        return 2, 24, 16
+    if (width, height) == (800, 600):
+        return 1, 92, 108
+    raise ValueError(f"Unexpected OVMF mode {width} x {height}")
+
+
+class Mode(NamedTuple):
+    base: int
+    width: int
+    height: int
+    stride: int
+    visible_bytes: int
+
+
+def video_mode(port):
+    # The QEMU VGA register page exposes the Bochs display interface.
+    # Words 1..3 describe visible pixels and depth. Word 6 counts pixels
+    # per scan line. Require an enabled linear mode at origin (0, 0).
+    registers, _ = region_range(port, "bochs dispi interface")
+    w, h, depth, flags, _, stride, _, x, y = physical(port, registers + 2, "h", 9)
+    layout(w, h)
+    require(depth == 32 and flags & 0x41 == 0x41 and stride >= w and x == y == 0,
+            "Unexpected VGA pixel layout")
+    base, capacity = region_range(port, "vga.vram")
+    ecam, _ = region_range(port, "pcie-mmcfg-mmio")
+    bar, _, control = physical(port, ecam + (2 << 15) + 0x10, "w", 3)
+    size = 4 * ((h - 1) * stride + w)
+    require(bar == base | 8 and control + 0x500 == registers
+            and size <= capacity == 16 * 1024 * 1024, "VGA BAR or extent mismatch")
+    print(f"QMP    VGA {base:X} {w}x{h} stride {stride} depth {depth}, {(size+4095)//4096} pages")
+    return Mode(base, w, h, stride, size)
+
+
+def video_bytes(port):
+    return video_mode(port).visible_bytes
+
+
 def compare(port, path, transcript, draft=""):
-    width, height = 1280, 800
+    width, height, actual = capture(port)
+    scale, origin_x, origin_y = layout(width, height)
     expected = bytearray(width * height * 3)
     font = font_rows()
     accent, foreground = bytes.fromhex("52f7cb"), bytes.fromhex("e0efff")
 
     # The monitor adds the edited command after each prompt on screen.
     # Wrap entire lines, then take the last 32, independent of the guest's
-    # circular buffer. The fixed 88 by 32 grid starts at pixel (24, 16).
+    # circular buffer. Both modes have an 88 by 32 grid.
     lines = []
     for line in transcript.split("\r\n"):
         lines.extend(line[i:i+88] for i in range(0, max(1, len(line)), 88))
@@ -53,47 +96,54 @@ def compare(port, path, transcript, draft=""):
             for row, mask in enumerate(font[char]):
                 for bit in range(5):
                     if mask & (16 >> bit):
-                        left = 24 + 14*x + 2 + 2*bit
-                        top = 16 + 24*y + 2 + 2*row
-                        for scan in (top, top + 1):
+                        left = origin_x + scale * (7*x + 1 + bit)
+                        top = origin_y + scale * (12*y + 1 + row)
+                        for scan in range(top, top + scale):
                             start = 3 * (width*scan + left)
-                            expected[start:start+6] = ink * 2
+                            expected[start:start+3*scale] = ink * scale
     # Underline the cell after the prompt and any pending local input.
-    top = 16 + 24*(len(visible)-1) + 20
-    for scan in (top, top + 1):
-        start = 3 * (width*scan + 24 + 14*len(visible[-1]))
-        expected[start:start+42] = accent * 14
+    top = origin_y + scale * (12*(len(visible)-1) + 10)
+    for scan in range(top, top + scale):
+        start = 3 * (width*scan + origin_x + 7*scale*len(visible[-1]))
+        expected[start:start+21*scale] = accent * (7*scale)
 
     # A serial prompt acknowledges the preceding paint. A keyboard edit
     # sends no bytes on COM1, so wait for the pixels themselves to agree.
     deadline = time.monotonic() + 2
-    while True:
+    while expected != actual and draft and time.monotonic() < deadline:
+        time.sleep(0.01)
         w, h, actual = capture(port)
         require((w, h) == (width, height), f"Unexpected OVMF mode {w} x {h}")
-        if expected == actual or not draft or time.monotonic() >= deadline:
-            break
-        time.sleep(0.01)
     save_screen(path, width, height, actual)
     if expected != actual:
         first = next(i for i, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])
         y, x = divmod(first // 3, width)
         raise RuntimeError(f"First different pixel at ({x}, {y}) in {path}")
     print(f"QMP    {width*height:,} pixels match COM1 and the cursor in {path.name}")
+    return width, height
 
 
 def check_screen(port, directory, supported):
     ready = banner(port)
     if supported:
-        compare(port, directory / "first-prompt.png", ready)
-        # Follow the worked example in display/docs. On this pinned guest
-        # the star's first lit dot is a BGRx word at (30, 92).
-        dot, = physical(port, 0x80000000 + 4 * (92 * 1280 + 30), "w")
+        width, height = compare(port, directory / "first-prompt.png", ready)
+        mode = video_mode(port)
+        require((width, height) == (mode.width, mode.height), "Display registers disagree with QMP")
+        # Check the first star in physical VRAM as well as in the dump.
+        scale, x, y = layout(width, height)
+        base, stride = mode.base, mode.stride
+        offset = (y + 38*scale) * stride + x + 3*scale
+        dot, = physical(port, base + 4 * offset, "w")
         require(dot == 0x0052f7cb, f"First star pixel in video RAM was {dot:08X}")
     help_text = port.line(b"helx\bp").decode()
     require(help_text == HELP, "Bad HELP with VGA present")
     status = port.line(b"STATUS").decode()
-    check_status(port, ready, status, 1280 * 800 * 4 if supported else 0)
-    if not supported:
+    check_status(port, ready, status, mode.visible_bytes if supported else 0)
+    if supported:
+        require(f"GOP {base:X}  {width}x{height}  stride {stride}  BGRx\r\n" in status,
+                "GOP does not match QMP display")
+    else:
+        require("GOP " not in status, "Unsupported display accepted")
         print("Unrecognized VGA size, no video pages, COM1 works")
         return
 

@@ -14,7 +14,7 @@ from artifacts import upload
 from check_buffers import examination, inventory, ram
 from check_driver_dma import check_driver_dma
 from check_guest import banner, check_status, inspect, require
-from check_screen import compare
+from check_screen import compare, video_bytes
 from check_storage import statistics
 from keyboard import type_keys
 from check_streams import check_bytes, command
@@ -28,7 +28,7 @@ def check_placement(port):
     from program import SPIN, executable
     ready = banner(port)
     status = port.line(b"status").decode()
-    lo, hi = check_status(port, ready, status, 1280 * 800 * 4)
+    lo, hi = check_status(port, ready, status, video_bytes(port))
     page = bytes(range(256))*16
     command(port, "create full 8K")
     upload(port, "full", page)
@@ -81,14 +81,14 @@ def check_placement(port):
     check_bytes(port, "test", short)
     command(port, "drop test")
     require(ram(port, lo, 4096) == expected, "Scratch depended on source lifetime")
-    check_status(port, ready, port.line(b"status").decode(), 1280 * 800 * 4)
+    check_status(port, ready, port.line(b"status").decode(), video_bytes(port))
     print(f"PLACE  {lo:X}-{hi:X} exact fit, {lo+0x2b:X} and {hi-2:X}, refusals preserved page")
 
 
 def check_patch(port, directory):
     ready = banner(port)
     status = port.line(b"status").decode()
-    lo, hi = check_status(port, ready, status, 1280 * 800 * 4)
+    lo, hi = check_status(port, ready, status, video_bytes(port))
     transcript = ready + "STATUS\r\n" + status
     start = lo + 0x20
     target = start + 1
@@ -127,7 +127,7 @@ def check_patch(port, directory):
     require(f"{'TEST':16}{3:10}{16:10}  COMPLETE\r\n".encode() in port.line(b"buffers"),
             "Physical edit changed the source reservation")
     check_bytes(port, "test", original)
-    check_status(port, ready, port.line(b"status").decode(), 1280 * 800 * 4)
+    check_status(port, ready, port.line(b"status").decode(), video_bytes(port))
 
     command(port, f"place test {start:x}", placed(start, 3))
     expected[0x20:0x23] = original
@@ -147,7 +147,7 @@ def check_patch(port, directory):
     for byte in ("1g", "100"):
         command(port, f"poke {target:x} {byte}", "Expected hexadecimal address and byte")
     require(ram(port, lo, 4096) == expected, "Invalid edit changed scratch")
-    check_status(port, ready, port.line(b"status").decode(), 1280 * 800 * 4)
+    check_status(port, ready, port.line(b"status").decode(), video_bytes(port))
     print(f"PATCH  {target:X} 41 -> C1 -> 41 -> 80 after drop, both consoles and page limits")
 
 
@@ -218,7 +218,7 @@ def check_go(port, *, suspended=False):
         port.write(b"run loop\r\n")
         port.expect(b"Running\r\n")
         require(port.send_break() == b"BREAK  suspended\r\n*", "No parked process")
-    surrender(port, fixture, entry, code, b"!", 1280 * 800 * 4 if suspended else None)
+    surrender(port, fixture, entry, code, b"!", video_bytes(port) if suspended else None)
 
 
 def check_bad_go(port, line, reason="entry"):

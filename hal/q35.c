@@ -132,7 +132,11 @@ static uint32_t display_bar(uint32_t fn) {
     // bits hardwired to zero. Writing all ones reveals which bits stick.
     // No other CPU or interrupt can change the selector during startup.
     write_command(fn, command & ~MEMORY);
-    if (config(fn, COMMAND) & MEMORY) return 0;
+    if ((uint16_t)config(fn, COMMAND) != (command & ~MEMORY)) {
+        write_command(fn, command);
+        block_master(fn);
+        return 0;
+    }
     write_bar0(fn, UINT32_MAX);
     uint32_t mask = config(fn, 0x10) & ~15u;
     // Restore the original base before allowing memory accesses again.
@@ -140,8 +144,19 @@ static uint32_t display_bar(uint32_t fn) {
     write_bar0(fn, bar);
     if (config(fn, 0x10) != bar) return 0;
     write_command(fn, command);
-    if (!(block_master(fn) & MEMORY) || mask != ~(VGA_BYTES - 1u)) return 0;
-    return bar & ~15u;
+    if (block_master(fn) != command || mask != ~(VGA_BYTES - 1u)) return 0;
+    // On standard VGA, BAR2 is a 4 KiB register page. The only other
+    // low memory BAR on this fixture is AHCI BAR5 (also one page).
+    // Neither may decode inside the aligned 16 MiB framebuffer. A live
+    // option ROM at offset 0x30 would introduce another unsupported window.
+    uint32_t base = bar & ~15u, registers = config(fn, 0x18);
+    if (!registers || (registers & (PAGE - 1)) || (config(fn, 0x30) & 1)
+        || (registers & ~(VGA_BYTES - 1u)) == base) return 0;
+    if (config(0xfa, 0) == 0x29228086 && (config(0xfa, COMMAND) & MEMORY)) {
+        uint32_t ahci = config(0xfa, 0x24);
+        if (!ahci || (ahci & (PAGE - 1)) || (ahci & ~(VGA_BYTES - 1u)) == base) return 0;
+    }
+    return base;
 }
 
 void contain_devices(struct machine *state) {

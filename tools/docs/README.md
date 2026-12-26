@@ -421,8 +421,12 @@ the same glyph definitions and independently computes positions, colors,
 scrolling and the cursor. Every RGB pixel must match at the initial prompt,
 before `MAP`, after it scrolls and after another `HELP`. The test saves all
 four captures in `.build/` and checks the [first lit dot](../../display/docs/README.md#how-do-you-draw-a-star)
-directly in video memory. These checks target the pinned firmware's
-1280 × 800 mode.
+directly in video memory. Both 1280 × 800 and 800 × 600 have independent
+[worked layouts](../../display/docs/README.md#how-do-you-draw-a-star).
+The test reads depth, stride and dimensions from the Bochs VGA interface
+via QMP. It cross-checks the PCI windows against the QEMU memory tree.
+To run with UTM's installed pair, use the `fw` path [above](#prepare-the-host)
+and run `make test Q35_ARGS="--code $fw/edk2-x86_64-code.fd --vars $fw/edk2-i386-vars.fd"`.
 
 ## How to keep the demo guest on COM1
 
