@@ -1,5 +1,6 @@
 """tools/q35.py  |  Run the temporary developer disk on one headless Q35.
 
+Validate the selected port and PE machine before starting the emulator.
 Both interactive use and the guest tests share COM1. Keep QEMU control
 and optional keyboard events on a private socket. See docs/README.md.
 
@@ -24,10 +25,9 @@ import time
 
 from artifacts import file_command
 from disk import disk_image
+from ports import BUILD, ROOT, check_pe, selected
 from screen import capture, save_screen
 
-ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / ".build"
 UTM = Path("/Applications/UTM.app/Contents")
 BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
 READY = b"READY LOAD\r\n"
@@ -374,13 +374,15 @@ def main():
     demonstration = args.recovery or args.artifacts
     if demonstration and (args.billy or args.test or args.display or args.dma or args.native):
         parser.error("A demonstration can run alone or with --serial or --keyboard")
+    port_config = selected()
+    image = (port_config.output / "monitor.efi").read_bytes()
+    check_pe(image, port_config.cpu, "monitor.efi")
     qemu = emulator()
     resources = args.resources
     code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
     variables = args.vars or BUILD / "firmware/edk2-i386-vars.fd"
     if not code.is_file() or not variables.is_file():
         parser.error("Specify OVMF --code and --vars")
-    image = (BUILD / "monitor.efi").read_bytes()
     disk = disk_image(image)
     print(subprocess.check_output([qemu, "--version"], text=True).splitlines()[0])
     for label, data in (("EFI", image), ("disk", disk), ("OVMF", code.read_bytes()),

@@ -7,7 +7,7 @@
 
 #include "user.h"
 #include "dma.h"
-#include "x86.h"
+#include "board.h"
 
 // The CPU expects a two-byte limit followed immediately by an eight-byte
 // address. Suppress the padding a C compiler normally inserts between them.
@@ -111,13 +111,15 @@ void install_exceptions(void) {
     vector(16, (uintptr_t)trap16, 1);
     vector(17, (uintptr_t)trap17, 1);
     vector(19, (uintptr_t)trap19, 1);
-    vector(USER_TIMER, (uintptr_t)timer_entry, 0);
+    // Process still reads the raw vector from the x64 frame.
+    static_assert(USER_TIMER == TIMER_VECTOR);
+    vector(TIMER_VECTOR, (uintptr_t)timer_entry, 0);
     vector(USER_EXIT, (uintptr_t)exit_entry, 0);
     vector(USER_STREAM, (uintptr_t)stream_entry, 0);
     // DPL 3 allows software INT only for exit and the returning stream call.
     idt[USER_EXIT].flags |= 0x6000;
     idt[USER_STREAM].flags |= 0x6000;
-    vector(255, (uintptr_t)spurious_entry, 0);
+    vector(SPURIOUS_VECTOR, (uintptr_t)spurious_entry, 0);
     const struct descriptor gdtr = {sizeof gdt - 1, (uintptr_t)gdt};
     const struct descriptor idtr = {sizeof idt - 1, (uintptr_t)idt};
     load_descriptors(&gdtr, &idtr);
@@ -263,7 +265,7 @@ bool user_ready(const struct machine *state) {
     return r.cr3 == (uintptr_t)tables && r.cr3 == state->cr3
         && (r.cr0 & (1 << 16)) && (efer & (1 << 11))
         && state->dma.root && state->dma.revoked.address == state->dma.answer
-        && state->dma.answer && !(state->pci_after & 4);
+        && state->dma.answer && !(state->pci_after & BUS_MASTER);
 }
 
 static void switch_root(uintptr_t root) {
@@ -304,18 +306,12 @@ void user_map(const struct machine *state, const void *record, uintptr_t stack) 
 }
 
 void user_slice(void) {
-    volatile uint32_t *apic = (volatile uint32_t *)LOCAL_APIC;
-    // Divide by 16 (encoding 3). Only the initial count starts this
-    // one-shot timer. No wall-clock promise, just a bounded turn on Q35.
-    apic[0x3e0 / 4] = 3;
-    apic[0x320 / 4] = USER_TIMER;
-    apic[0x380 / 4] = 250000;
+    arm_slice_timer();
     user_enter();
-    // Mask and cancel before examining the saved frame. An exit or
-    // fault doesn't own a timer IRQ and must never acknowledge one.
-    apic[0x320 / 4] = USER_TIMER | (1u << 16);
-    apic[0x380 / 4] = 0;
-    if (user_cpu.vector == USER_TIMER) apic[0xb0 / 4] = 0;
+    // Cancel before examining the saved frame. An exit or fault
+    // doesn't own a timer IRQ and must never acknowledge one.
+    disarm_slice_timer();
+    if (user_cpu.vector == USER_TIMER) acknowledge_interrupt();
 }
 
 void user_unmap(void) {
@@ -333,19 +329,18 @@ alignas(PAGE) static uint64_t bar_dir[512], bar_pt[512], driver_pt[512];
 
 static void device_window(const struct machine *state, bool open) {
     uintptr_t base = state->nvme_bar;
-    if (base != 0x800000000ULL) stop("driver BAR placement");
+    if (base != NVME_BAR) stop("driver BAR placement");
     uint64_t *pdpt = (uint64_t *)(tables[0][0] & ~4095ULL);
-    uint64_t *io = (uint64_t *)(pdpt[3] & ~4095ULL);
-    uint64_t *pt = (uint64_t *)(io[IO_APIC >> 21 & 511] & ~4095ULL);
-    const uintptr_t unit = 0xfed90000;
-    uint64_t *vtd = pt + ((unit >> 12) & 511);
+    uint64_t *io = (uint64_t *)(pdpt[VTD_BASE >> 30] & ~4095ULL);
+    uint64_t *pt = (uint64_t *)(io[VTD_BASE >> 21 & 511] & ~4095ULL);
+    uint64_t *vtd = pt + ((VTD_BASE >> 12) & 511);
     if (open) {
         if (*vtd || pdpt[base >> 30]) stop("driver mapping conflict");
         bar_dir[0] = (uintptr_t)bar_pt | PRESENT | WRITE;
-        for (unsigned i = 0; i < 2; ++i)
+        for (unsigned i = 0; i < NVME_REGISTER_PAGES; ++i)
             bar_pt[i] = (base + i * PAGE) | PRESENT | WRITE | DEVICE | NX;
         pdpt[base >> 30] = (uintptr_t)bar_dir | PRESENT | WRITE;
-        *vtd = unit | PRESENT | WRITE | DEVICE | NX;
+        *vtd = VTD_BASE | PRESENT | WRITE | DEVICE | NX;
     } else {
         *vtd = 0;
         pdpt[base >> 30] = 0;
@@ -359,7 +354,8 @@ void driver_bind(const struct machine *state, uintptr_t report, bool io) {
     driver_dma_start(state, frames, io);
     // The first two BAR pages expose registers and doorbells. The next
     // physical pages contain MSI-X state and have no user mapping.
-    for (unsigned i = 0; i < 2; ++i) driver_pt[i] = bar_pt[i] | USER;
+    static_assert(NVME_REGISTER_PAGES == 2); // The driver expects queues at slot 2.
+    for (unsigned i = 0; i < NVME_REGISTER_PAGES; ++i) driver_pt[i] = bar_pt[i] | USER;
     for (unsigned i = 0; i < 5; ++i) {
         // A missing frame denotes a hole in both address spaces.
         if (!frames[i]) continue;

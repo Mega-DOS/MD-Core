@@ -6,7 +6,8 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "uart.h"
-#include "x86.h"
+#include "board.h"
+#include "cpu.h"
 #include "keyboard.h"
 
 // COM1 uses consecutive I/O ports. Offset 2 reads Interrupt Identification
@@ -41,6 +42,13 @@ void serial_init(void) {
     status();
 }
 
+[[noreturn]] static void reset_board(void) {
+    // Q35 full system reset, -no-reboot in the test harness. If the
+    // reset fails we cannot safely resume the caller.
+    out8(0xcf9, 6);
+    cpu_halt();
+}
+
 void serial_write(uint8_t byte) {
     // Bit 5 means the transmitter can accept a byte. STOP itself uses this
     // path, so reset directly on timeout. Calling STOP here would recurse.
@@ -50,8 +58,7 @@ void serial_write(uint8_t byte) {
             return;
         }
     }
-    out8(0xcf9, 6);
-    for (;;) __asm__ volatile("cli; hlt");
+    reset_board();
 }
 
 bool serial_write_data(uint8_t byte) {
@@ -68,9 +75,7 @@ bool serial_write_data(uint8_t byte) {
     while (*reason) serial_write(*reason++);
     serial_write('\r');
     serial_write('\n');
-    // Q35 full system reset, -no-reboot in the test harness.
-    out8(0xcf9, 6);
-    for (;;) __asm__ volatile("cli; hlt");
+    reset_board();
 }
 
 void console_interrupt(void) {
@@ -82,7 +87,7 @@ void console_interrupt(void) {
         status();
         ++interrupts;
     }
-    *(volatile uint32_t *)(LOCAL_APIC + 0xb0) = 0;
+    acknowledge_interrupt();
 }
 
 uint64_t serial_interrupts(void) {
@@ -103,10 +108,7 @@ struct input console_read(void) {
         if (sample & 1) return (struct input){COM1, in8(DATA)};
         int key = keyboard_poll();
         if (key != NO_KEY) return (struct input){KEYBOARD, key};
-        // Starting with interrupts masked, STI defers delivery until after
-        // the next instruction. Keep HLT adjacent so a byte cannot wake us
-        // just before we go to sleep. CLI restores exclusive polling on return.
-        __asm__ volatile("sti; hlt; cli" ::: "memory");
+        cpu_wait();
     }
 }
 
@@ -181,7 +183,7 @@ void route_console(bool have_screen) {
     volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
     local[0x320/4] = local[0x350/4] = 1 << 16;
     local[0x360/4] = 4 << 8; // LINT1 delivers NMI to its dedicated IST
-    local[0xf0/4] = 0x1ff;
+    local[0xf0/4] = (1 << 8) | SPURIOUS_VECTOR;
     local[0x80/4] = 0;
     if (have_screen && keyboard_init()) route(1, KEYBOARD_VECTOR);
     route(4, SERIAL_VECTOR);
@@ -192,7 +194,7 @@ void route_console(bool have_screen) {
 void quiesce_console(void) {
     // No more interrupt windows. Mask the two monitor routes, cancel
     // any slice timer and leave the legacy PICs masked as at startup.
-    __asm__ volatile("cli" ::: "memory");
+    cpu_mask_interrupts();
     volatile uint32_t *local = (volatile uint32_t *)LOCAL_APIC;
     volatile uint32_t *io = (volatile uint32_t *)IO_APIC;
     const unsigned masked = 1 << 16;

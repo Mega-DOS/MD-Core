@@ -1,11 +1,13 @@
 // boot/loader.c  |  Build the last record the kernel will receive from firmware.
 //
 // OVMF starts efi_main on its own stack. We can ask about the boot disk
-// until ExitBootServices succeeds. See docs/README.md for the call path.
+// until ExitBootServices succeeds. The selected CPU supplies the terminal
+// halt and stack entry. See docs/README.md for the call path.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "stage0.h"
+#include "cpu.h"
 
 // Firmware owns these binary layouts. Skip unused fields without moving
 // the ones we need. Each uint64_t placeholder consumes one x64 slot.
@@ -202,5 +204,5 @@ uint64_t efi_main(void *image, const struct system_table *system) {
         if (result != 0x8000000000000002) break; // only EFI_INVALID_PARAMETER can retry
     }
     // Firmware might already be partly shut down. Never return or enter.
-    for (;;) __asm__ volatile("cli; hlt");
+    cpu_halt();
 }

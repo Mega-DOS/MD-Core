@@ -1,7 +1,8 @@
-// boot/efi.S  |  Bridge C calls to UEFI and switch to the kernel stack.
+// boot/efi.S  |  Bridge x64 C calls to UEFI services.
 //
-// The jump stubs borrow their caller's return address. Only enter changes
-// stacks. Follow one call in docs/README.md before changing an offset.
+// The jump stubs borrow their caller's return address. The native CPU
+// switches stacks after these services have ended. Follow one call
+// in docs/README.md before changing an offset.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
@@ -62,14 +63,3 @@ firmware_exit:
     // byte offset 232. The star means "jump through that pointer".
     mov boot_services(%rip), %rax
     jmp *232(%rax)                    // ExitBootServices
-
-.globl enter
-enter:
-    // Success changed the rules. No more calls through the tables above.
-    // The old stack still holds our return address. Deliberately abandon it.
-    cli                               // mask ordinary interrupts during takeover
-    cld                               // string instructions advance as C expects
-    mov %r8, %rsp                     // third argument = aligned top of fresh stack
-    sub $32, %rsp                     // four eight-byte home slots for the callee
-    call kernel_entry                 // RCX = handoff address, RDX = byte length
-    ud2                               // trap if the kernel ever returns

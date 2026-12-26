@@ -41,6 +41,10 @@ make recovery # Break a COM1 upload, replay stale commands and check guest RAM
 make artifacts # Send monitor.efi through the running monitor and verify the returned file
 ```
 
+The [CPU and board selectors](tools/docs/README.md#select-the-cpu-and-board)
+default to `ARCH=x86_64 PLATFORM=q35`. The reserved `aarch64/virt` pairing
+supports common object checks only. Boot requests stop before QEMU starts.
+
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
 for a real serial line BREAK or `:quit` to exit. These two commands belong
 to the host. The host terminal edits serial input. Each launch uses a fresh

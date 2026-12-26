@@ -7,6 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
+#include "cpu.h"
 #include "nvme_regs.h"
 
 static struct dma_pages pages;
@@ -31,7 +32,7 @@ static bool start_admin(uintptr_t base) {
         uint32_t status = REG32(CSTS);
         if (status & 2) return false;
         if (status & 1) return vtd_clean();
-        __asm__ volatile("pause");
+        cpu_pause();
     }
     return false;
 }
@@ -64,7 +65,7 @@ static bool identify(uintptr_t base, unsigned slot, uintptr_t destination) {
             // Only the first command requires a successful status.
             return slot != 0 || (last >> 17) == 0;
         }
-        __asm__ volatile("pause");
+        cpu_pause();
     }
     return false;
 }

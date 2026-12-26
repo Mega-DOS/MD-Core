@@ -7,34 +7,33 @@
 
 #include "dma.h"
 #include "nvme_regs.h"
-#include "x86.h"
+#include "board.h"
+#include "cpu.h"
 
-enum { COMMAND = 4, BUS_MASTER = 4, MEMORY = 2 };
+enum { COMMAND = 4, MEMORY = 2 };
 
 static void select_register(uint32_t function, unsigned offset) {
     // PCI configuration uses two ports. Write the selector to CF8 and read
     // a 32-bit value from CFC. Bit 31 enables the access. On bus zero the
     // packed device and function number for slot 1, function 0 is 1 << 3.
     uint32_t address = 0x80000000 | (function << 8) | offset;
-    __asm__ volatile("outl %0,%w1" :: "a"(address), "d"(0xcf8));
+    out32(0xcf8, address);
 }
 
 static uint32_t config(uint32_t function, unsigned offset) {
     select_register(function, offset);
-    uint32_t value;
-    __asm__ volatile("inl %w1,%0" : "=a"(value) : "d"(0xcfc));
-    return value;
+    return in32(0xcfc);
 }
 
 static void write_command(uint32_t fn, uint16_t command) {
     // Write only Command. A dword write could acknowledge PCI status bits.
     select_register(fn, COMMAND);
-    __asm__ volatile("outw %0,%w1" :: "a"(command), "d"(0xcfc));
+    out16(0xcfc, command);
 }
 
 static void write_bar0(uint32_t fn, uint32_t bar) {
     select_register(fn, 0x10);
-    __asm__ volatile("outl %0,%w1" :: "a"(bar), "d"(0xcfc));
+    out32(0xcfc, bar);
 }
 
 static uint16_t block_master(uint32_t function) {
@@ -92,7 +91,7 @@ uint16_t stop_nvme(uintptr_t base) {
             if (*cc || (*csts & 3)) break;
             return block_master(NVME);
         }
-        __asm__ volatile("pause");
+        cpu_pause();
     }
     block_master(NVME);
     stop("NVMe reset");
@@ -158,7 +157,8 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
         || (low & 7) != 4 || base != state->nvme_bar || (base & (4 * PAGE - 1))
         || base < RAM_BYTES || base >= (1ULL << 46)
         || (config(NVME, 0x34) & 255) != 0x40 || (config(NVME, 0x40) & 0x800000ff) != 0x11
-        || config(NVME, 0x44) != 2 * PAGE || config(NVME, 0x48) != 3 * PAGE
+        || config(NVME, 0x44) != NVME_REGISTER_PAGES * PAGE
+        || config(NVME, 0x48) != (NVME_REGISTER_PAGES + 1) * PAGE
         || (config(NVME, COMMAND) & 0x406) != (0x402u | (mastering ? BUS_MASTER : 0))) {
         block_master(NVME);
         stop("NVMe driver binding");

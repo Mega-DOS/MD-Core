@@ -17,12 +17,6 @@ struct dma_pages {
 };
 static_assert(sizeof(struct dma_pages) == 4 * PAGE);
 
-// MFENCE orders CPU stores before a device sees a new table or command.
-// The memory clobber keeps the compiler on the same side of that fence.
-static inline void dma_fence(void) {
-    __asm__ volatile("mfence" ::: "memory");
-}
-
 void enable_probe_master(void);
 uint16_t stop_nvme(uintptr_t base);
 void vtd_start(struct dma_proof *proof, const struct dma_pages *pages);

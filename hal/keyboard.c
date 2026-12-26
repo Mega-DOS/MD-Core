@@ -6,7 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "keyboard.h"
-#include "x86.h"
+#include "cpu.h"
 
 // Reads of 0x64 return status. Writes there give the controller a command.
 // Port 0x60 carries both controller data and bytes to/from the keyboard.

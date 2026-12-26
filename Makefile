@@ -6,6 +6,9 @@
 # Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 CLANG ?= clang
+ARCH ?= x86_64
+PLATFORM ?= q35
+export ARCH PLATFORM
 
 .PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer
 
@@ -74,5 +77,6 @@ ifeq ($(shell uname -s),Darwin)
 endif
 	python3 -B tools/test_docs.py
 	python3 -B tools/test_build.py
+	python3 -B tools/test_ports.py
 	python3 -B monitor/tests/test_serial_protocol.py
 	python3 -Bu tools/q35.py --test $(Q35_ARGS)

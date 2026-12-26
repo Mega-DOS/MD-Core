@@ -4,6 +4,22 @@
 
 [Context map](../../CONTEXT-MAP.md) · [Previous · Startup checklist](../../microkernel/docs/README.md)
 
+## CPU and board responsibilities
+
+The [build](../../tools/docs/README.md#select-the-cpu-and-board) binds
+direct calls and native instructions before boot. The [x64 CPU](../x86_64/cpu.h)
+owns the stack transition, exception frame, translation format, wait and
+halt sequences, I/O instructions and ordering. The [Q35 board](../q35/board.h)
+owns device addresses, PCI discovery, interrupt routes, DMA protection
+and reset. The board supplies port numbers to the CPU helpers.
+
+For one user slice the [Q35 timer](../q35/timer.c) starts a one-shot
+countdown. The [CPU switch](../switch.S) saves execution state.
+On return the board cancels the timer. Only a timer interrupt gets an
+acknowledgement. The [UEFI adapter](../../boot/loader.c) has already
+finished. The [NVMe protocol](../../driver/docs/README.md) still runs
+in its own ring 3 program under a temporary binding.
+
 ## Where the CPU goes on a fault
 
 Suppose the CPU touches an unmapped address. A page fault interrupts the

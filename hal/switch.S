@@ -1,9 +1,11 @@
 // hal/switch.S  |  Exchange the caller's stack for one ring 3 context.
 //
 // One CPU, interrupts masked in the kernel. The only live return address
-// is on the parked kernel stack. See docs/user.md and tools/build.py.
+// is on the parked kernel stack. See docs/user.md and ../tools/build.py.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
+#include "board.h"
 
 .bss
 .p2align 3
@@ -131,13 +133,13 @@ timer_entry:
     testb $3, 8(%rsp)
     jnz .Luser_tick
     push %rax
-    mov $0xfee000b0, %eax
+    mov $APIC_EOI_ADDRESS, %eax
     movl $0, (%rax)
     pop %rax
     iretq
 .Luser_tick:
     pushq $0
-    pushq $80
+    pushq $TIMER_VECTOR
     jmp .Lcapture
 
 // INT 81h saves the instruction after the call. Tag the same hardware

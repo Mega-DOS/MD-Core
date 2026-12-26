@@ -11,27 +11,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
-from build import CLANG, FLAGS, ROOT
-
-MACHINES = {"x86_64": 0x8664, "aarch64": 0xaa64}
-
-
-def check_object(source, cpu, obj):
-    # A regular COFF file starts with a 20-byte header. Read the machine
-    # word from the output independently of the command that produced it.
-    with obj.open("rb") as stream:
-        header = stream.read(20)
-    actual = int.from_bytes(header[:2], "little")
-    if len(header) != 20 or actual != MACHINES[cpu]:
-        raise ValueError(f"{source} for {cpu}: COFF machine {actual:#06x}, expected {MACHINES[cpu]:#06x}")
+from ports import CPUS, ROOT, check_object
 
 
 def compile_unit(source, cpu, obj):
-    command = [CLANG[0], f"--target={cpu}-pc-windows-msvc", *FLAGS, "-Os", "-c"]
+    target = CPUS[cpu]
+    command = [*target.compiler(), *target.flags(), "-Os", "-c"]
     result = subprocess.run([*command, ROOT / source, "-o", obj], text=True, stderr=subprocess.PIPE)
     if result.returncode:
         raise ValueError(f"{source} for {cpu}: compiler failed\n{result.stderr}")
-    check_object(source, cpu, obj)
+    check_object(source, target, obj)
 
 
 def check_inventory(root, portable, exceptions):
@@ -55,16 +44,16 @@ def main():
     from guest_sources import PORTABLE, EXCEPTIONS
 
     check_inventory(ROOT, PORTABLE, EXCEPTIONS)
-    print(subprocess.check_output([CLANG[0], "--version"], text=True).splitlines()[0])
+    print(subprocess.check_output([os.getenv("CLANG", "clang"), "--version"], text=True).splitlines()[0])
     # The check has no publish step. Every compiler invocation gets a
     # fresh path, even when source names coincide across components.
     with TemporaryDirectory() as tmp:
-        for cpu, machine in MACHINES.items():
+        for cpu, target in CPUS.items():
             for unit in PORTABLE:
                 obj = (Path(tmp) / cpu / unit).with_suffix(".obj")
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 compile_unit(Path(unit), cpu, obj)
-                print(f"{cpu} {machine:#06x}  {unit}")
+                print(f"{cpu} {target.machine:#06x}  {unit}")
     for path, (owner, reason, retirement) in sorted(EXCEPTIONS.items()):
         print(f"{path}  {owner}  {reason}  {retirement}")
     print(f"{len(PORTABLE)} common units on both CPUs, {len(EXCEPTIONS)} classified exceptions")

@@ -27,19 +27,29 @@ _STREAM_CALL = (
 EXCEPTIONS = {
     "boot/efi.S": (
         "UEFI adapter and x64 CPU",
-        "Firmware calls tail-jump with x64 arguments and entry replaces RSP.",
-        "Keep calling convention and stack transition native to each target.",
+        "Firmware calls tail-jump with x64 arguments.",
+        "Keep firmware table jumps native to each target.",
     ),
     "boot/loader.c": (
         "UEFI adapter",
-        "Uses x64 service slots and executes cli/hlt if firmware exit fails.",
-        "Separate native failure handling and verify handoff and exit on both firmware builds.",
+        "Uses x64 UEFI protocol layouts and the selected CPU halt path.",
+        "Verify the layouts, handoff and exit on both firmware builds.",
     ),
     "driver/nvme.c": (
         "NVMe driver and unprivileged CPU support",
         "Queue ordering, polling and exit use x86 mfence, pause and int 0x80.",
         "Move these operations to native support. Build the protocol for both CPUs "
         "and repeat DMA denial, revocation and disk reads on Q35.",
+    ),
+    "hal/x86_64/takeover.S": (
+        "x64 CPU",
+        "Enters the kernel with an x64 stack top in R8 and four argument slots.",
+        "Keep the x64 stack switch and its proof together.",
+    ),
+    "hal/q35/timer.c": (
+        "Q35 board",
+        "Arms and cancels the local APIC one-shot timer.",
+        "Timer register programming stays on the board.",
     ),
     "hal/entry.S": (
         "x64 CPU",
@@ -63,8 +73,8 @@ EXCEPTIONS = {
     ),
     "hal/protection.c": (
         "x64 CPU and Q35 board",
-        "Combines x86 paging and descriptor setup with Q35 BAR windows and the APIC slice timer.",
-        "Split board ranges and routes from native CPU protection. Both remain port code.",
+        "Installs x86 descriptors and translations for selected board windows.",
+        "Keep page table and descriptor formats with the CPU.",
     ),
     "hal/q35.c": (
         "Q35 board",
@@ -73,8 +83,8 @@ EXCEPTIONS = {
     ),
     "hal/serial.c": (
         "Q35 board and x64 CPU",
-        "Combines COM1 and Q35 reset ports with cli, sti and hlt.",
-        "Separate native CPU halt and wait operations from board UART and reset code.",
+        "Routes COM1 and keyboard interrupts and resets the pinned board.",
+        "UART and reset ports stay on the board.",
     ),
     "hal/switch.S": (
         "x64 CPU",
@@ -88,8 +98,8 @@ EXCEPTIONS = {
     ),
     "hal/vtd.c": (
         "Q35 board",
-        "Programs Intel VT-d tables and uses x86 clflush to publish updates.",
-        "Keep remapping board-specific and delegate cache maintenance to native CPU code.",
+        "Programs Intel VT-d tables and requests CPU cache maintenance.",
+        "Remapping stays with the board.",
     ),
     "microkernel/process.c": (
         "Microkernel Process and x64 CPU",

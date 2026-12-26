@@ -64,7 +64,7 @@ checks the actual RAM and walks the original page tables after return.
 
 Run `TEST TIMER`. The loop increments RAX, compares a byte on its stack
 and branches back. It makes no service call. [user_slice](../protection.c)
-arms the local APIC for a single countdown before each entry. When it
+asks the [Q35 timer](../q35/timer.c) to arm the local APIC for one countdown before each entry. When it
 expires, vector 0x50 saves the exact interrupted context on the privilege
 stack. The kernel masks the timer and acknowledges the interrupt.
 

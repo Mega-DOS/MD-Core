@@ -71,9 +71,10 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 
 | Question | Read | Follow in the source |
 | --- | --- | --- |
+| What selects the CPU and the board? | [Port selection](tools/docs/README.md#select-the-cpu-and-board) · [HAL responsibilities](hal/docs/README.md#cpu-and-board-responsibilities) | [Build inputs](tools/ports.py) → [CPU](hal/x86_64/cpu.h) · [Board](hal/q35/board.h) → [Timer](hal/q35/timer.c) |
 | Which code can build on both CPUs? | [Portability rule](docs/adr/0001-guest-portability.md) · [Run the host check](tools/docs/README.md#check-guest-portability) | [Inventory](tools/guest_sources.py) → [Compile and inspect](tools/portable.py) → [Failure fixtures](tools/test_portable.py) |
 | How do C and assembly become a bootable disk? | [Host tools](tools/docs/README.md) | [compile_image](tools/build.py) → [disk_image](tools/disk.py) → [guest](tools/q35.py) |
-| How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit and enter](boot/efi.S) |
+| How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit](boot/efi.S) → [enter](hal/x86_64/takeover.S) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |
 | Which instructions change the machine? | [HAL](hal/docs/README.md) | [Device stop](hal/q35.c), [page tables](hal/protection.c), [CPU entry](hal/entry.S) and [COM1](hal/serial.c) |
 | Can NVMe still write a page after we revoke access? | [Three DMA attempts](hal/docs/dma.md) | [Takeover](hal/q35.c) → [VT-d tables](hal/vtd.c) → [Identify](hal/nvme_probe.c) → [QEMU evidence](tools/check_dma.py) |

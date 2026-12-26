@@ -86,7 +86,7 @@ the stack after the [four reserved argument slots](https://learn.microsoft.com/e
 
 ## The first call on our own stack
 
-On success firmware returns to the C loader. From there, `enter` in [efi.S](../efi.S)
+On success firmware returns to the C loader. From there, `enter` in [takeover.S](../../hal/x86_64/takeover.S)
 has a different job. Follow its three arguments in the
 [entry contract](../README.md#private-boundary-for-the-first-prompt).
 It masks ordinary interrupts, clears the direction flag and loads RSP

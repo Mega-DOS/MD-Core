@@ -58,7 +58,7 @@ static void account(const struct handoff *boot, struct machine *state) {
 }
 
 [[noreturn]] void kernel_entry(const struct handoff *boot, size_t bytes) {
-    // enter in boot/efi.S has already switched stacks. Keep this one
+    // The selected CPU entry has switched stacks. Keep this one
     // boot's growing evidence in the image's zero-filled data. Clearing
     // a large local here can make Clang call a C library memset.
     static struct machine state;

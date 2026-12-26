@@ -20,6 +20,41 @@ A link in the reading order or troubleshooting table alone leaves the owner
 unclear. The ordinary link check also verifies the destination and any
 heading fragment.
 
+## Select the CPU and board
+
+`make build` selects `ARCH=x86_64 PLATFORM=q35`. To name them explicitly
+and exercise protected execution, use `make ARCH=x86_64 PLATFORM=q35 native`.
+Use `make dma` for the live VT-d checks. The same selectors reach
+`make programs`, the EFI builder and the runner. The latter two can also
+read the exported environment directly.
+
+[Port selection](../ports.py) checks the pair before the first output
+or firmware access. `make ARCH=aarch64 PLATFORM=virt run` reports missing
+Arm boot support. The CPU already has a compiler target for common
+objects. Its UEFI entry, board code and privileged stack proof are
+outstanding. Both crossed pairs and unknown names fail.
+
+1. Combine common sources, UEFI adaptation, CPU files and board files.
+   Board and CPU include directories provide distinct private contracts.
+   The x64 Windows triple selects the native calling convention for
+   C and assembly. Device discovery still runs inside the selected board.
+2. [Preprocess](../build.py) each selected assembly file into the private
+   build directory. Check the actual instructions, including board
+   constants, then assemble those same files. The loader abandons its
+   firmware stack at [enter](../../hal/x86_64/takeover.S). The call graph
+   charges its home slots to the bootstrap stack. Check each object and
+   linked image against the selected machine.
+3. Build objects and the embedded driver header in a new temporary
+   directory per invocation. Publish successful images under
+   `.build/x86_64-q35/`. Relative links keep `.build/monitor.efi` and
+   the existing program paths usable on Q35. The [runner](../q35.py)
+   checks the selected EFI file before building a fresh disk in memory.
+   Each guest has its own private disk snapshot and variable store.
+
+Run `python3 -B tools/test_ports.py` for the [selection checks](../test_ports.py).
+They include an old image beside an unsupported request, an omitted EFI
+adapter, a wrong stack register and an image of the wrong CPU type.
+
 ## Check guest portability
 
 Run `make portable` with Python 3.9 or later and Clang supporting C23
@@ -79,9 +114,10 @@ compiler settings and leaves a readable listing at `.build/loader.s`.
 
 ```sh
 python3 -B - <<'PY'
-from tools.build import CLANG, FLAGS
+from tools.ports import selected
 from subprocess import run
-run(CLANG + FLAGS + ["-Os", "-S", "boot/loader.c", "-o", ".build/loader.s"], check=True)
+port = selected()
+run(port.cpu.compiler() + port.cpu.flags() + port.includes() + ["-Os", "-S", "boot/loader.c", "-o", ".build/loader.s"], check=True)
 PY
 grep -B 2 -A 2 'callq.*firmware_exit' .build/loader.s
 ```

@@ -7,10 +7,11 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
+#include "board.h"
+#include "cpu.h"
 
 // The caller identity maps the chipset window. These
 // volatile loads and stores access hardware, not firmware services.
-static const uintptr_t unit = 0xfed90000;
 enum {
     VERSION = 0, CAP = 8, ECAP = 0x10, COMMAND = 0x18, STATUS = 0x1c,
     ROOT = 0x20, CONTEXT = 0x28, FAULTS = 0x34, FAULT_CONTROL = 0x38,
@@ -18,8 +19,8 @@ enum {
     READ = 1, WRITE = 2, BOTH = READ | WRITE
 };
 static const uint32_t SET_ROOT = 1u << 30, TRANSLATE = 1u << 31;
-#define REG32(offset) (*(volatile uint32_t *)(unit + (offset)))
-#define REG64(offset) (*(volatile uint64_t *)(unit + (offset)))
+#define REG32(offset) (*(volatile uint32_t *)(VTD_BASE + (offset)))
+#define REG64(offset) (*(volatile uint64_t *)(VTD_BASE + (offset)))
 
 // Static zeroes deny everything by default. Root and context entries
 // use two 64-bit words each. The three levels below them use one each.
@@ -42,7 +43,7 @@ static void grant(uintptr_t address, unsigned rights) {
 static bool acknowledged(uint32_t status) {
     for (unsigned i = 0; i < 1000000; ++i) {
         if (REG32(STATUS) == status) return true;
-        __asm__ volatile("pause");
+        cpu_pause();
     }
     return false;
 }
@@ -55,16 +56,15 @@ static bool invalidate(unsigned reg, uint64_t request, unsigned scope) {
     for (unsigned i = 0; i < 1000000; ++i) {
         uint64_t result = REG64(reg);
         if (!(result & busy)) return ((result >> scope) & 3) == 1;
-        __asm__ volatile("pause");
+        cpu_pause();
     }
     return false;
 }
 
 static void publish(const uint64_t *table) {
-    // This QEMU unit doesn't advertise coherent page walks. CLFLUSH
-    // writes back one cache line. Nehalem's lines are 64 bytes long.
-    for (unsigned i = 0; i < 512; i += 8)
-        __asm__ volatile("clflush (%0)" :: "r"(table + i) : "memory");
+    // This QEMU unit doesn't advertise coherent page walks. Write
+    // each full table back before fencing the batch and invalidating.
+    cpu_flush_lines(table, PAGE);
 }
 
 static bool flush(bool contexts) {

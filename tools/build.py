@@ -1,7 +1,8 @@
 """tools/build.py  |  Build the guest on the host with Clang and lld-link.
 
 Follow compile_image for the two compiler passes, assembly and final link.
-The stack checks assume the exact x64 stubs described in docs/README.md.
+The port selects sources and compiler settings. The x64 stack checks
+assume the exact preprocessed stubs described in docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
@@ -14,20 +15,7 @@ from struct import unpack_from
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / ".build"
-
-# Select the guest object format and calling convention explicitly. Even
-# on an Arm Mac this compiler invocation emits x86-64 Windows-style COFF.
-CLANG = [os.getenv("CLANG", "clang"), "--target=x86_64-pc-windows-msvc"]
-STACK = 16384
-
-# Freestanding code cannot rely on a host C library. Keep the compiler
-# off vector registers and avoid implicit recovery or stack helpers. The
-# checker below needs visible calls, so disable sibling-call optimization.
-FLAGS = ["-std=c23", f"-DMD_STACK_BYTES={STACK}", "-ffreestanding", "-mno-red-zone", "-mgeneral-regs-only",
-         "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-         "-fno-jump-tables", "-fno-optimize-sibling-calls", "-Wall", "-Wextra", "-Werror"]
+from ports import BUILD, ROOT, check_object, check_pe, publish, selected
 
 # Maximum extra bytes on entry, exclusive of the caller's return address.
 # enter switches stacks before using any slots. Hardware pushes up to six
@@ -44,7 +32,7 @@ ASM = {
 }
 
 
-def check_switch(path):
+def check_switch(path, stack):
     """Check the two straight-line stack changes separately from CALL stubs."""
     # One active caller saves 8 nonvolatiles. Hardware uses a different
     # stack for traps. Check its 5 hardware words + 2 tags + 15 registers.
@@ -77,8 +65,17 @@ def check_switch(path):
         "mov %ax, %ss", "mov %ax, %ds", "mov %ax, %es", "mov parked(%rip), %rsp",
         *("pop %" + r for r in reversed(saved)), "ret",
     ]
-    if code != expected or 22 * 8 > STACK:
+    if code != expected or 22 * 8 > stack:
         raise ValueError("Unchecked ring transition or interrupt stack usage")
+
+
+def check_takeover(source):
+    # The x64 third argument is the fresh stack. The only outgoing call
+    # requires four home slots and has no legitimate return path.
+    code = [line.partition("//")[0].strip() for line in source.splitlines()]
+    if [s for s in code if s] != [".text", ".globl enter", "enter:", "cli", "cld",
+                                 "mov %r8, %rsp", "sub $32, %rsp", "call kernel_entry", "ud2"]:
+        raise ValueError("Unexpected x64 stack entry")
 
 
 def check_handoff(source):
@@ -90,7 +87,7 @@ def check_handoff(source):
         raise ValueError("Unexpected raw handoff")
 
 
-def check_assembly(sources):
+def check_assembly(sources, stack):
     """Only these straight-line x64 stubs may supply manual frame data."""
     seen = {}
     # Only these UEFI table slots may supply indirect destinations. efi.S
@@ -101,12 +98,16 @@ def check_assembly(sources):
                 "firmware_map": "56(%rax)", "firmware_exit": "232(%rax)",
                 "firmware_locate": "184(%rax)", "firmware_read": "24(%rcx)"}
     for path in sources:
-        if path.name == "handoff.S":
+        if path.stem == "takeover":
+            check_takeover(path.read_text())
+            seen["enter"] = ASM["enter"]
+            continue
+        if path.stem == "handoff":
             check_handoff(path.read_text())
             seen["raw_enter"] = ASM["raw_enter"]
             continue
-        if path.name == "switch.S":
-            check_switch(path)
+        if path.stem == "switch":
+            check_switch(path, stack)
             seen["user_enter"] = ASM["user_enter"]
             continue
         for line in path.read_text().splitlines():
@@ -126,8 +127,6 @@ def check_assembly(sources):
             elif line == "and $-16, %rsp":
                 seen[name][0] += 15
             elif line.startswith("j") and line == f"jmp *{adapters.pop(name, '')}":
-                continue
-            elif line == "mov %r8, %rsp" and name == "enter":
                 continue
             elif (line.startswith(("mov ", "lea ")) and "%rsp" not in line
                   or line.startswith(("pop %", "lgdt ", "lidt ", "ltr "))
@@ -195,8 +194,27 @@ def linker():
     return [path] if path else [zig if zig.exists() else "zig", "lld-link"]
 
 
-def checked_objects(work, sources, flags, optimization, stubs):
+def prepare_assembly(port, work, sources):
+    # Bind the board constants first. Check the exact assembly we will
+    # hand to the assembler, including macros expanded for this pairing.
+    if port.cpu.arch != "x86_64":
+        raise ValueError("No assembly and stack proof for this CPU")
+    checked = []
+    for src in sources:
+        if src.suffix == ".S":
+            asm = work / (src.stem + ".s")
+            subprocess.run(port.cpu.compiler() + port.includes()
+                           + ["-E", "-P", ROOT / src, "-o", asm], check=True)
+            checked.append(asm)
+        else:
+            checked.append(src)
+    check_assembly([p for p in checked if p.suffix == ".s"], port.cpu.stack)
+    return checked
+
+
+def checked_objects(cpu, work, sources, flags, optimization, stubs):
     """Compile one restricted output with its own call graph and frame records."""
+    compiler = cpu.compiler()
     early = {n: targets.copy() for n, (_, targets) in stubs.items()}
     final = early.copy()
     frames = {n: size for n, (size, _) in stubs.items()}
@@ -206,14 +224,13 @@ def checked_objects(work, sources, flags, optimization, stubs):
         if obj in objects:
             raise ValueError(f"Duplicate object {obj}")
         objects.append(obj)
-        # Uppercase .S means preprocess the hand-written assembly, then
-        # assemble it directly into a relocatable object. No C pass here.
-        if src.suffix == ".S":
-            subprocess.run(CLANG + ["-c", src, "-o", obj], check=True)
+        if src.suffix == ".s":
+            subprocess.run(compiler + ["-c", src, "-o", obj], check=True)
+            check_object(src, cpu, obj)
             continue
         # Ask Clang for unoptimized intermediate representation (IR) first.
         # An optimizer could turn a recursive call into a loop before we saw it.
-        ir = subprocess.check_output(CLANG + flags + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
+        ir = subprocess.check_output(compiler + flags + ["-O0", "-S", "-emit-llvm", src, "-o", "-"],
                                      text=True)
         for name, targets in calls(ir, True).items():
             early.setdefault(name, set()).update(targets)
@@ -221,7 +238,7 @@ def checked_objects(work, sources, flags, optimization, stubs):
         # .su report records each function's own stack bytes. Assemble this exact
         # .s file so the linker gets the instructions we just checked.
         asm = obj.with_suffix(".s")
-        subprocess.run(CLANG + flags + [optimization, "-S", "-fstack-usage", src, "-o", asm], check=True)
+        subprocess.run(compiler + flags + [optimization, "-S", "-fstack-usage", src, "-o", asm], check=True)
         compiled = calls(asm.read_text(), False)
         for line in asm.with_suffix(".su").read_text().splitlines():
             location, size, kind = line.split("\t")
@@ -230,7 +247,8 @@ def checked_objects(work, sources, flags, optimization, stubs):
                 raise ValueError(f"Unverified frame {line}")
             frames[name] = int(size)
         final.update(compiled)
-        subprocess.run(CLANG + ["-c", asm, "-o", obj], check=True)
+        subprocess.run(compiler + ["-c", asm, "-o", obj], check=True)
+        check_object(src, cpu, obj)
 
     if frames.keys() != final.keys():
         raise ValueError(f"Missing stack records or functions: {frames.keys() ^ final.keys()}")
@@ -245,7 +263,7 @@ def check_budget(sizes, entry, extra, budget):
         raise ValueError(f"Stack budget exceeded for {entry}")
 
 
-def build_driver(work):
+def build_driver(port, work):
     # Link separately. The EFI image carries only immutable bytes, never
     # a privileged call target. Internal relative calls stay in .text.
     # Stage 0 critical user target. Controller access can change media.
@@ -253,13 +271,15 @@ def build_driver(work):
     # Interrupts switch to a kernel stack, never this private user stack.
     target = work / "driver"
     target.mkdir()
-    objects, graph, frames = checked_objects(target, [Path("driver/nvme.c")], FLAGS, "-Oz", {})
+    objects, graph, frames = checked_objects(
+        port.cpu, target, [Path("driver/nvme.c")], port.cpu.flags(), "-Oz", {})
     check_budget(bounds(graph, frames), "nvme_main", 40, 4096)
     exe = target / "driver.exe"
     subprocess.run(linker() + ["/entry:nvme_main", "/nodefaultlib", "/fixed",
                    "/base:0x40000000", "/subsystem:native", "/timestamp:0",
                    "/stack:4096,4096", "/out:" + str(exe), *objects], check=True)
     data = exe.read_bytes()
+    check_pe(data, port.cpu, "driver")
     pe, = unpack_from("<I", data, 60)
     opt = pe + 24
     entry, = unpack_from("<I", data, opt + 16)
@@ -274,13 +294,12 @@ def build_driver(work):
         f"enum {{ DRIVER_ENTRY = {entry-rva} }};\nstatic const uint8_t driver_code[] = {{{code}}};\n")
 
 
-def compile_image(work):
-    build_driver(work)
-    flags = FLAGS + ["-I", work]
-    sources = sorted(p for folder in ("boot", "hal", "microkernel", "monitor", "display")
-                     for p in Path(folder).glob("*.[cS]"))
-    check_assembly([p for p in sources if p.suffix == ".S"])
-    objects, final, frames = checked_objects(work, sources, flags, "-Os", ASM)
+def compile_image(port, work):
+    sources = prepare_assembly(port, work, port.sources())
+    build_driver(port, work)
+    flags = port.cpu.flags() + port.includes() + ["-I", work]
+    objects, final, frames = checked_objects(port.cpu, work, sources, flags, "-Os", ASM)
+    stack = port.cpu.stack
     # The one-way switch starts a new stack. Reserve for one non-nesting IRQ
     # while the kernel waits. IRQs arriving from ring 3 switch stacks.
     # The loader calls enter, but the first stack allocation in enter is
@@ -288,9 +307,9 @@ def compile_image(work):
     final["efi_main"].remove("enter")
     sizes = bounds(final, frames)
     irq = 15 + 40 + max(sizes["irq_entry"][0], sizes["spurious_entry"][0])
-    for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, STACK),
-                                 ("raw_handoff", 8, STACK),
-                                 ("irq_entry", 55, STACK), ("fault_entry", 48, STACK)):
+    for entry, extra, budget in (("efi_main", 8, 4096), ("enter", irq, stack),
+                                 ("raw_handoff", 8, stack),
+                                 ("irq_entry", 55, stack), ("fault_entry", 48, stack)):
         check_budget(sizes, entry, extra, budget)
 
     command = linker()
@@ -303,12 +322,12 @@ def compile_image(work):
                    check=True)
     # Only publish after a successful link. The temporary directory lives
     # under .build so a failed attempt leaves the previous EFI file intact.
-    image.replace(BUILD / image.name)
-    print("Built .build/monitor.efi")
+    publish(port, image)
 
 
 if __name__ == "__main__":
+    port = selected()
     os.chdir(ROOT)
-    BUILD.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
-        compile_image(Path(directory))
+    port.output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=port.output) as directory:
+        compile_image(port, Path(directory))
