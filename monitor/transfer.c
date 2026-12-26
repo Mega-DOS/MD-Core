@@ -7,7 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "transfer.h"
-#include "../hal/hal.h"
+#include "../hal/console.h"
 
 enum { SOH = 1, STX, ETX, EOT, ENQ, ACK, NAK = 0x15 };
 enum { FS = 0x1c, GS, RS, US, CHUNK = 4096 };

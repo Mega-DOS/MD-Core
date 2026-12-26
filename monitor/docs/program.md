@@ -7,6 +7,25 @@ a named monitor buffer and validates the entire image before execution. [The mic
 private pages and grants. [The HAL](../../hal/docs/user.md) owns the saved
 CPU state and controls entry.
 
+## How the target participates
+
+The [target interface](../target.h) binds directly to the selected port.
+The [x64 implementation](../../hal/x86_64/presentation.c) supplies the PE
+machine, native subsystem, fixed base, text offset and entry alignment.
+The [parser](../program.c) checks these alongside the shared bounds before
+`RUN` pins anything. A port must also provide a working user entry ABI.
+An ARM64 machine field alone cannot enable execution.
+
+`REGS` displays a copy when a program is stopped. Only Process can
+authorize `CONT`. The [Q35 report](../../hal/q35/evidence.c) uses saved
+controller and VT-d results for `STATUS`. It never restarts a device.
+The monitor still owns command spelling, both drafts, grants and the
+[completion rules](#which-result-can-another-tool-use).
+
+Run `make test-target` for the [alternate console](../tests/test_target.c)
+and [image cases](../tests/test_program.c). Run `make native` for the Q35
+uploads, BREAK and storage reports.
+
 ## Accepted image
 
 The validator accepts a native AMD64 PE32+ image with one `.text`

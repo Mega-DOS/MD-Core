@@ -31,6 +31,23 @@ def check_program_image(port):
         upload(port, "BADIMAGE", bytes(broken))
         require(port.line(b"RUN BADIMAGE").startswith(b"RUN refused "), "Malformed PE accepted")
 
+    # A well-formed image for another CPU must fail before the monitor
+    # acquires a pin or starts either destination.
+    foreign = bytearray(executable(EXIT))
+    foreign[0x84:0x86] = b"\x64\xaa"
+    port.line(b"DROP BADIMAGE")
+    port.line(b"CREATE BADIMAGE 4K")
+    upload(port, "BADIMAGE", bytes(foreign))
+    for name in (b"OUTCPU", b"LOGCPU"):
+        require(port.line(b"CREATE " + name + b" 8") == b"OK\r\n*", "Create target")
+    before = port.line(b"BUFFERS")
+    require(port.line(b"RUN BADIMAGE - OUTCPU LOGCPU") == b"RUN refused Unsupported PE machine\r\n*",
+            "Wrong machine reached RUN")
+    require(port.line(b"BUFFERS") == before, "Wrong machine changed reservations")
+    for name in (b"OUTCPU", b"LOGCPU"):
+        require(port.line(b"DROP " + name) == b"OK\r\n*", "Destination remained pinned")
+    print("Arm machine rejected with both destinations intact")
+
     # Keep the file extents consistent while extending the in-memory
     # header into the first page of executable code (RVA 0x1000).
     from struct import pack_into

@@ -13,6 +13,8 @@ PORTABLE = (
     "hal/keys.c",
     "monitor/buffers.c",
     "monitor/hex.c",
+    "monitor/monitor.c",
+    "monitor/program.c",
     "monitor/stream.c",
     "monitor/transfer.c",
 )
@@ -120,17 +122,15 @@ EXCEPTIONS = {
         "Pass in board route evidence and decode little-endian fields explicitly. "
         "Reject a mismatched disk on the Q35 fixture.",
     ),
-    "monitor/monitor.c": (
-        "Monitor, x64 CPU and Q35 board",
-        "Presents x64 diagnostics and Q35 memory totals.",
-        "Use target-rendered snapshots and supplied memory totals. "
-        "Test REGS and completion without x86 registers.",
+    "hal/x86_64/presentation.c": (
+        "x64 CPU",
+        "Defines the native PE entry ABI and renders x64 register copies and faults.",
+        "Keep the image profile and diagnostics with the selected CPU.",
     ),
-    "monitor/program.c": (
-        "Monitor image validator and x64 CPU ABI",
-        "The PE32+ machine filter accepts only x64 (0x8664).",
-        "Supply target machine, ABI, layout and entry constraints and reject "
-        "wrong-target images before staging.",
+    "hal/q35/evidence.c": (
+        "Q35 board",
+        "Displays Q35 RAM, controller and VT-d evidence recorded at startup.",
+        "Board-specific evidence stays with the board.",
     ),
     "programs/copy.c": _STREAM_CALL,
     "programs/count.c": _STREAM_CALL,

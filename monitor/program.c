@@ -3,6 +3,7 @@
 // validated bytes; Process owns the executable page. See docs/program.md. No libc or image-controlled pointers.
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 #include "program.h"
+#include "target.h"
 
 static bool read_u8(buffer_id id, size_t length, size_t at, uint8_t *out) {
     return at < length && buffer_read(id, at, out);
@@ -41,6 +42,8 @@ static uint8_t staged[4096];
 
 const char *program_load(buffer_id id, struct program_image *out) {
     *out = (struct program_image){0};
+    const struct program_target *target = &program_target;
+    if (!target->enabled || !target->entry_alignment) return "No user entry ABI";
     size_t length;
     uint8_t byte;
     uint16_t machine, sections, optional_bytes, magic, characteristics;
@@ -56,7 +59,7 @@ const char *program_load(buffer_id id, struct program_image *out) {
     if (!read_u32(id, length, 0x3c, &pe) || pe < 64 || pe > length || length - pe < 24)
         return "Truncated PE header";
     if (!bytes_equal(id, length, pe, "PE\0\0", 4)) return "Invalid PE signature";
-    if (!read_u16(id, length, pe + 4, &machine) || machine != 0x8664)
+    if (!read_u16(id, length, pe + 4, &machine) || machine != target->machine)
         return "Unsupported PE machine";
     if (!read_u16(id, length, pe + 6, &sections) || sections != 1 ||
         !read_u16(id, length, pe + 20, &optional_bytes) || optional_bytes != 240 ||
@@ -79,10 +82,10 @@ const char *program_load(buffer_id id, struct program_image *out) {
     // section table wholly inside the declared header extent.
     uint16_t subsystem;
     uint32_t relocations;
-    if (!read_u16(id, length, opt + 68, &subsystem) || subsystem != 1 ||
+    if (!read_u16(id, length, opt + 68, &subsystem) || subsystem != target->subsystem ||
         headers_size < opt + optional_bytes + 40) return "Unsupported PE header";
-    if (image_base != 0x40000000 || section_alignment != 4096 ||
-        (file_alignment != 512 && file_alignment != 4096) || image_size != 8192 ||
+    if (image_base != target->base || section_alignment != 4096 ||
+        (file_alignment != 512 && file_alignment != 4096) || image_size != (uint64_t)target->text_rva + PAGE ||
         !headers_size || headers_size > length || stack_reserve != 4096 ||
         headers_size % file_alignment || stack_commit != 4096 || directories != 0)
         return "Unsupported PE requirements";
@@ -98,13 +101,13 @@ const char *program_load(buffer_id id, struct program_image *out) {
     // the section once both are placed at their in-memory RVAs.
     if (headers_size > section_rva) return "PE headers overlap code";
     if (!bytes_equal(id, length, sh, ".text\0\0\0", 8) ||
-        !virtual_size || virtual_size > 4096 || section_rva != 4096 ||
+        !virtual_size || virtual_size > 4096 || section_rva != target->text_rva ||
         !raw_size || raw_size > 4096 || raw_size < virtual_size ||
         (raw_size & (file_alignment - 1)) || raw_offset != headers_size ||
         raw_offset > length || raw_size > length - raw_offset ||
         raw_offset + raw_size != length ||
         section_flags != 0x60000020 || entry_rva < section_rva ||
-        entry_rva - section_rva >= virtual_size)
+        entry_rva - section_rva >= virtual_size || entry_rva % target->entry_alignment)
         return "Unsupported .text bounds or permissions";
     // A file-aligned raw extent may exceed the logical code. Only initialized
     // logical bytes are copied; all remaining page bytes stay zero.

@@ -13,6 +13,7 @@
 #include "../../monitor/stream.h"
 #include "../../monitor/monitor.h"
 #include "../text.h"
+#include "../../hal/hal.h"
 
 static void modes(void) {
     struct machine board = {.video_bar = 0x80000000, .nvme_bar = 0x800000000};

@@ -1,14 +1,14 @@
 // monitor/monitor.c  |  Turn serial and keyboard input into monitor commands.
 //
 // The monitor runs with kernel privileges. Keep raw input separate from
-// dispatch and limit byte edits to scratch RAM. Decode the x64 copy
-// only for display. See docs/README.md and ../hal/docs/user.md.
+// dispatch and limit byte edits to scratch RAM. The selected port
+// describes snapshots. See docs/README.md and ../hal/docs/user.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "monitor.h"
 #include "../microkernel/process.h"
-#include "diagnostics.h"
+#include "target.h"
 #include "buffers.h"
 #include "hex.h"
 #include "program.h"
@@ -31,7 +31,7 @@ static void character(uint8_t byte) {
     put_byte(&console, byte);
 }
 
-static void text(const char *s) {
+void text(const char *s) {
     while (*s) character(*s++);
 }
 
@@ -57,7 +57,7 @@ static void prompt(void) {
     put_byte(&console, '*');
 }
 
-static void number(uint64_t value, unsigned base) {
+void number(uint64_t value, unsigned base) {
     // Only base 10 and 16 reach here. A 64-bit unsigned value needs at
     // most 20 decimal digits. Division yields the least significant first.
     char digits[20];
@@ -87,34 +87,8 @@ static void pool_status(void) {
     text(" bytes free in image (4 KiB pages)\r\n");
 }
 
-static void denied(const char *label, const struct dma_fault *fault) {
-    text(label); number(fault->address, 16);
-    text("  fault "); number(fault->info, 16);
-    text("  4 KiB intact\r\n");
-}
-
 static void report(const struct handoff *boot, const struct machine *state) {
-    text("Q35  RAM pages "); number(RAM_BYTES / PAGE, 10);
-    text("  conventional "); number(state->free_pages, 10);
-    text("  image "); number(state->image_pages, 10);
-    text("  retained "); number(RAM_BYTES / PAGE - state->image_pages - state->free_pages, 10);
-    text("\r\nCR3 "); number(state->cr3, 16);
-    text("  tables "); number(state->tables, 10);
-    text("  stack "); number(STACK_BYTES, 10);
-    text("  COM1 IRQs "); number(serial_interrupts(), 10);
-    text("\r\nNVMe BAR "); number(state->nvme_bar, 16);
-    text("  CC "); number(state->nvme_cc, 16);
-    text(" -> 0  PCI "); number(state->pci_before, 16);
-    text(" -> "); number(state->pci_after, 16);
-    // The HAL checked these records before we got control. Display the
-    // evidence without mapping device registers or repeating a transfer.
-    const struct dma_proof *dma = &state->dma;
-    text("\r\nVT-d root "); number(dma->root, 16);
-    text("  requester "); number(dma->requester, 16);
-    text("  RAM mappings cleared\r\nIdentify "); text(dma->serial);
-    text("  allowed write "); number(dma->answer, 16); text("\r\n");
-    denied("Outside buffer ", &dma->outside);
-    denied("After revoke   ", &dma->revoked);
+    board_status(state);
     text("UEFI BootCurrent ");
     if (boot->have_current) number(boot->boot_current, 16);
     else text("absent");
@@ -128,26 +102,7 @@ static void report(const struct handoff *boot, const struct machine *state) {
 
 static void registers(const struct machine *state) {
     struct process_result saved;
-    if (process_snapshot(state, &saved)) {
-        const struct x64_diagnostics view = x64_decode(&saved.diagnostic);
-        text("User CS "); number(view.cs, 16);
-        text("  RIP "); number(view.rip, 16);
-        text("  RSP "); number(view.rsp, 16);
-        text("  RAX "); number(view.rax, 16);
-        text("\r\nRBX "); number(view.rbx, 16);
-        text("  RCX "); number(view.rcx, 16);
-        text("  RDX "); number(view.rdx, 16);
-        text("  FLAGS "); number(view.flags, 16); text("\r\n");
-        return;
-    }
-    struct registers r;
-    read_registers(&r);
-    text("Monitor  CS "); number(r.cs, 16);
-    text("  RSP "); number(r.rsp, 16);
-    text("  CR0 "); number(r.cr0, 16);
-    text("  CR3 "); number(r.cr3, 16);
-    text("  CR4 "); number(r.cr4, 16);
-    text("\r\n");
+    cpu_registers(process_snapshot(state, &saved) ? &saved.diagnostic : NULL);
 }
 
 // Calling firmware again here would cross a boundary we left permanently
@@ -256,7 +211,7 @@ static void peek_buffer(const char *name, const char *address) {
 enum { EXAM_COLUMNS = 16, EXAM_ROWS = 4 };
 
 static void exam_row(uintptr_t start, const uint8_t *row, unsigned used) {
-    // Pad to eight hex digits on Q35. Leave an extra space at the
+    // Pad addresses to eight hex digits. Leave an extra space at the
     // midpoint so the eye can find offsets 8 through F on every row.
     // Four bits per digit. Leave the units digit to number(), even for 0.
     for (unsigned shift = 28; shift && !(start >> shift); shift -= 4) character('0');
@@ -363,22 +318,7 @@ static void result(struct process_result event) {
         text("Launch refused\r\n");
         return;
     }
-    const struct x64_diagnostics view = x64_decode(&event.diagnostic);
-    if (event.ticks == 4 && view.vector == 6) {
-        text("Timer 4 preemptions  progress "); number(view.rax, 10);
-        text("  stack intact\r\n");
-    }
-    text("User CS "); number(view.cs, 16);
-    if (event.outcome == EXITED) {
-        text("  exit "); number(event.status, 10);
-    } else {
-        text("  fault "); number(view.vector, 10);
-        text("  error "); number(view.error, 16);
-        if (event.has_fault_address) {
-            text("  address "); number(event.fault_address, 16);
-        }
-    }
-    text("\r\n");
+    cpu_result(&event);
 }
 
 static buffer_id borrowed;
@@ -478,12 +418,6 @@ static void storage(const struct machine *state, const struct handoff *boot,
                     enum nvme_operation mode, uint64_t lba) {
     struct process_result event = process_driver(state, mode, lba);
     if (event.outcome == REFUSED) { text("Launch refused\r\n"); return; }
-    const struct x64_diagnostics view = x64_decode(&event.diagnostic);
-    if (event.has_fault_address) {
-        text("Driver fault "); number(event.fault_address, 16);
-        text("  CS "); number(view.cs, 16); text("  controller stopped\r\n");
-        return;
-    }
     if (mode == NVME_READ_BLOCK && event.outcome == EXITED && event.status == 2) {
         text("READ out of range\r\n");
         return;
@@ -491,15 +425,9 @@ static void storage(const struct machine *state, const struct handoff *boot,
     // Process makes data visible only after successful driver retirement.
     // The monitor still decides whether this is the intended boot disk.
     const struct nvme_report *r = event.data;
-    if (!r) {
-        text("Driver failed  vector "); number(view.vector, 10);
-        // An interrupted or faulted driver never supplied an exit status.
-        if (event.outcome == EXITED) { text("  code "); number(event.status, 10); }
-        text("\r\n");
-        return;
-    }
+    if (!r) { cpu_driver(&event); return; }
     if (mode == NVME_READ_BLOCK) {
-        if (!boot_match(boot, r, state->dma.serial, lba)) {
+        if (!boot_match(boot, r, board_disk_serial(state), lba)) {
             text("READ refused Boot identity mismatch\r\n");
             return;
         }
@@ -513,7 +441,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     text(" NS "); number(r->nsid, 10);
     text(" blocks "); number(r->blocks, 10);
     text(" bytes "); number(r->block_bytes, 10);
-    text("  CS "); number(view.cs, 16); text("\r\n");
+    cpu_driver(&event);
 }
 
 static void command(struct line *editor, const struct handoff *boot, const struct machine *state) {
@@ -638,9 +566,9 @@ static void submit(struct line *line, const struct handoff *boot, const struct m
 }
 
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state) {
-    terminal_init(&display, &state->screen, &monitor_font, 0xe0efff, 0x52f7cb, 0x000000);
-    text("\r\nMEGA-DOS MACHINE MONITOR 0.1  x86-64  ");
-    number(state->free_pages * 4, 10);
+    terminal_init(&display, board_screen(state), &monitor_font, 0xe0efff, 0x52f7cb, 0x000000);
+    text("\r\nMEGA-DOS MACHINE MONITOR 0.1  "); cpu_banner(); text("  ");
+    number(board_free_pages(state) * 4, 10);
     text(" KiB conventional\r\n4 KiB scratch  COM1  BREAK armed\r\n");
     prompt();
     for (;;) {

@@ -6,6 +6,6 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../hal/hal.h"
+#include "../hal/console.h"
 
 [[noreturn]] void monitor(const struct handoff *boot, const struct machine *state);

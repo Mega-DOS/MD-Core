@@ -27,7 +27,7 @@ An overlong line or an invalid byte invalidates the entire command.
 | `TEST FAULT` | Try a user write to monitor scratch and report the protection fault. |
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
 | `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |
-| `REGS` | Inspect the suspended program or sample the running monitor. |
+| `REGS` | Inspect a [read-only target snapshot](docs/program.md#how-the-target-participates) or sample the running monitor. |
 | `RUN name input [output [log]]` | Read a complete buffer, optionally producing [two independent results](docs/program.md#which-result-can-another-tool-use). Use `-` to omit any stream. |
 | `RUN name - - log` | Supply diagnostics alone. No stream defaults to the console. |
 | `RUN name - output log` | Give the program separate [output and diagnostic buffers](docs/program.md#keeping-diagnostics-separate). Both must be empty. |

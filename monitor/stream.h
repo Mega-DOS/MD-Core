@@ -6,7 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../hal/hal.h"
+#include "../hal/console.h"
 
 // A null backing store selects COM1. A short memory write latches failure
 // until the owner discards the result and starts a new stream.

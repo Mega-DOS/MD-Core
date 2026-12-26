@@ -71,8 +71,8 @@ participate through their including source. A new unit, a removed
 exception or overlapping classifications require an inventory update.
 
 The common set covers [Process](../../microkernel/docs/README.md#follow-a-process-result),
-bitmap text, key decoding, monitor buffers, hex input, byte streams and
-transfer framing. Each compiles with the
+bitmap text, key decoding, monitor buffers, hex input, byte streams,
+transfer framing, [command decisions and PE checks](../../monitor/docs/program.md#how-the-target-participates). Each compiles with the
 freestanding guest flags into a fresh temporary directory. Check the
 first little-endian COFF word for AMD64 (`8664`) or ARM64 (`AA64`).
 No object enters the guest build. The command prints the compiler,

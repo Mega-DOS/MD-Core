@@ -6,7 +6,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "../boot/stage0.h"
+#include "console.h"
 #include "../display/surface.h"
 
 // One record per denied device write. Save both halves of the VT-d
@@ -35,23 +35,7 @@ struct machine {
 };
 
 void serial_init(void);
-void serial_write(uint8_t byte);
-// During binary output, stop the sender on a latched line condition.
-bool serial_write_data(uint8_t byte);
-// Widen input to int so every byte (including 00 and FF) remains data.
-// Negative values are out-of-band line conditions from the UART.
-enum { SERIAL_BREAK = -1, SERIAL_ERROR = -2 };
-// A keyboard Enter and a serial CR have the same byte value but belong
-// to separate command lines. Keep the source attached through dispatch.
-enum source { COM1, KEYBOARD };
-struct input { enum source source; int byte; };
-struct input console_read(void);
-// While a transfer owns the console, ignore local typing. On a failed
-// transfer, wait for the Q35 adapter to replace the entire byte stream.
-int serial_read(void);
-int serial_after_reset(void);
 uint64_t serial_interrupts(void);
-[[noreturn]] void stop(const char *reason);
 void install_exceptions(void);
 void contain_devices(struct machine *state);
 void prove_dma(struct machine *state);
@@ -60,9 +44,6 @@ enum { VGA_BYTES = 16 * 1024 * 1024 };
 size_t video_span(const struct video_mode *mode, const struct machine *state);
 void protect_image(const struct handoff *boot, struct machine *state);
 void route_console(bool have_screen);
-// Armed Stage 0 monitor only. The trusted page and operator address are distinct.
-[[noreturn]] void raw_handoff(const struct machine *state, uintptr_t page, uintptr_t entry);
-
 // REGS samples the running monitor. There is no interrupted user process.
 struct registers {
     uintptr_t cr0, cr3, cr4, rsp;
