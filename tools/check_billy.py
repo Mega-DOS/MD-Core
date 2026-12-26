@@ -1,19 +1,21 @@
 """tools/check_billy.py  |  Check hand-entered bytes on disposable Q35.
 
 Use the live STATUS address. COM1 carries commands, while QMP independently
-observes physical memory and mappings. See ../monitor/docs/README.md.
+observes physical memory and mappings. See ../monitor/docs/billy.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 import re
 import select
+import time
 
 from artifacts import upload
-from check_buffers import examination, ram
+from check_buffers import examination, inventory, ram
 from check_driver_dma import check_driver_dma
 from check_guest import banner, check_status, inspect, require
 from check_screen import compare
+from check_storage import statistics
 from keyboard import type_keys
 from check_streams import check_bytes, command
 
@@ -151,7 +153,10 @@ def check_patch(port, directory):
 
 def raw_fixture(port):
     banner(port)
-    status = port.line(b"status").decode()
+    return raw_layout(port.line(b"status").decode())
+
+
+def raw_layout(status):
     lo, hi = (int(v, 16) for v in re.search(r"scratch ([0-9A-F]+)-([0-9A-F]+)", status).groups())
     image = int(re.search(r"image ([0-9A-F]+)  map entries", status)[1], 16)
     pages = int(re.search(r"image (\d+)  retained", status)[1])
@@ -159,19 +164,31 @@ def raw_fixture(port):
     return image, pages, lo
 
 
-def surrender(port, fixture, entry, code, marker, video_bytes=None):
+def surrender(port, fixture, entry, code, marker, video_bytes=None, *, send_go=None):
     image, pages, lo = fixture
     rights = inspect(port, image, pages, lo, video_bytes)
     require(not port.buffer and ram(port, entry, len(code)) == code, "Wrong entry bytes")
-    require(port.operator(f"go {entry:x}") is None, "Host waited for a prompt")
+    require(not select.select([port.reader], [], [], 0)[0], "Pending COM1 data before GO")
+    send = send_go or port.operator
+    require(send(f"go {entry:x}") is None, "Host waited for a prompt")
     # Never search for a substring or count a prompt, reset or hang as a pass.
     actual = port.take(len(marker))
     require(actual == marker, f"Wrong COM1 output {actual!r}")
-    regs = port.hmp("info registers")
+    # COM1 can arrive just before HLT retires. Give the guest a bounded
+    # chance to finish without asking the monitor to do anything else.
+    deadline = time.monotonic() + 3
+    while True:
+        regs = port.hmp("info registers")
+        if "HLT=1" in regs or time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
     rip = int(re.search(r"RIP=([0-9a-f]+)", regs)[1], 16)
     flags = int(re.search(r"RFL=([0-9a-f]+)", regs)[1], 16)
     rsp = int(re.search(r"RSP=([0-9a-f]+)", regs)[1], 16)
-    require("HLT=1" in regs and rip == entry + len(code) and not (flags & 0x600 or rsp % 4096),
+    # These particular programs leave the actual jump register unchanged.
+    rcx = int(re.search(r"RCX=([0-9a-f]+)", regs)[1], 16)
+    require("HLT=1" in regs and rcx == entry and rip == entry + len(code)
+            and not (flags & 0x600 or rsp % 4096),
             f"Unexpected stop after GO: {regs[:850]}")
     require(port.hmp("i /b 0x3f9").strip().endswith("= 0x00")
             and port.hmp("i /b 0x3fb").strip().endswith("= 0x03"), "COM1 not ready")
@@ -218,6 +235,56 @@ def check_bad_go(port, line, reason="entry"):
     print(f"STOP   {line!r} reset the guest ({reason})")
 
 
+def demonstrate(port, directory, *, patch):
+    """Start at the native banner. Only typed monitor commands reach COM1."""
+    host = bytearray()
+    replies = bytearray(banner(port).encode())
+    reads = statistics(port)
+
+    def submit(line, expected="OK"):
+        require(len(line) <= 79 and line == line.lower(), f"Invalid demo line {line!r}")
+        # Save the actual wire bytes in each direction. A final CR alone
+        # leaves no LF queued for the new owner of the port.
+        last = line.startswith("go ")
+        data = line.encode("ascii") + (b"\r" if last else b"\r\n")
+        host.extend(data)
+        port.write(data)
+        if last:
+            return
+        reply = port.until(b"*")
+        replies.extend(reply)
+        if expected is not None:
+            require(reply == (expected + "\r\n*").encode(), f"{line} returned {reply!r}")
+        return reply.decode()
+
+    fixture = raw_layout(submit("status", None))
+    origin = fixture[2] + (0x80 if patch else 0)
+    original = bytes.fromhex("66 ba f8 03 b0 42 ee b0 49 ee b0 4c ee ee b0 59 ee f4")
+    line = "put test " + (original.hex() if patch else original.hex(" "))
+    submit("create test 32")
+    submit(line[:-1] + "g", "Expected hex byte pairs")
+    require(submit("buffers", None) == inventory(2097152 - 4096, ("TEST", 0, 32, "EMPTY")),
+            "Malformed final byte consumed the reservation")
+    submit(line)
+    submit("exam test 0", examination(0, original))
+    submit(f"place test {origin:x}" if patch else "place test", placed(origin, len(original)))
+    submit(f"exam {origin:x}", examination(origin, original.ljust(64, b"\0")))
+    code = original
+    if patch:
+        target = origin + 5
+        submit(f"poke {target:x} 53", f"Physical {target:X}  53")
+        code = original[:5] + b"\x53" + original[6:]
+        submit(f"exam {origin:x}", examination(origin, code.ljust(64, b"\0")))
+        submit("exam test 0", examination(0, original))
+
+    actual = surrender(port, fixture, origin, code, b"SILLY" if patch else b"BILLY", send_go=submit)
+    require(statistics(port) == reads, "Demo read the disk")
+    name = "billy-patched" if patch else "billy-auto"
+    for suffix, data in (("host.txt", host), ("guest.txt", replies), ("payload.bin", actual)):
+        (directory / f"{name}.{suffix}").write_bytes(data)
+    print(f"{name}  {len(line)} columns, no disk I/O, separate host, guest and payload captures")
+
+
 def check_billy(base, vga, guest, directory):
     with guest(*base, extra=vga) as port:
         check_placement(port)
@@ -232,3 +299,6 @@ def check_billy(base, vga, guest, directory):
     for line in ("go {end:x}", "go 10000000000000000", "go", "go {lo:x} extra words", "go 1g"):
         with guest(*base) as port:
             check_bad_go(port, line)
+    for patch in (False, True):
+        with guest(*base) as port:
+            demonstrate(port, directory, patch=patch)

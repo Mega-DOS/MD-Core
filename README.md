@@ -38,6 +38,7 @@ an explicit QEMU data directory.
 make build    # Cross-build .build/monitor.efi
 make test     # Run host checks and the disposable guest suite
 make programs # Cross-build count, copy and the stream test programs
+make billy    # Exercise hand entry, editing and privileged transfer on Q35
 make native   # Exercise programs, streams, driver recovery and native reads
 make dma      # Trace NVMe DMA and check four startup refusals
 make run      # Operate COM1 interactively
@@ -52,6 +53,10 @@ for a real serial line BREAK or `:quit` to exit. These two commands belong
 to the host. The host terminal edits serial input. Each launch uses a fresh
 variables copy and disposable GPT disk. The tests need no network, host drive
 or window. Never boot this temporary image on physical hardware.
+
+Try [Billy Gets the Computer](monitor/docs/billy.md) for a complete
+18-byte program you can type at the prompt. The final `go` hands that
+disposable guest to your program. Start a fresh guest for each run.
 
 Run `TEST NVME`, `TEST DRIVERFAULT` and `READ 1` to [read the GPT header](driver/docs/README.md#read-a-block)
 after recovering from a deliberate driver failure. Block numbers are decimal.

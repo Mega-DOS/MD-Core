@@ -210,6 +210,8 @@ typing `ex` over COM1, submits the patch from the keyboard, then finishes
 `am 36e020` over COM1. Both consoles show the new byte. Compare
 `.build/patch-keyboard.png` and `.build/patch-serial.png`.
 
+For a complete program with a visible result, try [Billy Gets the Computer](docs/billy.md).
+
 ## Give up the machine
 
 **Use only the disposable developer guest.** From MD-Core run `make run`.
