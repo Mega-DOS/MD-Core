@@ -91,7 +91,9 @@ static void retire_nvme(uint32_t fn, struct machine *state) {
     state->nvme_bar = base;
     state->pci_before = config(fn, COMMAND);
     if (!(state->pci_before & MEMORY) || base < RAM_BYTES || (base & (PAGE - 1))
-        || base >= (1ULL << 46)) stop("NVMe BAR");
+        || base >= (1ULL << 46)
+        // Two register pages and two MSI-X pages on this QEMU model.
+        || !outside_ecam(state->ecam, base, 4 * PAGE)) stop("NVMe BAR");
     state->nvme_cc = *(volatile uint32_t *)(base + CC);
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
     state->pci_after = stop_nvme(base);

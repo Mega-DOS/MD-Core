@@ -16,7 +16,8 @@
 #include "../../hal/hal.h"
 
 static void modes(void) {
-    struct machine board = {.video_bar = 0x80000000, .nvme_bar = 0x800000000};
+    struct machine board = {.ecam = {0xe0000000, 0x10000000},
+                            .video_bar = 0x80000000, .nvme_bar = 0x800000000};
     // Three rows of 14 visible pixels. The first two include two extra
     // pixels each. The final visible pixel ends at byte 184, exclusively.
     const struct video_mode good = {
@@ -24,6 +25,9 @@ static void modes(void) {
     };
     struct video_mode v = good;
     assert(video_span(&v, &board) == 184);
+    board.ecam = (struct span){board.video_bar, 0x10000000};
+    assert(!video_span(&v, &board));
+    board.ecam.base = 0xe0000000;
     v.height = 1;
     v.bytes = v.width * sizeof(uint32_t);
     assert(video_span(&v, &board) == v.bytes);

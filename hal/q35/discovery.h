@@ -11,3 +11,10 @@
 // Return a STOP reason or publish the checked ledger and numeric ECAM span.
 const char *q35_memory(const struct handoff *boot, uint64_t record, uint64_t installed,
                        uint64_t pciexbar, uintptr_t bias, struct machine *state);
+
+// A checked configuration window is never a usable device BAR. Test
+// the whole BAR before the first register access or framebuffer map.
+static inline bool outside_ecam(struct span ecam, uint64_t base, uint64_t bytes) {
+    if (!ecam.bytes || !bytes || bytes > UINT64_MAX - base) return false;
+    return base < ecam.base ? bytes <= ecam.base - base : base - ecam.base >= ecam.bytes;
+}

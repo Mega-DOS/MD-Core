@@ -67,6 +67,10 @@ int main(void) {
     fixture();
     assert(!discover(RAM_BYTES, window | 1));
     assert(machine.ecam.base == window && machine.ecam.bytes == 0x10000000);
+    assert(!outside_ecam(machine.ecam, window - PAGE, 4 * PAGE));
+    assert(!outside_ecam(machine.ecam, window, 4 * PAGE));
+    assert(outside_ecam(machine.ecam, window - 4 * PAGE, 4 * PAGE));
+    assert(outside_ecam(machine.ecam, window + 0x10000000, 4 * PAGE));
     assert(machine.memory.total == 32768 && machine.memory.image == 16);
     assert(discover(RAM_BYTES, window));
     assert(discover(RAM_BYTES, window | 3));
@@ -127,5 +131,18 @@ int main(void) {
     put(CONFIG + 4, UINT32_MAX, 4);
     assert(discover(RAM_BYTES, window | 1));
     assert(!machine.ecam.base && !machine.memory.total);
+    fixture();
+    ram[DIRECTORY + 8] = 0;
+    seal(DIRECTORY, 44, 9);
+    assert(discover(RAM_BYTES, window | 1));
+    fixture();
+    ram[ROOT + 15] = 3;
+    seal(ROOT, 20, 8);
+    seal(ROOT, 36, 32);
+    assert(discover(RAM_BYTES, window | 1));
+    fixture();
+    ram[ROOT + 35] = 1;
+    seal(ROOT, 36, 32);
+    assert(discover(RAM_BYTES, window | 1));
     puts("Q35 discovery passed");
 }

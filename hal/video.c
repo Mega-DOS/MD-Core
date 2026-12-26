@@ -5,7 +5,7 @@
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
-#include "hal.h"
+#include "q35/discovery.h"
 
 size_t video_span(const struct video_mode *v, const struct machine *state) {
     // Stay in the low PCI aperture of this Q35, clear of RAM, PCI
@@ -13,6 +13,7 @@ size_t video_span(const struct video_mode *v, const struct machine *state) {
     // aligned BAR base also bounds the page rounding in protect_image.
     uint64_t base = state->video_bar;
     if (base < 0x80000000 || base >= 0xb0000000 || base % VGA_BYTES
+        || !outside_ecam(state->ecam, base, VGA_BYTES)
         || v->base != base || !v->bytes || v->bytes > VGA_BYTES
         || (state->nvme_bar >= base && state->nvme_bar < base + VGA_BYTES)) return 0;
 
