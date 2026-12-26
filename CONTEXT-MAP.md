@@ -7,6 +7,60 @@ PC has already changed hands. To see where that happens, start at the
 bottom of [boot/loader.c](boot/loader.c) in `efi_main`. To see who prints
 the star, start at the bottom of [monitor/monitor.c](monitor/monitor.c).
 
+## Where code belongs
+
+Choose the lowest layer that needs to understand the behavior. The
+[six layers](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/13-kernel-and-ports.md#where-behavior-belongs)
+describe responsibilities. Several can share a privilege level, and
+one component can serve several layers.
+
+| Layer | Fundamental ingredients | Where to start in MD-Core |
+| --- | --- | --- |
+| Hardware | Storage, computation, interrupts, physical time | Stage 0 uses the emulated [Q35 machine](tools/q35.py), its clock and NVMe controller. |
+| HAL | Machine state, translations, hardware protection | The [HAL](hal/docs/README.md) maps memory, programs the timer, routes interrupts and confines DMA. |
+| Microkernel | Execution, isolation, authority, communication, synchronization | The [microkernel](microkernel/docs/README.md) owns startup, Process lifetime, preemption and grants. The [armed monitor](monitor/README.md) is its privileged developer interface. |
+| Executive | Objects, streams, interfaces, services, namespaces | User-space services are planned. Stage 0 already uses a [stream library](monitor/stream.c) and a ring 3 [NVMe driver](driver/docs/README.md). |
+| Filesystem | Persistent objects, datasets, revisions, transactions | Planned. The filesystem will give selected [Executive objects](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/10-executive-and-dos.md#what-is-an-object) persistent identity and revisions. Today's [block reader](driver/docs/README.md#read-a-block) reads sectors. |
+| Applications | Documents, projects, environments, user experiences | [Copy and count](programs/docs/README.md) are ordinary programs today. Editors and project tools will build on the services above. |
+
+**Across layers.** The [host tools](tools/docs/README.md) build and test
+the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
+its evidence to the kernel. For the screen the HAL maps the framebuffer,
+the [shared renderer](display/docs/README.md) draws into a supplied
+surface and the [monitor](monitor/monitor.c) chooses the font and prompt.
+A future console service can reuse the renderer. Likewise, the Executive
+defines what an open stream means. The monitor can use a freestanding
+byte library before services start because the library uses its caller's
+authority.
+
+**Follow two commands on Q35.**
+
+- [`run copy source dest log`](programs/docs/README.md) starts with
+  [image validation](monitor/docs/program.md) and buffer reservations.
+  [Process](microkernel/docs/README.md#follow-a-process-result) owns the
+  running copy, its stream grants and its lifetime. The [HAL](hal/docs/user.md)
+  installs protected mappings and enters ring 3. The monitor uses the
+  result to decide which buffers are complete.
+- [`read 1`](driver/docs/README.md#read-a-block) launches the isolated
+  driver. The HAL confines its [controller access and DMA](hal/docs/driver-dma.md).
+  After the driver reads the GPT blocks and requested sector, Process
+  waits for device retirement before releasing a successful result.
+  The monitor [matches the boot disk](monitor/disk.c) before showing
+  the 512 bytes, starting with `4546492050415254` (`EFI PART`).
+
+**Placement rules for future work.** The [microkernel boundary](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/07-microkernel-and-hal.md#k1--what-stays-in-the-kernel)
+protects a grant because it binds rights to a recipient, scope and
+lifetime. A notification can coalesce arrivals when the source retains
+the actual queue or count. A deadline can belong to a single wait.
+The HAL reads counters and arms the timer. The kernel enforces deadlines
+and wakes the thread once. A service above it can offer [scheduled
+notifications](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/13-kernel-and-ports.md#waiting-and-time).
+These rules leave the private data structures open.
+
+When adding a component, identify its owner here, link directly to its
+code or walkthrough and add a reading route below. Keep definitions in
+the [owning glossary](GLOSSARY-MAP.md).
+
 ## Reading order
 
 There are two computers in this story. Your **host** builds the disk and

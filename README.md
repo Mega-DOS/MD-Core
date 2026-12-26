@@ -7,15 +7,7 @@ Stage 0 boots an interactive monitor on the disposable Q35 reference machine. Op
 [Follow the code in execution order](CONTEXT-MAP.md), from the host compiler to a command on COM1.
 The [glossary map](GLOSSARY-MAP.md) lists the terms each component owns.
 
-| Component | Responsibility |
-| --- | --- |
-| [tools/](tools/docs/README.md) | Cross-build the EFI application, create the virtual disk and operate QEMU on the host. |
-| [boot/](boot/README.md) | Read the temporary image's boot source, finish UEFI I/O and enter the native kernel. |
-| [hal/](hal/README.md) | Take control of the hardware and expose the platform operations the microkernel needs. |
-| [microkernel/](microkernel/README.md) | Enforce isolation, manage execution and control grants. |
-| [display/](display/docs/README.md) | Draw a caller's bitmap font directly into a checked pixel surface. |
-| [driver/](driver/docs/README.md) | Run NVMe admin commands in ring 3 with a private device binding. |
-| [monitor/](monitor/README.md) | Give the developer a privileged interface to the machine before DOS exists. See the [serial protocol](monitor/serial-protocol.md). |
+Use the [six-layer ownership map](CONTEXT-MAP.md#where-code-belongs) to find where a change belongs.
 
 ## Run the monitor
 
