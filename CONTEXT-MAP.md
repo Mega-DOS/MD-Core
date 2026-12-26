@@ -33,21 +33,6 @@ defines what an open stream means. The monitor can use a freestanding
 byte library before services start because the library uses its caller's
 authority.
 
-**Follow two commands on Q35.**
-
-- [`run copy source dest log`](programs/docs/README.md) starts with
-  [image validation](monitor/docs/program.md) and buffer reservations.
-  [Process](microkernel/docs/README.md#follow-a-process-result) owns the
-  running copy, its stream grants and its lifetime. The [HAL](hal/docs/user.md)
-  installs protected mappings and enters ring 3. The monitor uses the
-  result to decide which buffers are complete.
-- [`read 1`](driver/docs/README.md#read-a-block) launches the isolated
-  driver. The HAL confines its [controller access and DMA](hal/docs/driver-dma.md).
-  After the driver reads the GPT blocks and requested sector, Process
-  waits for device retirement before releasing a successful result.
-  The monitor [matches the boot disk](monitor/disk.c) before showing
-  the 512 bytes, starting with `4546492050415254` (`EFI PART`).
-
 **Placement rules for future work.** The [microkernel boundary](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/07-microkernel-and-hal.md#k1--what-stays-in-the-kernel)
 protects a grant because it binds rights to a recipient, scope and
 lifetime. A notification can coalesce arrivals when the source retains
@@ -62,6 +47,21 @@ These rules leave the private data structures open.
 When adding a component, identify its owner here, link directly to its
 code or walkthrough and add a reading route below. Keep definitions in
 the [owning glossary](GLOSSARY-MAP.md).
+
+## Follow two commands on Q35
+
+- [`run copy source dest log`](programs/docs/README.md) starts with
+  [image validation](monitor/docs/program.md) and buffer reservations.
+  [Process](microkernel/docs/README.md#follow-a-process-result) owns the
+  running copy, its stream grants and its lifetime. The [HAL](hal/docs/user.md)
+  installs protected mappings and enters ring 3. The monitor uses the
+  result to decide which buffers are complete.
+- [`read 1`](driver/docs/README.md#read-a-block) launches the isolated
+  driver. The HAL confines its [controller access and DMA](hal/docs/driver-dma.md).
+  After the driver reads the GPT blocks and requested sector, Process
+  waits for device retirement before releasing a successful result.
+  The monitor [matches the boot disk](monitor/disk.c) before showing
+  the 512 bytes, starting with `4546492050415254` (`EFI PART`).
 
 ## Reading order
 

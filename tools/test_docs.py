@@ -30,8 +30,10 @@ def files_under(root):
             yield Path(directory) / name
 
 
-def local_links(page, text):
-    for link in re.findall(r"\]\(([^)\s]+)\)", text):
+def local_links(page, text, *, ownership=False):
+    # Preserve the ordinary check for image targets as well.
+    pattern = r"(?<!!)\[[^\]\n]*\]\(([^)\s]+)\)" if ownership else r"\]\(([^)\s]+)\)"
+    for link in re.findall(pattern, text):
         url = urlsplit(link)
         if not url.scheme and not url.netloc:
             target = (page.parent / unquote(url.path)).resolve() if url.path else page
@@ -48,7 +50,8 @@ def check_ownership(root):
     lines = []
     inside = False
     fence = None
-    for line in page.read_text().splitlines():
+    text = re.sub(r"<!--.*?-->", "", page.read_text(), flags=re.S)
+    for line in text.splitlines():
         if fence:
             if line.strip() == fence:
                 fence = None
@@ -59,8 +62,9 @@ def check_ownership(root):
         if line.startswith(("# ", "## ")):
             inside = line.rstrip() == heading
         elif inside:
-            lines.append(line)
-    owners = {target.relative_to(root).parts[0] for target, _ in local_links(page, "\n".join(lines))
+            # A literal example inside a code span is not a clickable link.
+            lines.append(re.sub(r"(`+).*?\1", "", line))
+    owners = {target.relative_to(root).parts[0] for target, _ in local_links(page, "\n".join(lines), ownership=True)
               if target.is_relative_to(root) and target.is_file()}
     missing = sorted(components - owners)
     if missing:
@@ -103,6 +107,10 @@ class OwnershipExamples(unittest.TestCase):
                             f"## Reading order\n{link}\n")
             with self.assertRaisesRegex(AssertionError, "sound.*Where code belongs"):
                 check_ownership(root)
+            for example in (f"`{link}`", f"<!--\n{link}\n-->", f"## Follow two commands on Q35\n{link}"):
+                page.write_text(f"## Where code belongs\n{example}\n")
+                with self.assertRaisesRegex(AssertionError, "sound.*Where code belongs"):
+                    check_ownership(root)
             page.write_text(f"## Where code belongs\n{link}\n### Shared\n{link}\n")
             check_ownership(root)
             page.write_text(f"## Where code belongs\n{link}\n[Old route](sound/missing.c)\n")
