@@ -112,9 +112,14 @@ the five-byte result makes that offset invalid.
 | State | What it means |
 | --- | --- |
 | `EMPTY` | Capacity is reserved. A producer can start. |
-| `IN USE` | A writer owns the reservation. A second writer and `DROP` are refused. |
+| `IN USE` | A program has pinned an image or input, or a writer owns the reservation. Replacement, export and `DROP` are refused. |
 | `COMPLETE` | The writer succeeded and met its byte commitment. A zero-byte result is possible. |
 | `INCOMPLETE` | The writer failed, stopped early or ran out of space. The prefix remains inspectable. |
+
+On [a program launch](program.md#choosing-streams), `reserve_streams`
+pins a complete source before starting either writer. Failed admission
+unwinds the pins. After Process releases access, `release_program`
+restores the input and image and judges each destination independently.
 
 The interactive `PUT` finishes during one command. The [host tests](../tests/test_buffers.c)
 exercise the intermediate and failed states, including a writer that

@@ -129,8 +129,8 @@ bool process_snapshot(const struct machine *s, struct process_result *out) {
 bool process_abort(void) { abort(); }
 struct process_result process_continue(const struct machine *s) { (void)s; abort(); }
 struct process_result process_run(const struct machine *s, const uint8_t *code,
-                                  size_t length, unsigned entry, struct program_outputs outputs) {
-    (void)s; (void)code; (void)length; (void)entry; (void)outputs; abort();
+                                  size_t length, unsigned entry, struct program_streams streams) {
+    (void)s; (void)code; (void)length; (void)entry; (void)streams; abort();
 }
 struct process_result process_test(const struct machine *s, enum fixture test, uintptr_t scratch) {
     (void)s; (void)test; (void)scratch; abort();

@@ -37,7 +37,8 @@ an explicit QEMU data directory.
 ```sh
 make build    # Cross-build .build/monitor.efi
 make test     # Run host checks and the disposable guest suite
-make native   # Exercise user execution, driver recovery and native reads
+make programs # Cross-build count, copy and the stream test programs
+make native   # Exercise programs, streams, driver recovery and native reads
 make dma      # Trace NVMe DMA and check four startup refusals
 make run      # Operate COM1 interactively
 make display  # Add VGA and refresh .build/live.png at each prompt
@@ -75,6 +76,10 @@ connected to COM1. Close the window or type `:quit` in the terminal to exit.
 [Launch a program in ring 3](monitor/README.md#run-an-uploaded-program)
 with `RUN`, send `:break`, inspect `REGS`, resume with `CONT` and end with
 `ABORT`. Use the [example generator](tools/program.py) to create the images.
+
+[Run the standalone copy tool](programs/docs/README.md) with
+`run copy source dest log`. Build it with `make programs`, upload
+`.build/copy.exe` and pass the result straight to another program in RAM.
 
 Try [named RAM buffers](monitor/README.md#try-a-named-buffer) on either input.
 `CREATE SOURCE 64K` reserves 64 KiB. `PUT SOURCE 42494C4C59` gives it

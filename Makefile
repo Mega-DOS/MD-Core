@@ -7,10 +7,13 @@
 
 CLANG ?= clang
 
-.PHONY: build run display keyboard recovery artifacts dma native test test-display test-keys test-buffers test-transfer
+.PHONY: build programs run display keyboard recovery artifacts dma native test test-display test-keys test-buffers test-transfer
 
 build:
 	python3 -B tools/build.py
+
+programs:
+	python3 -B tools/build_programs.py
 
 run: build
 	python3 -Bu tools/q35.py $(Q35_ARGS)
@@ -27,7 +30,7 @@ recovery: build
 artifacts: build
 	python3 -Bu tools/q35.py --artifacts $(Q35_ARGS)
 
-native: build
+native: build programs
 	python3 -Bu tools/q35.py --native $(Q35_ARGS)
 
 dma: build
@@ -58,7 +61,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test: build test-display test-keys test-buffers test-transfer
+test: build programs test-display test-keys test-buffers test-transfer
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif

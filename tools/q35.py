@@ -444,6 +444,9 @@ def check_native(base, vga):
     from check_program_image import (check_program_image, check_exit, check_control,
                                      check_unsafe, check_output, check_diagnostics)
     from check_storage import check_driver, check_read, check_mismatch
+    from check_streams import check_streams
+    with guest(*base, extra=vga) as port:
+        check_streams(port, BUILD)
     with guest(*base, extra=("-cpu", "Nehalem,-nx")) as port:
         check_no_nx(port)
     with guest(*base, extra=vga) as port:

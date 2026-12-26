@@ -19,7 +19,7 @@ at 1 GiB. The following pages belong to the test. All are 4 KiB.
 | Virtual address | User access | Purpose |
 | --- | --- | --- |
 | `40001000` | Read and execute | Copy of the program, with its kernel alias write-protected |
-| `40003000` | Read | 48-byte [MDLP record](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#a5--program-launch), no arguments or inherited handles |
+| `40003000` | Read | [MDLP record](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#launch-record), 48 to 96 bytes with only explicitly granted streams |
 | `40004000` | None | Unmapped guard |
 | `40005000` | Read and write | Stack growing down from `40006000` |
 
@@ -33,13 +33,13 @@ calls and floating-point use. This is an integer-only prototype.
 
 In [switch.S](../switch.S), `user_enter` parks the kernel caller's stack.
 It restores integer registers from a supervisor-only frame. On first
-entry RCX points to MDLP, RDX holds 48 and the other general registers
-start clear. `iretq` consumes RIP, CS, flags, RSP and SS, enabling interrupts
-as the processor changes privilege. The user stack holds no kernel return
+entry RCX points to MDLP, RDX holds its byte length and the other
+general registers start clear. `iretq` consumes RIP, CS, flags, RSP and SS,
+enabling interrupts as the processor changes privilege. The user stack holds no kernel return
 address. See the [Intel system programming manual, volume 3](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
 Ring 3 can call two interrupt gates. `int 80h` exits, while
-[`int 81h`](../../monitor/docs/program.md#writing-a-byte) requests a stream operation.
+[`int 81h`](../../monitor/docs/program.md#counted-raw-transfers) requests a stream operation.
 For both, the processor changes stacks and saves the five words.
 The stub adds the error and vector words and saves 15 registers. This
 gives 22 eight-byte words, or 176 bytes on the entry stack. The common

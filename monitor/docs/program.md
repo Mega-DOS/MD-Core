@@ -2,8 +2,8 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-`RUN NAME` reads one completed named monitor buffer and validates the entire
-buffer before execution. [The microkernel](../../microkernel/process.c) owns the
+`RUN name [input [output [log]]]` reads a complete program image from
+a named monitor buffer and validates the entire image before execution. [The microkernel](../../microkernel/process.c) owns the
 private pages and saved state. [The HAL](../../hal/docs/user.md) controls entry.
 
 ## Accepted image
@@ -21,10 +21,9 @@ The validator stages the complete logical `.text` bytes in its own 4096 byte
 page. Process copies only a validated image into its private code page, which
 the HAL maps RX at `0x40001000`. The returned entry is an offset within that
 page. The launch stub supplies `RCX = MDLP` and
-the record length in RDX (48 bytes without grants, 64 with output, 80 with
-both output and diagnostics). The initial stack top is `0x40006000`.
-The image base page is
-reserved for the image layout and the stack occupies the next usable page
+the record length in RDX (48 bytes plus 16 per supplied stream, up to 96).
+The initial stack top is `0x40006000`. The image base page is reserved
+for the image layout and the stack occupies the next usable page
 after its lower guard. The validator does not perform relocations, map pages,
 create a process or interpret imports, resources, TLS, exception metadata,
 additional sections or general Windows PE behavior. Those requirements are
@@ -38,6 +37,57 @@ execution. A later load may reuse that staging page. The monitor must keep a sou
 buffer in use for the duration of copying if concurrent buffer mutation is
 later introduced. Stage 0 is
 single-threaded, so the current monitor command loop supplies that exclusion.
+
+## Choosing streams
+
+`run copy source dest log` pins the image and the complete source, then
+starts two writers in distinct empty reservations. All four names must
+refer to different buffers. A refusal leaves their original states intact.
+Omit trailing roles or use `-` in any slot. For example, `run count source`
+has input alone and `run producer - - log` has diagnostics alone. A missing
+role has no grant or implicit fallback. A complete zero-byte input has a
+grant and immediately returns EOF on a positive read.
+
+The read-only [A5 record](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#launch-record)
+has a 48-byte header. At offset 32, read the grant count. Starting at 48,
+read that many entries of four little-endian 32-bit fields each. Each role
+appears at most once. Look up the local handle by role on every launch.
+
+| Role | Current handle | Rights | Interface flags |
+| --- | --- | --- | --- |
+| 1 · input | 10 | 1 · read | `0x00010100` |
+| 2 · output | 11 | 2 · write | `0x00080100` |
+| 3 · diagnostics | 12 | 2 · write | `0x00080100` |
+
+These grants permit no delegation. The kernel keeps the backing buffer
+identities private. The same number in another Process has meaning only
+under that Process's own grants. [The C examples](../../programs/docs/README.md)
+check lengths, roles and rights before using a handle.
+
+## Counted raw transfers
+
+The x86-64 Stage 0 binding uses `int 81h`. It passes only registers.
+
+| Register | On entry | On return |
+| --- | --- | --- |
+| RAX | 2 to write, 3 to read | 0 success, 1 invalid request or access, 2 full, 3 EOF |
+| RCX | Process-local handle | Preserved |
+| R8 | Requested byte count from 0 through 8 | Exact number transferred |
+| RDX | Write data or zero for a read | Preserved for writes, returned data for reads |
+
+Use the least significant byte first. Unused bytes on read return zero.
+Other general registers and saved flags are preserved. Zero-length requests
+check the handle and direction but consume nothing, even at EOF. Each launch
+starts at source byte zero. A read stops at the produced length. The final
+bytes return success, then positive reads repeatedly return EOF with count
+zero. There is no text conversion or special end byte.
+
+A write that runs out of space returns status 2 with the accepted count,
+possibly zero. The prefix stays inspectable. An invalid count on a granted
+writer or a short write records a loss for that writer. A missing counted
+handle or wrong direction returns status 1 with zero progress. BREAK takes
+effect after the call's result and position are saved. `cont` starts at
+the next instruction, so the tool must use the returned count exactly once.
 
 ## Writing a byte
 
@@ -58,19 +108,15 @@ The dash leaves input absent. The program writes exactly `Hello, Mega-DOS!`
 A second run needs another empty destination. Bare `RUN HELLO` exits 1
 because it received no output grant.
 
-The read-only [A5 record](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/04-execution-abi.md#launch-record)
-starts with 48 bytes. The grant count at offset 32 is one for this launch.
-Read four little-endian 32-bit fields at offset 48. Role 2 identifies output,
-the next field is the local handle, rights 2 allow writing, and flags
-`0x00080100` select the writable view without delegation. Use the supplied
-handle, even though today's slot always assigns 11. Only the kernel knows
-which reservation backs it.
+HELLO scans the launch record for role 2 and reads its local handle.
+Without it the program exits 1, even if it received a diagnostic grant.
 
 For this Stage 0 byte call, put 1 in RAX, the handle in RCX and the byte
 (0 through 255) in RDX. Zero the upper bits. Execute `int 81h`. The CPU
 saves the following instruction address. Process returns 0 in RAX for a
 successful append or 1 for failure. The other general registers and saved
-flags are preserved. No program address is passed. See the
+flags are preserved. No program address is passed. The original byte call
+treats an unknown handle as an output failure when output was granted. See the
 [HELLO generator](../../tools/program.py) for the instructions.
 
 Exit with `int 80h` and status in RAX. The trap binding is local to Stage 0.
@@ -107,25 +153,11 @@ a completed BIN. Each export ends at that buffer's own produced length.
 
 ### How MIX chooses a stream
 
-With two writers the count at offset 32 is 2. The second grant begins
-at byte 64, immediately after the first. Both grant write access alone.
-
-| Purpose | Role | Offset of handle in MDLP | Current local handle |
-| --- | --- | --- | --- |
-| Output | 2 | 52 | 11 |
-| Diagnostics | 3 | 68 | 12 |
-
-The [MIX example](../../tools/program.py) expects this exact pair. It
-checks RDX before reading the second entry, then saves the two handles in
-ESI and EDI. For each byte it copies one handle into ECX. That zeroes
-the upper half of RCX on x86-64, so the same `int 81h` write call works
-for either destination. The program never needs a buffer name.
-
-A missing stream has no grant. MIX exits 1 if the record is too short.
-A call with an absent or unknown handle returns 1 and writes nothing.
-A full buffer also returns 1, keeps its existing bytes and refuses further
-writes. The other writer can still accept bytes. For example, a tool
-that runs out of output space can still explain the error in LOG.
+With just the two writers, the count at offset 32 is 2. Their entries
+start at 48 and 64. An input shifts both by 16 bytes. The [MIX example](../../tools/program.py)
+searches for roles 2 and 3 and saves their handles in ESI and EDI before
+writing any bytes. For each call, copying one handle into ECX clears the
+upper half of RCX. MIX exits 1 if either writer is missing or a write fails.
 
 ### Inspect a failed run
 
@@ -141,12 +173,27 @@ EXAM SHORT 0
 
 Only the initial `R` fits. MIX remembers the first error and exits 1.
 The host saves that single byte in `.build/short.incomplete`. NEXT still
-contains all three binary bytes. Both results remain `INCOMPLETE` because
-the run had a failed write. Even an exit status of zero cannot undo it.
+contains all three binary bytes. It stays incomplete because MIX exited 1.
 
-A fault, nonzero exit or ABORT also leaves both prefixes available to
-`EXAM` and `DUMP`. BREAK keeps the image and both writers in use until
-the program finishes or the operator aborts it.
+### Which result can another tool use?
+
+Apply [the stream rules](https://github.com/Mega-DOS/MD-Design/blob/main/docs/specs/12-streams-and-pipes.md#independent-results)
+to each supplied destination separately. A complete result can be empty.
+
+| Observation | Output | Log |
+| --- | --- | --- |
+| Exit 0, both fit | Complete | Complete |
+| Exit 0, only log overflows | Complete | Incomplete |
+| Exit 0, only output overflows | Incomplete | Complete |
+| Orderly nonzero exit | Incomplete | Complete if every log write succeeded |
+| Both overflow, fault or `abort` | Incomplete | Incomplete |
+
+The monitor prints `Output incomplete` or `Diagnostics incomplete` for each
+loss before the exit or fault report. A missing destination has no result.
+Use `exam` and `:dump` on an incomplete prefix. Only complete buffers can
+be saved, run or used as input. BREAK keeps the image, source and writers
+in use. `cont` preserves positions and losses. `abort` retires access before
+restoring the image and source and releasing both incomplete results.
 
 ## Operator examples
 

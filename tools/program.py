@@ -13,12 +13,24 @@ SPIN = bytes.fromhex("48ffc0ebfb")  # inc rax; loop, leaving RSP untouched
 EXIT = bytes.fromhex("b82a000000cd80")  # exit status 42 through the Stage 0 trap
 
 
-# Read the first grant's handle from MDLP+48+4. For each byte, load
-# EAX=1 (write), EDX=byte and call INT 81h. A nonzero status branches
-# straight to INT 80h so the program reports the failure to the Monitor.
+def find_writer(role, load):
+    """Find one role and load its handle, or exit 1 before writing."""
+    # EAX is the failure status. R8D counts remaining entries and R9
+    # points at the current one. Leave RCX intact for a second lookup.
+    # Use the grant count in the kernel's read-only MDLP header.
+    return bytes.fromhex(
+        "b801000000 448b4120 4c8d4930 "  # MOV EAX,1 / MOV R8D,[RCX+32] / LEA R9,[RCX+48]
+        "4585c0 7502 cd80 "              # TEST R8D,R8D / JNZ past exit / INT 80h
+        f"418339{role:02x} 7409 "        # CMP dword [R9],role / JE to handle load
+        "4983c110 41ffc8 ebea "          # ADD R9,16 / DEC R8D / JMP back to TEST
+        + load)
+
+
+# For each byte, load EAX=1 (write), EDX=byte and call INT 81h. A
+# nonzero status branches straight to the program's final INT 80h.
 def hello():
     message = b"Hello, Mega-DOS!"
-    code = bytearray.fromhex("8b4934")
+    code = bytearray(find_writer(2, "418b4904"))  # MOV ECX,[R9+4]
     for i, byte in enumerate(message):
         code.extend(bytes.fromhex("b801000000 ba") + struct.pack("<I", byte))
         code.extend(bytes.fromhex("cd81 85c0 0f85") + struct.pack("<i", 20 * (len(message)-1-i)))
@@ -26,12 +38,11 @@ def hello():
 
 
 def mix():
-    """Interleave binary output and a short diagnostic in a two-grant launch."""
-    # This example expects the Stage 0 output, diagnostics pair. Start
-    # with EAX=1 and exit before reading either handle if RDX is short.
-    # CMP EDX,80 / JAE past INT 80h. Preserve each handle in its own
-    # register (ESI and EDI) before the first write reuses RCX and RDX.
-    code = bytearray.fromhex("b801000000 83fa50 7302 cd80 8b7134 8b7944 31db")
+    """Interleave binary output and a short diagnostic using both writers."""
+    # Preserve the two handles before the first call reuses RCX and RDX.
+    code = bytearray(find_writer(2, "418b7104"))  # MOV ESI,[R9+4]
+    code.extend(find_writer(3, "418b7904"))       # MOV EDI,[R9+4]
+    code.extend(bytes.fromhex("31db"))            # XOR EBX,EBX
     output = bytes.fromhex("8bce")       # MOV ECX,ESI
     diagnostics = bytes.fromhex("8bcf")  # MOV ECX,EDI
     for handle, byte in ((output, 0), (diagnostics, ord("R")),

@@ -141,7 +141,8 @@ timer_entry:
     jmp .Lcapture
 
 // INT 81h saves the instruction after the call. Tag the same hardware
-// frame as exit so Process can supply RAX and resume at that instruction.
+// frame as exit so Process can return status, data and count in the saved
+// RAX, RDX and R8 slots before resuming there.
 .globl stream_entry
 stream_entry:
     pushq $0

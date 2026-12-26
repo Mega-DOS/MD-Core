@@ -33,8 +33,8 @@ struct launch {
     uint64_t minimum, maximum;
     uint32_t grants, arguments;
     uint64_t reserved;
-    struct stream_grant stream[2];
-    uint8_t padding[PAGE - 80];
+    struct stream_grant stream[3];
+    uint8_t padding[PAGE - 48 - 3 * sizeof(struct stream_grant)];
 };
 static_assert(offsetof(struct launch, stream) == 48);
 // The kernel fills this page before launch. HAL maps it read-only to
@@ -56,32 +56,94 @@ static void clear(void *p, size_t size) {
 
 // Only these private bindings identify the reservations. The program
 // selects a handle on every call and cannot redirect it by naming a role.
-static struct program_outputs writers;
-static bool output_failed;
-enum { OUTPUT_HANDLE = 11, DIAGNOSTIC_HANDLE = 12, WRITABLE_VIEW = 0x00080100 };
+struct writer {
+    buffer_id id;
+    bool failed;
+};
+static struct writer output, diagnostics;
+static buffer_id input;
+static size_t cursor;
+enum { WRITE_BYTE = 1, RAW_WRITE = 2, RAW_READ = 3 };
+enum { STREAM_OK, STREAM_INVALID, STREAM_FULL, STREAM_END };
+enum { INPUT_HANDLE = 10, OUTPUT_HANDLE = 11, DIAGNOSTIC_HANDLE = 12 };
+enum { READABLE_VIEW = 0x00010100, WRITABLE_VIEW = 0x00080100 };
 
-static void bind_outputs(struct program_outputs outputs) {
-    writers = outputs;
-    if (outputs.output)
+static void bind_streams(struct program_streams streams) {
+    input = streams.input;
+    cursor = 0;
+    if (input)
+        record.stream[record.grants++] = (struct stream_grant){1, INPUT_HANDLE, 1, READABLE_VIEW};
+    output = (struct writer){.id = streams.output};
+    diagnostics = (struct writer){.id = streams.diagnostics};
+    if (streams.output)
         record.stream[record.grants++] = (struct stream_grant){2, OUTPUT_HANDLE, 2, WRITABLE_VIEW};
-    if (outputs.diagnostics)
+    if (streams.diagnostics)
         record.stream[record.grants++] = (struct stream_grant){3, DIAGNOSTIC_HANDLE, 2, WRITABLE_VIEW};
     record.length = record.header + record.grants * sizeof(struct stream_grant);
     user_cpu.rdx = record.length;
 }
 
-static bool write_byte(void) {
-    // Compare the whole register before narrowing any value. A failed
-    // writer stays closed, but the other can still report what happened.
-    buffer_id *target;
-    if (user_cpu.rcx == OUTPUT_HANDLE) target = &writers.output;
-    else if (user_cpu.rcx == DIAGNOSTIC_HANDLE) target = &writers.diagnostics;
-    else return false;
-    if (!*target) return false;
-    if (user_cpu.rax == 1 && user_cpu.rdx <= 255 && buffer_append(*target, user_cpu.rdx))
-        return true;
-    *target = 0;
-    return false;
+// One counted call fits in registers. Compare full-width arguments
+// before narrowing. Commit only the confirmed prefix, low byte first.
+static unsigned write_stream(uint64_t operation, uint64_t handle, uint64_t bytes,
+                             uint64_t count, uint64_t *done) {
+    struct writer *writer;
+    if (handle == OUTPUT_HANDLE) writer = &output;
+    else if (handle == DIAGNOSTIC_HANDLE) writer = &diagnostics;
+    else {
+        // Preserve the original single-byte call's bad-handle rule.
+        // An absent counted role has no destination to mark incomplete.
+        if (operation == WRITE_BYTE && output.id) output.failed = true;
+        return STREAM_INVALID;
+    }
+    if (!writer->id) return STREAM_INVALID;
+    if (count > 8 || (operation == WRITE_BYTE && bytes > 255)) {
+        writer->failed = true;
+        return STREAM_INVALID;
+    }
+    while (*done < count) {
+        if (!buffer_append(writer->id, (uint8_t)bytes)) {
+            writer->failed = true;
+            return STREAM_FULL;
+        }
+        ++*done;
+        bytes >>= 8;
+    }
+    return STREAM_OK;
+}
+
+static unsigned read_stream(uint64_t handle, uint64_t count, uint64_t *bytes, uint64_t *done) {
+    *bytes = 0;
+    if (!input || handle != INPUT_HANDLE || count > 8) return STREAM_INVALID;
+    // The Monitor pins this immutable reservation for our entire lifetime.
+    // A short final read returns progress. Only the next positive request
+    // sees EOF. A zero request never tests or advances the cursor.
+    while (*done < count) {
+        uint8_t byte;
+        if (!buffer_read(input, cursor, &byte)) return *done ? STREAM_OK : STREAM_END;
+        *bytes |= (uint64_t)byte << (8 * *done);
+        ++cursor;
+        ++*done;
+    }
+    return STREAM_OK;
+}
+
+static void stream_call(void) {
+    uint64_t operation = user_cpu.rax, done = 0;
+    if (operation == RAW_READ) {
+        user_cpu.rax = read_stream(user_cpu.rcx, user_cpu.r8, &user_cpu.rdx, &done);
+        user_cpu.r8 = done;
+    } else if (operation == WRITE_BYTE || operation == RAW_WRITE) {
+        bool single = operation == WRITE_BYTE;
+        unsigned status = write_stream(operation, user_cpu.rcx, user_cpu.rdx,
+                                       single ? 1 : user_cpu.r8, &done);
+        // The original byte call preserves R8 and returns only 0 or 1.
+        user_cpu.rax = single ? status != STREAM_OK : status;
+        if (!single) user_cpu.r8 = done;
+    } else {
+        user_cpu.rax = STREAM_INVALID;
+        user_cpu.r8 = 0;
+    }
 }
 
 static bool progressed(uint64_t last) {
@@ -137,7 +199,8 @@ static struct process_result observation(const struct machine *state, enum outco
         .rdx = user_cpu.rdx, .flags = user_cpu.flags,
         .vector = user_cpu.vector, .error = user_cpu.error,
         .fault_address = user_cpu.vector == 14 ? fault_address : 0,
-        .ticks = process_ticks, .output_failed = output_failed,
+        .ticks = process_ticks,
+        .output_failed = output.failed, .diagnostics_failed = diagnostics.failed,
         .resumable = stopped && user_ready(state) && safe_frame()
     };
 }
@@ -152,12 +215,13 @@ static void reclaim(void) {
     // A returned result already contains its own register values. Erase
     // the retained control frame before this slot can be reused.
     stopped = false;
-    writers = (struct program_outputs){};
+    input = 0;
+    cursor = 0;
+    output = diagnostics = (struct writer){};
     // Even a bare RUN can read all 4096 mapped bytes, including padding.
     clear(record.stream, sizeof record.stream);
     record.grants = 0;
     record.length = record.header;
-    output_failed = false;
     clear(user_code, PAGE);
     clear(stack, PAGE);
     clear(&user_cpu, sizeof user_cpu);
@@ -181,12 +245,9 @@ static struct process_result execute(const struct machine *state, enum run_kind 
     for (;;) {
         user_slice();
         if (kind == UPLOADED && user_cpu.vector == USER_STREAM) {
-            // INT 81h passes one byte in a register. No user pointer is
-            // followed. Complete the operation once before parking at
-            // the next instruction, even when BREAK arrived mid-call.
-            bool written = write_byte();
-            if (!written) output_failed = true;
-            user_cpu.rax = written ? 0 : 1;
+            // INT 81h saves the next instruction. Commit the transfer
+            // and its return registers before honoring a pending BREAK.
+            stream_call();
             // Each entry restarts the one-shot timer. Poll BREAK here
             // too, or a tight loop of calls could postpone it forever.
         } else if (user_cpu.vector != USER_TIMER) break;
@@ -219,9 +280,10 @@ static struct process_result execute(const struct machine *state, enum run_kind 
 }
 
 struct process_result process_run(const struct machine *state, const uint8_t *code,
-                                  size_t length, unsigned entry, struct program_outputs outputs) {
+                                  size_t length, unsigned entry, struct program_streams streams) {
     if (stopped || !user_ready(state) || !code || !length || length > PAGE || entry >= length
-        || (outputs.diagnostics && (!outputs.output || outputs.output == outputs.diagnostics)))
+        || (streams.input && (streams.input == streams.output || streams.input == streams.diagnostics))
+        || (streams.diagnostics && streams.output == streams.diagnostics))
         return (struct process_result){.outcome = REFUSED};
     // Only a validated image reaches this point. The Monitor's staging
     // page remains its own, while Process owns the executable copy.
@@ -229,7 +291,7 @@ struct process_result process_run(const struct machine *state, const uint8_t *co
     volatile uint8_t *page = user_code;
     for (size_t i = 0; i < length; ++i) page[i] = code[i];
     prepare(entry);
-    bind_outputs(outputs);
+    bind_streams(streams);
     return execute(state, UPLOADED);
 }
 

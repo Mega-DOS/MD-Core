@@ -215,8 +215,8 @@ static uint8_t *at(struct slot *s, size_t offset) {
     return &pool[s->pages[offset / PAGE]][offset % PAGE];
 }
 
-// A program borrows a COMPLETE image immutably. While it is suspended
-// it looks busy to DROP and SAVE, but is never an appendable producer.
+// A program borrows a COMPLETE image or input immutably. It stays busy
+// to DROP and SAVE through suspension and never becomes appendable.
 bool buffer_pin(buffer_id id, bool acquire) {
     struct slot *s = resolve(id);
     if (!s || s->pinned == acquire || (acquire && s->info.state != COMPLETE)) return false;

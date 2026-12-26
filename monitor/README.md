@@ -28,6 +28,8 @@ An overlong line or an invalid byte invalidates the entire command.
 | `TEST FAIL` | Write two bytes into a one-byte stream, report the expected failure and return to the prompt. |
 | `STATUS` | Show frame counts, stack budget, COM1 interrupt count, NVMe state, [DMA results](../hal/docs/dma.md), boot source, physical scratch range and free buffer RAM. |
 | `REGS` | Inspect the suspended program or sample the running monitor. |
+| `RUN name input [output [log]]` | Read a complete buffer, optionally producing [two independent results](docs/program.md#which-result-can-another-tool-use). Use `-` to omit any stream. |
+| `RUN name - - log` | Supply diagnostics alone. No stream defaults to the console. |
 | `RUN name - output log` | Give the program separate [output and diagnostic buffers](docs/program.md#keeping-diagnostics-separate). Both must be empty. |
 | `RUN name - output` | Grant the uploaded program write access to an empty [output buffer](docs/program.md#writing-a-byte). |
 | `RUN name` | [Launch an uploaded executable](#run-an-uploaded-program) in ring 3. |
@@ -74,6 +76,14 @@ the image stays in use and `REGS` shows the process. A second launch or
 continuation. `ABORT` discards private execution state and leaves the
 uploaded image complete. Try `EXIT.EXE` in another buffer for exit 42.
 Read the [accepted PE32+ subset](docs/program.md) before trying other images.
+
+To pass a result to another program without a host transfer, follow
+[copy and count](../programs/docs/README.md). The full form is
+`run name input output log`. Each slot takes a different buffer. The
+input must be complete and both destinations must be empty. During
+BREAK, inspect the bytes with `exam` and the pins with `buffers`.
+The source and executable survive an abort. Only completed results
+can be saved or passed on.
 
 ## See the framebuffer
 

@@ -84,7 +84,7 @@ call graph and stack checks as the privileged image.
 | --- | --- | --- |
 | Firmware loader | `efi_main` | 4 KiB on our side of the firmware boundary |
 | Native kernel, HAL and monitor | `enter`, `irq_entry`, `spurious_entry`, `fault_entry` | 16 KiB per kernel stack |
-| Ring transitions | `user_enter`, `timer_entry`, `exit_entry` and the [exception stubs](../../hal/switch.S) | 64 bytes parked on the caller's stack, up to 176 bytes on a separate 16 KiB entry stack |
+| Ring transitions | `user_enter`, `timer_entry`, `stream_entry`, `exit_entry` and the [exception stubs](../../hal/switch.S) | 64 bytes parked on the caller's stack, up to 176 bytes on a separate 16 KiB entry stack |
 | NVMe driver | `nvme_main` | 4 KiB including the initial 40 bytes |
 
 The driver has its own graph. Four eight-byte argument slots plus a
@@ -135,6 +135,23 @@ To inspect the grants while the program is still running, the checks
 use a loop with the same launch arguments. QMP reads RDX and the launch
 page through the active page tables, including unused slots after reuse.
 The checks interrupt that loop with BREAK and release it with ABORT.
+
+## How to check a chain of tools
+
+`make programs` uses [build_programs.py](../build_programs.py) to build
+the [ordinary C tools](../../programs/docs/README.md) separately from
+the boot image. Both `make native` and `make test` do this automatically.
+The [stream checks](../check_streams.py) boot a fresh Q35 guest, upload
+the executables over COM1 and run two copies in succession before
+exporting either result. The host compares the source and both results
+with the original bytes.
+
+See `.build/completion.log` for the producer plans, launch replies and
+byte comparisons. In the three-byte output, two-byte log case, expect
+`Diagnostics incomplete` followed by exit 0. The host saves `00 80 FF`,
+interrupts the diagnostic dump and retries it for `52 75`. A subsequent
+reader accepts only the artifact. The [suspension checks](../../programs/docs/README.md#exercise-the-failure-paths)
+also compare the framebuffer with COM1 after a keyboard continuation.
 
 ## How to check native reads
 

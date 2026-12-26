@@ -33,18 +33,24 @@ its own code page. The [HAL](../../hal/docs/user.md) maps the page read-only
 and executable before entering ring 3. The live CPU frame and code page are
 private to HAL and Process.
 
-For [a launch with diagnostics](../../monitor/docs/program.md#keeping-diagnostics-separate),
-`bind_outputs` adds two write grants to the read-only launch record.
-The private `writers` structure relates each handle to a Monitor buffer.
-When `int 81h` returns control to Process, `write_byte` selects the matching
-live writer. The program cannot choose a reservation by name or address.
+For [a launch with streams](../../monitor/docs/program.md#choosing-streams),
+`bind_streams` puts only the supplied grants on the read-only launch page.
+Process keeps a private source cursor and two writer records. Each writer
+has its own buffer identity and failure flag. The program knows only its
+local handles. `stream_call` checks the operation and handle on each trap.
 
-Two facts matter after a write. RAX reports this call's result, so a
-diagnostic can still succeed after an output failure. The Process result
-remembers whether **any** write failed, so a later successful call cannot
-publish a partial artifact. BREAK preserves both bindings and that failure
-state. On exit or ABORT, Process clears the bindings and grant slots before
-the Monitor finishes either buffer.
+A counted read or write fits in registers. `int 81h` saves the next
+instruction. Process records the status in RAX, the count in R8 and any
+read bytes in RDX before testing for BREAK. The original one-byte write
+preserves R8. A suspended slot retains its cursor, both writer records
+and the launch page. The [lifetime checks](../../tools/check_streams.py)
+interrupt the same producer twice between writes.
+
+A terminal result copies both failure flags before Process clears its
+bindings and launch entries. The Monitor decides [which results are
+complete](../../monitor/docs/program.md#which-result-can-another-tool-use).
+For example, a good diagnostic log can explain a nonzero exit even though
+the output is unsuitable for another tool.
 
 A timer, exit or fault returns to Process first. Process copies selected
 registers and fault facts into a value result, then clears the private frame

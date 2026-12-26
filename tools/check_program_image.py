@@ -110,12 +110,18 @@ def check_diagnostics(port, directory):
             require(size == len(expected) and path.read_bytes() == expected,
                     f"Wrong bytes in {name}")
 
+    # A single grant can now be the log. HELLO requires role 2, so it
+    # must never send the greeting to the first handle indiscriminately.
+    command("CREATE LOG 32")
+    command("RUN HELLO - - LOG", "Running\r\nUser CS 33  exit 1")
+    check_file("LOG", b"")
+    command("DROP LOG")
     command("CREATE MIX 4K")
     upload(port, "MIX", executable(mix()))
     command("CREATE BIN 3")
     command("CREATE LOG 5")
     before = port.line(b"BUFFERS")
-    for args in ("BIN bin", "BIN MISSING", "BIN MIX", "MIX LOG"):
+    for args in ("BIN BIN", "BIN MISSING", "BIN MIX", "MIX LOG"):
         reply = port.line(f"RUN MIX - {args}".encode())
         require(reply.startswith(b"RUN refused "), f"Bad pair {args}: {reply!r}")
         require(port.line(b"BUFFERS") == before, "Refusal consumed a reservation")
@@ -142,12 +148,12 @@ def check_diagnostics(port, directory):
         command("DROP LOG")
         command(f"CREATE BIN {capacity}")
         command(f"CREATE LOG {log_capacity}")
-        command("RUN MIX - BIN LOG", "Running\r\nOutput incomplete\r\n"
-                "Diagnostics incomplete\r\nUser CS 33  exit 1")
-        for name in ("BIN", "LOG"):
-            command("SAVE " + name, "Incomplete output. Use DUMP")
+        loss = "Diagnostics incomplete\r\n" if log_capacity < len(log) else ""
+        command("RUN MIX - BIN LOG", "Running\r\nOutput incomplete\r\n" +
+                loss + "User CS 33  exit 1")
+        command("SAVE BIN", "Incomplete output. Use DUMP")
         check_file("BIN", binary[:capacity], True)
-        check_file("LOG", log[:log_capacity], True)
+        check_file("LOG", log[:log_capacity], bool(loss))
 
     command("DROP BIN")
     command("DROP LOG")
@@ -155,6 +161,17 @@ def check_diagnostics(port, directory):
     command("RUN MIX - BIN", "Running\r\nOutput incomplete\r\nUser CS 33  exit 1")
     check_file("BIN", b"", True)
     command("DROP BIN")
+    command("CREATE BIN 3")
+    command("RUN MIX DONE BIN", "Running\r\nOutput incomplete\r\nUser CS 33  exit 1")
+    check_file("BIN", b"", True)
+    command("DROP BIN")
+    command("CREATE BIN 3")
+    command("CREATE LOG 5")
+    command("RUN MIX DONE BIN LOG", "Running\r\nUser CS 33  exit 0")
+    check_file("BIN", binary)
+    check_file("LOG", log)
+    command("DROP BIN")
+    command("DROP LOG")
     command("DROP MIX")
 
     # A producer may ignore a short write. Load the diagnostics handle
@@ -164,10 +181,9 @@ def check_diagnostics(port, directory):
         "8b4944 b801000000 ba41000000 cd81 b801000000 ba42000000 cd81 31c0 cd80")))
     command("CREATE BIN 3")
     command("CREATE LOG 1")
-    command("RUN IGNORE - BIN LOG", "Running\r\nOutput incomplete\r\n"
-            "Diagnostics incomplete\r\nUser CS 33  exit 0")
+    command("RUN IGNORE - BIN LOG", "Running\r\nDiagnostics incomplete\r\nUser CS 33  exit 0")
     check_file("LOG", b"A", True)
-    check_file("BIN", b"", True)
+    check_file("BIN", b"")
     for name in ("BIN", "LOG", "IGNORE"):
         command("DROP " + name)
     print("Streams separate binary output and diagnostics, exact fits and both short writes")
@@ -179,7 +195,7 @@ def check_control(port):
     from program import SPIN, executable
     from check_guest import physical, require
 
-    def interrupt(line, writers=0):
+    def interrupt(line, roles=()):
         port.write(line + b"\r\n")
         port.expect(b"Running\r\n")
         # Let several timer slices pass before sampling the selectors.
@@ -203,15 +219,17 @@ def check_control(port):
         require([i for i, v in enumerate(entries) if v] == [1, 3, 5], "Stray user page")
         require([v & ((1 << 63) | 7) for v in (entries[1], entries[3], entries[5])]
                 == [5, (1 << 63) | 5, (1 << 63) | 7], "User permissions")
-        length = 48 + 16 * writers
+        length = 48 + 16 * len(roles)
         require(int(re.search(r"RDX=([0-9a-f]+)", registers)[1], 16) == length, "Bad MDLP length")
-        expected = [0x00300001504c444d, length, 12288, 12288, writers, 0]
-        for role, handle in ((2, 11), (3, 12))[:writers]:
+        expected = [0x00300001504c444d, length, 12288, 12288, len(roles), 0]
+        for role in roles:
+            handle = {1: 10, 2: 11, 3: 12}[role]
+            rights, view = (1, 0x00010100) if role == 1 else (2, 0x00080100)
             # Two little-endian pairs of u32 values: role/handle and rights/view.
-            expected += [(handle << 32) | role, (0x00080100 << 32) | 2]
+            expected += [(handle << 32) | role, (view << 32) | rights]
         # Also inspect the unused slots. A new run must not inherit
         # the previous writer's handle in the readable page padding.
-        expected.extend([0] * (10 - len(expected)))
+        expected.extend([0] * (12 - len(expected)))
         launch = physical(port, entries[3] & 0xffffffffff000, count=len(expected))
         require(launch == expected, f"Bad launch page: {launch!r}")
         port.write(b"\x00")  # ordinary data cannot request a stop
@@ -245,18 +263,31 @@ def check_control(port):
     require(port.line(b"BUFFERS") == saved, "Process lifetime changed inventory")
     require(port.line(b"RUN DONE").endswith(b"exit 42\r\n*"), "Relaunch failed")
     require(port.line(b"CREATE PARKED 4K") == b"OK\r\n*", "Create parked destination")
-    interrupt(b"RUN LOOP - PARKED", writers=1)
+    interrupt(b"RUN LOOP - PARKED", roles=(2,))
     require(port.line(b"DROP PARKED") == b"Buffer in use\r\n*", "Dropped live output")
     require(port.line(b"ABORT") == b"Output incomplete\r\nAborted\r\n*", "Abort output")
     require(port.line(b"DROP PARKED") == b"OK\r\n*", "Output still pinned")
     require(port.line(b"CREATE PAIR 4K") == b"OK\r\n*", "Create output")
     require(port.line(b"CREATE NOTES 4K") == b"OK\r\n*", "Create diagnostics")
-    interrupt(b"RUN LOOP - PAIR NOTES", writers=2)
-    require(port.line(b"DROP NOTES") == b"Buffer in use\r\n*", "Dropped live diagnostics")
+    interrupt(b"RUN LOOP - PAIR NOTES", roles=(2, 3))
     require(port.line(b"ABORT") == b"Output incomplete\r\nDiagnostics incomplete\r\nAborted\r\n*",
-            "Abort two streams")
+            "Abort two writers")
     for name in (b"PAIR", b"NOTES"):
         require(port.line(b"DROP " + name) == b"OK\r\n*", "Writer still pinned")
+        require(port.line(b"CREATE " + name + b" 4K") == b"OK\r\n*", "Cannot replace writer")
+    interrupt(b"RUN LOOP DONE PAIR NOTES", roles=(1, 2, 3))
+    require(port.line(b"DROP DONE") == b"Buffer in use\r\n*", "Dropped live input")
+    require(port.line(b"DROP NOTES") == b"Buffer in use\r\n*", "Dropped live diagnostics")
+    require(port.line(b"ABORT") == b"Output incomplete\r\nDiagnostics incomplete\r\nAborted\r\n*",
+            "Abort three streams")
+    for name in (b"PAIR", b"NOTES"):
+        require(port.line(b"DROP " + name) == b"OK\r\n*", "Writer still pinned")
+    require(port.line(b"CREATE SOLO 4K") == b"OK\r\n*", "Create solo log")
+    interrupt(b"RUN LOOP - - SOLO", roles=(3,))
+    require(port.line(b"ABORT") == b"Diagnostics incomplete\r\nAborted\r\n*", "Abort log alone")
+    require(port.line(b"DROP SOLO") == b"OK\r\n*", "Log still pinned")
+    interrupt(b"RUN LOOP DONE", roles=(1,))
+    require(port.line(b"ABORT") == b"Aborted\r\n*", "Abort input alone")
     print(f"RUN    observed ring 3, BREAK / CONT counter {first} -> {second}, ABORT and relaunch")
 
 

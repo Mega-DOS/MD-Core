@@ -404,30 +404,53 @@ static void result(struct process_result event) {
 }
 
 static buffer_id borrowed;
-static struct program_outputs destinations;
+static struct program_streams streams;
 
-static void finish_writer(buffer_id id, const struct process_result *event, const char *message) {
+static void finish_writer(buffer_id id, enum outcome outcome, bool success, const char *message) {
     if (!id) return;
-    if (event->outcome == REFUSED) {
+    if (outcome == REFUSED) {
         // No instruction ran. Return even the second reservation to EMPTY.
         if (!buffer_cancel_begin(id)) stop("program output rollback");
         return;
     }
-    bool success = event->outcome == EXITED && !event->rax && !event->output_failed;
-    if (!buffer_finish(id, success)) text(message);
+    if (!buffer_finish(id, outcome == EXITED && success)) text(message);
 }
 
 static void release_program(struct process_result event) {
-    // Process has retired both grants. All writes must have succeeded
-    // before the operator can pass either result to another tool.
-    finish_writer(destinations.output, &event, "Output incomplete\r\n");
-    finish_writer(destinations.diagnostics, &event, "Diagnostics incomplete\r\n");
-    destinations = (struct program_outputs){};
+    // Once Process retires the grants, a failed tool can still leave a
+    // good log. Losing that log cannot undo an otherwise good artifact.
+    finish_writer(streams.output, event.outcome, !event.rax && !event.output_failed,
+                  "Output incomplete\r\n");
+    finish_writer(streams.diagnostics, event.outcome, !event.diagnostics_failed,
+                  "Diagnostics incomplete\r\n");
+    if (streams.input && !buffer_pin(streams.input, false)) stop("program input lifetime");
+    streams = (struct program_streams){};
     if (!buffer_pin(borrowed, false)) stop("program buffer lifetime");
     borrowed = 0;
 }
 
-static void run(const struct machine *state, const char *name,
+// Positional roles cannot repeat. A dash leaves a role unbound. Keep
+// unknown names distinct from omissions until every lookup succeeds.
+static const char *reserve_streams(const char *input, const char *output, const char *diagnostics) {
+    buffer_id source = input ? buffer_find(input) : 0;
+    buffer_id target = output ? buffer_find(output) : 0;
+    buffer_id log = diagnostics ? buffer_find(diagnostics) : 0;
+    if ((input && !source) || (output && !target) || (diagnostics && !log)) return "No such buffer";
+    // The image is already pinned. Pinning it again as input fails, and
+    // neither pinned buffer can pass the writers' EMPTY check.
+    if (source && !buffer_pin(source, true)) return "Input requires a complete buffer";
+    const char *error = NULL;
+    if (target && log) error = buffer_begin_pair(target, log);
+    else if (target || log) error = buffer_begin(target ? target : log, 0);
+    if (error) {
+        if (source && !buffer_pin(source, false)) stop("program input rollback");
+        return error;
+    }
+    streams = (struct program_streams){source, target, log};
+    return NULL;
+}
+
+static void run(const struct machine *state, const char *name, const char *input,
                 const char *output, const char *diagnostics) {
     struct program_image image = {0};
     struct process_result saved;
@@ -441,18 +464,11 @@ static void run(const struct machine *state, const char *name,
             text("RUN refused "); text(error ? error : "Buffer unavailable"); text("\r\n");
             return;
         }
-        if (output) {
-            buffer_id target = buffer_find(output);
-            buffer_id log = diagnostics ? buffer_find(diagnostics) : 0;
-            // A supplied but unknown log is an error, never an implicit
-            // downgrade to output alone. Both names resolve before use.
-            error = diagnostics ? buffer_begin_pair(target, log) : buffer_begin(target, 0);
-            if (error) {
-                if (!buffer_pin(id, false)) stop("program pin rollback");
-                text("RUN refused "); text(error); text("\r\n");
-                return;
-            }
-            destinations = (struct program_outputs){target, log};
+        error = reserve_streams(input, output, diagnostics);
+        if (error) {
+            if (!buffer_pin(id, false)) stop("program pin rollback");
+            text("RUN refused "); text(error); text("\r\n");
+            return;
         }
         borrowed = id;
     } else {
@@ -465,7 +481,7 @@ static void run(const struct machine *state, const char *name,
     text("Running\r\n");
     terminal_present(&display, "", 0);
     struct process_result event = name
-        ? process_run(state, image.code, image.length, image.entry, destinations)
+        ? process_run(state, image.code, image.length, image.entry, streams)
         : process_continue(state);
     if (event.outcome == SUSPENDED) {
         // BREAK is global, even when a local command initiated the run.
@@ -544,7 +560,7 @@ static void command(struct line *editor, const struct handoff *boot, const struc
              "CREATE name size  BUFFERS  DROP name  (decimal bytes, K or M)\r\n"
              "PUT name hexbytes  PEEK name offset  (hex, - for empty output)\r\n"
              "TEST NVME  TEST DRIVERFAULT  READ block  (decimal, 512 bytes)\r\n"
-             "RUN name [- output [log]]  REGS  CONT  ABORT  (serial BREAK suspends)\r\n"
+             "RUN name [input [output [log]]]  (- omits a stream)  REGS  CONT  ABORT  BREAK suspends\r\n"
              "LOAD / SAVE / DUMP name [FRAMES]  (binary COM1)\r\n");
     } else if (count == 2 && equal(op, "TEST") && equal(word[1], "FAIL")) test_failure();
     else if (count == 2 && equal(op, "TEST") && equal(word[1], "USER"))
@@ -582,10 +598,11 @@ static void command(struct line *editor, const struct handoff *boot, const struc
     else if (count == 3 && equal(op, "PEEK")) peek_buffer(word[1], word[2]);
     else if (count == 2 && equal(op, "PEEK")) memory(word[1], NULL);
     else if (count == 3 && equal(op, "POKE")) memory(word[1], word[2]);
-    else if (count == 2 && equal(op, "RUN")) run(state, word[1], NULL, NULL);
-    else if ((count == 4 || count == 5) && equal(op, "RUN") && equal(word[2], "-"))
-        run(state, word[1], word[3], count == 5 ? word[4] : NULL);
-    else if (count == 1 && equal(op, "CONT")) run(state, NULL, NULL, NULL);
+    else if (count >= 2 && equal(op, "RUN")) {
+        for (unsigned i = 2; i < 5; ++i)
+            if (i >= count || equal(word[i], "-")) word[i] = NULL;
+        run(state, word[1], word[2], word[3], word[4]);
+    } else if (count == 1 && equal(op, "CONT")) run(state, NULL, NULL, NULL, NULL);
     else if (count == 1 && equal(op, "ABORT")) {
         if (!process_abort()) { text("No suspended process\r\n"); return; }
         release_program((struct process_result){.outcome = FAULTED});
