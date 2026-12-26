@@ -102,6 +102,10 @@ test-remapping:
 
 test-route:
 	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_identity.c -o .build/test-identity
+	.build/test-identity
+	$(CLANG) -std=c23 -Wall -Wextra -Werror hal/tests/test_namespace.c -o .build/test-namespace
+	.build/test-namespace
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		boot/tests/test_route.c boot/route.c monitor/disk.c -o .build/test-route
 	.build/test-route

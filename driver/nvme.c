@@ -1,4 +1,4 @@
-// driver/nvme.c  |  A single polled NVMe transaction in user mode.
+// driver/nvme.c  |  Polled identification and bounded reads in user mode.
 //
 // The kernel starts us with a reset controller, zeroed queue pages
 // and a private stack. Only granted DMA pages have device addresses.
@@ -7,14 +7,20 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "nvme.h"
+#include "namespace.h"
+#include "gpt.h"
 #include "support.h"
 #include "../hal/nvme_regs.h"
 
 enum {
     BAR = 0x40200000,
     CPU = 0x40202000, DEVICE = 0x20000000, PAGE = 4096,
-    ANSWER = DEVICE + 4 * PAGE, DEPTH = 8
+    ANSWER = DEVICE + 4 * PAGE, DEPTH = 8,
+    BLOCK = 512, BLOCKS_PER_PAGE = PAGE / BLOCK
 };
+static_assert(GPT_MAX_BYTES % PAGE == 0);
+// One GPT header, one requested block and a full array fit before wrap.
+static_assert(2 + GPT_MAX_BYTES / PAGE < DEPTH);
 #define REG32(offset) (*(volatile uint32_t *)(uintptr_t)(BAR + (offset)))
 #define REG64(offset) (*(volatile uint64_t *)(uintptr_t)(BAR + (offset)))
 #define RESPONSE(type, offset) (*(volatile type *)(uintptr_t)(CPU + 4 * PAGE + (offset)))
@@ -47,7 +53,7 @@ static int start(void) {
 }
 
 static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
-                  unsigned prp, unsigned word10, unsigned word11) {
+                  unsigned prp, unsigned word10, unsigned word11, unsigned word12) {
     // Never reuse a queue slot or wrap. Each 64-byte command starts
     // zeroed. PRP1 carries the device address of our single answer page.
     uintptr_t base = CPU + queue * 2 * PAGE;
@@ -60,6 +66,7 @@ static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
     sq[6] = prp;
     sq[10] = word10;
     sq[11] = word11;
+    sq[12] = word12;
     driver_order();
     REG32(tail) = id; // Publish the new tail only after filling the command.
 
@@ -79,11 +86,16 @@ static int submit(unsigned queue, unsigned slot, unsigned opcode, unsigned nsid,
     return 0;
 }
 
-static int read_block(unsigned slot, uint64_t lba, uint8_t *destination) {
-    // The two command words hold the starting logical block, low half
-    // first. Word 12 remains zero, requesting exactly one block.
-    if (!submit(1, slot, 2, 1, ANSWER, (uint32_t)lba, lba >> 32)) return 0;
-    for (unsigned i = 0; i < 512; ++i) destination[i] = RESPONSE(uint8_t, i);
+static void copy_answer(uint8_t *destination, unsigned offset, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i) destination[i] = RESPONSE(uint8_t, offset + i);
+}
+
+static int read_blocks(unsigned nsid, unsigned slot, uint64_t lba, unsigned blocks,
+                       uint8_t *destination) {
+    // Words 10 and 11 hold the starting LBA, low half first. The count in
+    // word 12 starts at zero. Each transfer fits in the same one-page PRP.
+    if (!submit(1, slot, 2, nsid, ANSWER, (uint32_t)lba, lba >> 32, blocks - 1)) return 0;
+    copy_answer(destination, 0, blocks * BLOCK);
     return 1;
 }
 
@@ -93,33 +105,46 @@ static unsigned read_disk(struct nvme_report *report) {
     // Create completion queue 1 before the submission queue that uses it.
     // Both queues are physically contiguous (bit 0). Interrupts stay off.
     unsigned sizes = ((DEPTH - 1) << 16) | 1;
-    if (!submit(0, 2, 9, 0, 0, 7, 0)) return 10;
-    if (!submit(0, 3, 5, 0, DEVICE + 3 * PAGE, sizes, 1)) return 11;
-    if (!submit(0, 4, 1, 0, DEVICE + 2 * PAGE, sizes, (1 << 16) | 1)) return 12;
+    if (!submit(0, 3, 9, 0, 0, 7, 0, 0)) return 10;
+    if (!submit(0, 4, 5, 0, DEVICE + 3 * PAGE, sizes, 1, 0)) return 11;
+    if (!submit(0, 5, 1, 0, DEVICE + 2 * PAGE, sizes, (1 << 16) | 1, 0)) return 12;
 
-    if (!read_block(0, 1, report->header)) return 13;
-    if (!read_block(1, 2, report->entries)) return 14;
-    if (!read_block(2, report->lba, report->data)) return 15;
+    unsigned nsid = report->nsid;
+    if (!read_blocks(nsid, 0, 1, 1, report->header)) return 13;
+    uint64_t table_lba;
+    uint32_t array_bytes;
+    if (!gpt_array(report->header, report->blocks, &table_lba, &array_bytes)) return 14;
+
+    // The validated array is 16 KiB. Copy one DMA page at a time into the
+    // private report. The monitor verifies both GPT CRCs before use.
+    unsigned slot = 1;
+    for (unsigned offset = 0; offset < array_bytes; offset += PAGE) {
+        if (!read_blocks(nsid, slot++, table_lba + offset / BLOCK, BLOCKS_PER_PAGE,
+                         report->entries + offset)) return 14;
+    }
+    if (!read_blocks(nsid, slot, report->lba, 1, report->data)) return 15;
+    report->entries_bytes = array_bytes;
     return 0;
 }
 
 static unsigned run(struct nvme_report *report) {
     if (!start()) return 3;
-    // Identify (opcode 6) selects the controller with CNS 1 and namespace 1 with CNS 0.
-    if (!submit(0, 0, 6, 0, ANSWER, 1, 0)) return 5;
-    for (unsigned i = 0; i < 20; ++i) report->serial[i] = RESPONSE(uint8_t, 4 + i);
-    if (!submit(0, 1, 6, 1, ANSWER, 0, 0)) return 6;
-    // This fixture has one namespace. FLBAS selects its active format
-    // from descriptors starting at byte 128. Require no metadata and
-    // a data size of 2^9 bytes. NSZE counts blocks, including LBA zero.
-    unsigned format = RESPONSE(uint8_t, 26);
-    if (format > 15 || format > RESPONSE(uint8_t, 25)) return 7;
-    uint32_t descriptor = RESPONSE(uint32_t, 128 + 4 * format);
-    if ((descriptor & 0xffffff) != (9 << 16)) return 7;
-    report->block_bytes = 512;
-    report->blocks = RESPONSE(uint64_t, 0);
-    report->nsid = 1;
-    for (unsigned i = 0; i < 8; ++i) report->eui[i] = RESPONSE(uint8_t, 120 + i);
+    // Identify Controller (CNS 1) returns identity before reuse of the answer.
+    if (!submit(0, 0, 6, 0, ANSWER, 1, 0, 0)) return 5;
+    copy_answer((uint8_t *)&report->controller, 0, sizeof report->controller);
+
+    // Active Namespace IDs (CNS 2) lists IDs greater than the supplied one.
+    // The firmware-selected ID must be the first result when starting just
+    // below it. Identify Namespace (CNS 0) then supplies its own geometry.
+    unsigned nsid = report->nsid;
+    if (!nsid || nsid == UINT32_MAX
+        || !submit(0, 1, 6, nsid - 1, ANSWER, 2, 0, 0) || RESPONSE(uint32_t, 0) != nsid
+        || !submit(0, 2, 6, nsid, ANSWER, 0, 0, 0)) return 6;
+    uint64_t blocks = nvme_namespace_blocks((const volatile uint8_t *)(uintptr_t)(CPU + 4 * PAGE));
+    if (!blocks) return 7;
+    report->block_bytes = BLOCK;
+    report->blocks = blocks;
+    copy_answer(report->eui, 120, sizeof report->eui);
     if (report->blocks < 3 || report->mode > NVME_READ_BLOCK) return 8;
     if (report->mode == NVME_FAULT_PROBE) {
         // Give QMP a bounded sampling window in this fault fixture only.

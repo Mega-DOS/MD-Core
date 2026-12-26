@@ -12,7 +12,7 @@
 enum {
     PAGE = 4096, RAM_BYTES = 128 * 1024 * 1024,
     STACK_BYTES = MD_STACK_BYTES, MAP_BYTES = 8 * PAGE,
-    STAGE0 = 0x30444d51, HANDOFF_VERSION = 2, ARMED = 1
+    STAGE0 = 0x30444d51, HANDOFF_VERSION = 3, ARMED = 1
 };
 static_assert(STACK_BYTES >= PAGE && STACK_BYTES % PAGE == 0);
 
@@ -35,6 +35,9 @@ struct handoff {
     uint32_t map_version, device_bytes, file_bytes;
     uint16_t boot_current, have_current;
     uint8_t device[256], file[256], disk_guid[16];
+    // UEFI whole-disk capacity and primary GPT header before exit.
+    uint64_t disk_blocks;
+    uint8_t disk_header[92];
     struct video_mode video;
     alignas(8) uint8_t map[MAP_BYTES];
 };

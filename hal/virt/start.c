@@ -57,7 +57,8 @@ static bool matches_boot_source(const struct handoff *boot) {
     };
     // The file node adds a four-byte header and a four-byte end node
     // to the UTF-16 path including its terminator.
-    if (!boot->platform_table || !same(boot->disk_guid, disk, sizeof disk)
+    if (!boot->platform_table || boot->disk_blocks != 135168
+        || !same(boot->disk_guid, disk, sizeof disk)
         || boot->file_bytes != sizeof file + 8 || boot->file[0] != 4 || boot->file[1] != 4
         || boot->file[2] != sizeof file + 4 || boot->file[3]
         || !same(boot->file + 4, file, sizeof file)

@@ -26,7 +26,9 @@ one component can serve several layers.
 **Across layers.** The [host tools](tools/docs/README.md) build and test
 the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
 its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
-and the [board matches the route](hal/q35/route.h). The HAL owns
+and the [board matches the route](hal/q35/route.h). The driver decodes
+[namespace formats](driver/namespace.h) and bounds the [GPT array](driver/gpt.h).
+The HAL owns [controller evidence](hal/q35/identity.h),
 [x64 takeover](hal/x86_64/cpu.c), [capability checks](hal/x86_64/capabilities.h),
 [PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c),
 [ACPI fields](hal/q35/acpi.h), [console resources](hal/q35/resources.c),
@@ -103,7 +105,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 | Where do a tool’s diagnostics go? | [Separate writers](monitor/docs/program.md#keeping-diagnostics-separate) | [Reserve both buffers](monitor/buffers.c) → [Grant and write](microkernel/process.c) → [Compare exports and screen](tools/docs/README.md#how-to-check-program-diagnostics) |
 | What keeps MSI-X out of a driver grant? | [BAR and interrupt checks](hal/docs/driver-dma.md#bind-before-dispatch) | [Aperture size](hal/q35/bar.c) → [MSI-X](hal/q35/msix.c) → [Supervisor mapping](hal/x86_64/window.c) → [Live checks](tools/check_driver_dma.py) |
 | How can a driver survive a failed launch? | [Driver queues](driver/docs/README.md) · [DMA binding](hal/docs/driver-dma.md) | [Private launch](microkernel/process.c) → [Ring 3 driver](driver/nvme.c) → [Reset](hal/q35.c) → [Hardware check](tools/check_driver_dma.py) |
-| Which disk did we read? | [READ 1](driver/docs/README.md#read-a-block) | [Firmware evidence](boot/loader.c) → [User I/O](driver/nvme.c) → [Match](monitor/disk.c) → [Host comparison](tools/check_storage.py) |
+| Which disk did we read? | [READ 1](driver/docs/README.md#read-a-block) | [Firmware evidence](boot/loader.c) → [Controller](hal/q35/identity.h) → [User I/O](driver/nvme.c) → [Namespace](driver/namespace.h) → [GPT](driver/gpt.h) → [Match](monitor/disk.c) → [Host comparison](tools/check_storage.py) |
 | How does `*` become pixels? | [Bitmap text](display/docs/README.md) | [Firmware mode](boot/loader.c) → [bounds](hal/video.c) → [prompt](monitor/monitor.c) → [draw](display/text.c) |
 | How does a key become text? | [PS/2 input](hal/docs/README.md#how-the-keyboard-wakes-the-cpu) | [Controller](hal/keyboard.c) → [scan codes](hal/keys.c) → [separate lines](monitor/docs/README.md#two-inputs-at-one-prompt) → [preview](display/text.c) |
 | Where does `CREATE SOURCE 64K` get its RAM? | [Buffer walkthrough](monitor/docs/README.md#follow-a-named-buffer) | [Commands](monitor/monitor.c) → [reservations and byte bounds](monitor/buffers.c) → [lifetime tests](monitor/tests/test_buffers.c) |

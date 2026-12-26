@@ -44,7 +44,9 @@ struct media {
     uint32_t id;
     uint8_t removable, present, partition, read_only, caching;
     uint32_t size, alignment;
+    uint64_t last_block;
 };
+static_assert(offsetof(struct media, last_block) == 24);
 struct block_io { uint64_t revision; struct media *media; };
 
 // These look like ordinary C functions. The linker resolves each name to
@@ -101,15 +103,19 @@ static bool disk_source(void) {
         return false;
     // Read logical block 1 of the whole disk through firmware. The 512-byte
     // sector size is a constraint of this test disk. The native driver
-    // later reads the GPT independently. Here we record only the GUID.
+    // later reads the GPT independently. Retain the original header
+    // and the device capacity even when the firmware path has no EUI.
     struct block_io *io = interface;
-    if (!io || !io->media || io->media->partition || io->media->size != sizeof sector
+    if (!io || !io->media || !io->media->present || io->media->last_block == UINT64_MAX
+        || io->media->last_block < 2 || io->media->partition || io->media->size != sizeof sector
         || io->media->alignment > PAGE
         || firmware_read(io, io->media->id, 1, sizeof sector, sector)) return false;
     uint64_t signature;
     __builtin_memcpy(&signature, sector, 8);
     if (signature != 0x5452415020494645) return false; // "EFI PART" in memory
     // The GPT header stores the 16-byte disk GUID at byte 56.
+    info.disk_blocks = io->media->last_block + 1;
+    __builtin_memcpy_inline(info.disk_header, sector, sizeof info.disk_header);
     __builtin_memcpy(info.disk_guid, sector + 56, sizeof info.disk_guid);
     return true;
 }

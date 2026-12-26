@@ -287,6 +287,9 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     struct boot_route route;
     if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
+    state->dma.nsid = route.nsid;
+    // Configuration dword zero carries the PCI vendor in its low half.
+    state->dma.pci_vendor = (uint16_t)config(nvme, 0);
     state->video_requester = vga;
     if (!state->acpi.dmar.bytes) stop("VT-d missing or unsupported");
     if (!state->acpi.madt.bytes || !q35_madt((const uint8_t *)state->acpi.madt.base, state->acpi.madt.bytes,
@@ -320,6 +323,10 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
 
 #define CTRL32(offset) (*(volatile uint32_t *)(state->nvme_bar + (offset)))
 #define CTRL64(offset) (*(volatile uint64_t *)(state->nvme_bar + (offset)))
+
+uint32_t driver_namespace(const struct machine *state) {
+    return state->dma.nsid;
+}
 
 void driver_dma_start(const struct machine *state, uintptr_t frames[5], bool io) {
     check_driver_binding(state, false);

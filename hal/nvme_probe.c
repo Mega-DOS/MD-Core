@@ -7,6 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dma.h"
+#include "q35/identity.h"
 #include "cpu.h"
 #include "nvme_regs.h"
 
@@ -70,16 +71,6 @@ static bool identify(uintptr_t base, unsigned slot, uintptr_t destination) {
     return false;
 }
 
-static bool known_controller(void) {
-    // Identify Controller starts with a little-endian PCI vendor ID.
-    // Bytes 4..23 are the serial padded with spaces on the right.
-    const char serial[] = "MD0001              ";
-    if (pages.answer[0] != 0x36 || pages.answer[1] != 0x1b) return false;
-    for (unsigned i = 0; i < 20; ++i)
-        if (pages.answer[i + 4] != serial[i]) return false;
-    return true;
-}
-
 static bool intact(const volatile uint8_t *page, uint8_t marker) {
     for (unsigned i = 0; i < PAGE; ++i)
         if (page[i] != marker) return false;
@@ -88,11 +79,12 @@ static bool intact(const volatile uint8_t *page, uint8_t marker) {
 
 static const char *exercise(uintptr_t base, struct dma_proof *proof) {
     if (!start_admin(base, &proof->unit)) return "NVMe admin queues";
-    if (!identify(base, 0, proof->answer) || !vtd_clean(&proof->unit) || !known_controller())
+    // A stale page or a vendor dword alone must never count as success.
+    // Save the fixed-width identity before reusing this DMA answer page.
+    for (unsigned i = 0; i < PAGE; ++i) pages.answer[i] = 0xa5;
+    if (!identify(base, 0, proof->answer) || !vtd_clean(&proof->unit)
+        || !controller_reply(pages.answer, proof->pci_vendor, &proof->controller))
         return "DMA allowed write";
-    for (unsigned i = 0; i < sizeof proof->serial - 1; ++i)
-        proof->serial[i] = pages.answer[i + 4];
-    proof->serial[sizeof proof->serial - 1] = 0;
     uintptr_t guard = (uintptr_t)pages.guard;
     if (!identify(base, 1, guard) || !vtd_denied(proof, &proof->outside, guard)
         || !intact(pages.guard, 0xa5)) return "DMA outside grant";

@@ -30,8 +30,9 @@ firmware identifier, distinct from a [kernel handle](../../microkernel/GLOSSARY.
    temporarily hide that partition node in our copy to find its parent disk.
 3. The firmware [Block I/O protocol](https://uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html)
    reads the disk's second sector. Its [GPT header](https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html)
-   identifies the disk. The same sector number relative to the partition
-   would point somewhere else.
+   identifies the disk. Save the 92-byte header, disk GUID and whole-disk
+   block count. The same sector number relative to the partition would
+   point somewhere else.
 
 Try `MAP` later. Its first three lines came from these reads. They survive
 because the loader copied bytes while the firmware interfaces were valid.
@@ -67,7 +68,7 @@ put on the stack.
 
 Follow the result to `mode`, then `mode->info`. Copy the physical base,
 byte extent, width, height, pixels per scan line and format. A missing
-interface leaves a zero extent. This is version 2 of the private Stage 0
+interface leaves a zero extent. This is version 3 of the private Stage 0
 record. The [HAL](../../hal/docs/README.md#which-video-pages-are-safe)
 checks those numbers after exit. No firmware pointer goes with them.
 

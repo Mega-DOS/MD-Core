@@ -52,7 +52,11 @@ the physical addresses can move. No mapping includes the MSI-X pages.
 It clears five reserved image pages, each 4 KiB. Only READ receives all
 five. Both identification fixtures use the admin pair and the answer
 page. The other two slots stay absent from the CPU and device maps.
-The HAL returns physical addresses for the kernel to map. The device
+READ also receives five CPU-only report pages starting at `40207000`.
+They carry the request and copies of the header, requested sector and
+16 KiB entry array. Identify needs just the first page. None of the
+report frames can appear in a DMA slot. The HAL returns physical
+addresses for the kernel to map. The device
 sees a different address space. The startup probe and driver share
 [register offsets and queue requirements](../nvme_regs.h).
 

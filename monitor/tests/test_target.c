@@ -137,7 +137,7 @@ struct input console_read(void) {
 }
 
 // No device transfer or handoff should occur during this script.
-const char *board_disk_serial(const struct machine *state) { (void)state; abort(); }
+const struct nvme_identity *board_disk_controller(const struct machine *state) { (void)state; abort(); }
 uint16_t board_disk_requester(const struct machine *state) { (void)state; abort(); }
 void cpu_print_driver_result(const struct process_result *event) { (void)event; abort(); }
 struct process_result process_driver(const struct machine *s, enum nvme_operation mode, uint64_t lba) {

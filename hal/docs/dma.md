@@ -117,8 +117,11 @@ writes the new queue tail to the **doorbell**, a register at offset
 attempts the transfer and writes a 16-byte completion. The HAL polls for
 its phase bit, command ID and queue position with a bounded wait.
 
-1. **Allow.** Require successful completion, no fault, vendor `1B36` and
-   serial `MD0001` in the answer page.
+1. **Allow.** Fill the answer page with `A5`. Require a successful
+   completion, no fault and a [controller reply](../q35/identity.h)
+   matching the live PCI vendor. The serial, model and firmware fields
+   must all contain printable data. Copy all 72 identity bytes, including
+   serial padding, for comparison with the later driver reply.
 2. **Deny.** Target the next page, filled with `A5`. Require the matching
    write fault and all 4,096 bytes unchanged. Save the fault and acknowledge
    it so the next attempt must produce fresh evidence.

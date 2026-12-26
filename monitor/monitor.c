@@ -428,7 +428,7 @@ static void storage(const struct machine *state, const struct handoff *boot,
     const struct nvme_report *r = event.data;
     if (!r) { cpu_print_driver_result(&event); return; }
     if (mode == NVME_READ_BLOCK) {
-        if (!boot_match(boot, r, board_disk_serial(state), lba,
+        if (!boot_match(boot, r, board_disk_controller(state), lba,
                         board_disk_requester(state))) {
             text("READ refused Boot identity mismatch\r\n");
             return;
@@ -437,9 +437,14 @@ static void storage(const struct machine *state, const struct handoff *boot,
         for (unsigned i = 0; i < sizeof r->data; i += 32) bytes(r->data + i, 32);
         return;
     }
+    if (r->mode != NVME_IDENTIFY
+        || !identity_match(boot, r, board_disk_controller(state), board_disk_requester(state))) {
+        text("NVMe refused Boot identity mismatch\r\n");
+        return;
+    }
     text("NVMe ");
-    for (unsigned i = 0; i < sizeof r->serial && r->serial[i] != ' '; ++i)
-        character(r->serial[i]);
+    unsigned length = nvme_serial_length(&r->controller);
+    for (unsigned i = 0; i < length; ++i) character(r->controller.serial[i]);
     text(" NS "); number(r->nsid, 10);
     text(" blocks "); number(r->blocks, 10);
     text(" bytes "); number(r->block_bytes, 10);

@@ -1,13 +1,20 @@
 """tools/check_storage.py  |  Exercise the ring 3 NVMe driver over COM1.
 
-Use only the disposable Q35 disk. See ../driver/docs/README.md.
+Use the disposable Q35 disks for identity, read and media-replacement
+checks. See ../driver/docs/README.md.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
+from pathlib import Path
+from struct import pack_into, unpack_from
+import tempfile
+from zlib import crc32
+
 from artifacts import upload
 from check_guest import require
 from check_driver_dma import check_live_binding, check_driver_dma
+from disk import ESP_TYPE
 from program import EXIT, executable
 
 
@@ -25,8 +32,8 @@ def check_retired_bar(port):
     print("RUN    ordinary program denied the retired NVMe register mapping")
 
 
-def check_driver(port):
-    identity = b"NVMe MD0001 NS 1 blocks 135168 bytes 512"
+def check_driver(port, *, serial="MD0001", nsid=1, blocks=135168):
+    identity = f"NVMe {serial} NS {nsid} blocks {blocks} bytes 512".encode("ascii")
     # Timer vector 80 interrupted the driver before it could exit.
     # A driver stop must neither invent an exit code nor offer CONT.
     reply = check_live_binding(port, interrupt=True)
@@ -45,11 +52,21 @@ def check_driver(port):
         print(reply.decode().strip())
 
 
+def fixture_esp(disk):
+    # Read the generated host fixture, independently of what the guest
+    # reports. GPT gives the entry table location and the fixed-size records.
+    table, count, size = unpack_from("<QII", disk, 512 + 72)
+    esp, = [offset for offset in range(table * 512, table * 512 + count * size, size)
+            if disk[offset:offset + 16] == ESP_TYPE]
+    return esp
+
+
 def check_read(port, disk):
-    # Use two known nonempty sectors with different contents. The backup
+    # Use known nonempty sectors with different contents. The backup
     # header also proves that the last legal block can be requested.
     blocks = len(disk) // 512
-    for lba in (1, 2048, blocks - 1):
+    first, = unpack_from("<Q", disk, fixture_esp(disk) + 32)
+    for lba in (0, 1, first, blocks - 1):
         sector = disk[lba * 512:(lba + 1) * 512]
         rows = [sector[i:i + 32].hex().upper() for i in range(0, 512, 32)]
         expected = f"READ {lba} OK 512 bytes\r\n" + "\r\n".join(rows) + "\r\n"
@@ -58,7 +75,10 @@ def check_read(port, disk):
                  else port.line(f"READ {lba}".encode()))
         require(expected.encode() + b"*" == reply,
                 f"Guest bytes differ from the fixture at LBA {lba}")
-        require(statistics(port) - before == 3 * 512, "Expected three native reads")
+        # One primary header, the 32-sector array in four 8-sector reads,
+        # and the requested sector. For LBA 1 the last read is intentional.
+        require(statistics(port) - before == 34 * 512,
+                f"Unexpected media read size for LBA {lba}")
         check_driver_dma(port)
         print(f"READ   LBA {lba}, all 512 bytes match the host")
     before = statistics(port)
@@ -79,38 +99,43 @@ def statistics(port):
 
 
 def check_mismatch(port, disk):
-    """Keep the running guest, controller and namespace. Change the disk GUID."""
-    from pathlib import Path
-    from struct import pack_into
-    import tempfile
-    from zlib import crc32
-
-    other = bytearray(disk)
-    for start in (512, len(other) - 512):
-        other[start + 56] ^= 1
-        pack_into("<I", other, start + 16, 0)
-        pack_into("<I", other, start + 16, crc32(other[start:start + 92]))
+    """Keep the running guest, controller and namespace while changing the media."""
+    esp = fixture_esp(disk)
+    first, = unpack_from("<Q", disk, esp + 32)
     with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "other.raw"
-        path.write_bytes(other)
         # Put a fresh, empty overlay over the disposable disk. QMP
-        # can now replace its backing with a different read-only file.
+        # can now replace its backing with either read-only fixture.
         overlay = str(Path(work) / "test.qcow2")
         port.execute("blockdev-snapshot-sync", **{"device": "d", "snapshot-file": overlay,
                      "snapshot-node-name": "switch", "format": "qcow2"})
         node, = [n for n in port.execute("query-named-block-nodes")
                  if n["drv"] == "file" and n["file"] == overlay]
-        port.execute("blockdev-add", **{"node-name": "other", "driver": "raw", "read-only": True,
-                     "file": {"driver": "file", "filename": str(path)}})
-        port.execute("blockdev-reopen", options=[{"node-name": "switch", "driver": "qcow2",
-                     "file": node["node-name"], "backing": "other"}])
-        before = statistics(port)
-        result = port.line(b"READ 2048")
-        # QEMU can announce this host-side format on stdio. Only allow
-        # the notice naming this specific overlay, before the guest reply.
-        if result.startswith(f"Formatting '{overlay}', fmt=qcow2 ".encode()):
-            result = result.partition(b"\n")[2]
-        require(result == b"READ refused Boot identity mismatch\r\n*", f"Wrong disk: {result[:80]!r}")
-        require(statistics(port) > before and path.read_bytes() == other, "Backing disk changed")
-        check_driver_dma(port)
-        print("READ   replaced GPT disk refused, no writes or discards")
+        for replacement in ("disk-guid", "entry-crc"):
+            other = bytearray(disk)
+            if replacement == "disk-guid":
+                for start in (512, len(other) - 512):
+                    other[start + 56] ^= 1
+                    pack_into("<I", other, start + 16, 0)
+                    pack_into("<I", other, start + 16, crc32(other[start:start + 92]))
+            else:
+                # Change the name in the primary entry. Both GUIDs and
+                # the geometry still match, but the array CRC is stale.
+                other[esp + 56] ^= 1
+            path = Path(work) / f"{replacement}.raw"
+            path.write_bytes(other)
+            port.execute("blockdev-add", **{"node-name": replacement, "driver": "raw",
+                         "read-only": True, "file": {"driver": "file", "filename": str(path)}})
+            port.execute("blockdev-reopen", options=[{"node-name": "switch", "driver": "qcow2",
+                         "file": node["node-name"], "backing": replacement}])
+            before = statistics(port)
+            result = port.line(f"READ {first}".encode())
+            # QEMU can announce this host-side format on stdio. Only allow
+            # the notice naming this specific overlay, before the guest reply.
+            if result.startswith(f"Formatting '{overlay}', fmt=qcow2 ".encode()):
+                result = result.partition(b"\n")[2]
+            require(result == b"READ refused Boot identity mismatch\r\n*",
+                    f"Unexpected result for {replacement}: {result[:80]!r}")
+            require(statistics(port) > before and path.read_bytes() == other,
+                    "Backing disk changed or the driver did not read it")
+            check_driver_dma(port)
+            print(f"READ   replacement with changed {replacement} refused, no writes or discards")

@@ -2,7 +2,7 @@
 
 *Co-authored by Mega-DOS contributors and OpenAI Codex.*
 
-Run `TEST NVME` on the disposable Q35 guest. The controller should report
+Run `TEST NVME` on the default disposable Q35 guest. It should report
 serial MD0001 and namespace 1 should contain 135168 blocks of 512 bytes.
 Run `TEST DRIVERFAULT` and expect a fault at 40204000. Try `TEST NVME`
 again. A second identification exercises a fresh launch after the fault.
@@ -20,10 +20,11 @@ These hexadecimal addresses refer to two separate views of the same pages.
 | 40205000 | 20003000 | I/O completions |
 | 40206000 | 20004000 | Device answer |
 | 40207000 | | Private request and result |
+| 40208000–4020BFFF | | Extra private report space for READ |
 
 The I/O queue pair is present only during a block read. Both identification
-tests leave those two slots empty in both address spaces. The report page
-is private to the CPU in every mode.
+tests leave those two slots empty in both address spaces. All report pages
+are private to the CPU.
 
 The kernel and HAL have already stopped firmware access and restricted
 the controller's DMA. The driver programs fresh queue addresses. Each
@@ -31,7 +32,11 @@ doorbell is a register that tells the controller how far the CPU has
 advanced in one queue. The CPU fills a command before ringing its doorbell
 and waits for the controller to change the phase bit in the completion.
 The controller can now overwrite its answer on the next command, so copy
-the serial before asking about namespace 1.
+the complete controller identity before selecting the firmware
+namespace. Identify Active Namespace List must return that ID when
+starting immediately before it. [Identify Namespace](../namespace.h)
+then supplies capacity, EUI-64 and the active block format. Only
+512-byte blocks without metadata or protection information are supported.
 
 Mode 0 requests identification and normal shutdown. Mode 1 identifies
 the namespace, pauses briefly for the host to inspect the mapping and
@@ -77,22 +82,23 @@ Try `READ 1`. Its first eight bytes spell EFI PART in ASCII
 (`4546492050415254`). Try `READ 2048` for the start of the EFI partition.
 `READ 135168` should report a range error because counting begins at zero.
 
-Mode 2 checks the requested address against the namespace size before
-creating I/O queues. Queue zero accepts administrative commands such as
-Identify. Queue one accepts only the driver's three Read commands here.
-The driver creates the completion queue first so that the submission
-queue has a destination for replies. It polls both with interrupts masked.
+Mode 2 checks the requested address before creating I/O queues.
+An out-of-range request returns 2 after a clean shutdown with no media
+reads. Queue zero handles administration. Queue one accepts six Read
+commands. The first fetches the primary GPT header. Its
+[checked geometry](../gpt.h) selects the entry array. Four reads of
+eight blocks each fill the same 4 KiB DMA page in turn. The driver
+copies each chunk into its private report before asking for the next.
+The final command reads the operator's sector.
 
-Each Read fills the same answer page. The driver copies block 1 (primary
-GPT header), block 2 (first partition entries) and the requested block
-into separate fields before returning. The kernel can check the fixture
-identity before showing the result. The host compares all 512 bytes of
-several reads with the original [disk](../../tools/check_storage.py).
-The driver returns 2 for an out-of-range block after a clean shutdown.
+After retirement the [monitor](../../monitor/disk.c) compares the entire
+72-byte controller identity, namespace, EUI, block count and primary
+header against independent startup evidence. It checks the header and
+array CRCs, then selects the firmware partition number using the entry
+stride. Occupied partitions must have unique identities and disjoint
+ranges. The selected ESP must match the boot GUID and extent.
 
-The [identity check](../../monitor/disk.c) compares the firmware path,
-controller serial, namespace ID and EUI bytes, disk and ESP GUIDs, block
-size and partition extent before displaying bytes. The EUI is zero on
-this fixture and cannot identify a disk by itself. Only this fixed GPT
-layout is supported. This check provides no general GPT repair, integrity
-validation or write authorization. See [the live disk substitution](../../tools/docs/README.md#how-to-check-native-reads).
+This reader supports revision 1.0 headers of 92 bytes and a 16 KiB
+entry array. The fixed bound keeps one transaction within the private
+report and queue depth. There is no GPT repair, authentication or
+write support. See [the live disk substitution](../../tools/docs/README.md#how-to-check-native-reads).

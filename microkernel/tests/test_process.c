@@ -48,7 +48,10 @@ struct cpu_event cpu_step(void) {
     assert(stack[0] == (next ? 0xa5 : 0));
     stack[0] = 0xa5;
     // Even a failed driver may have written plausible bytes before it stopped.
-    if (bound) bound->data[0] = 0x71;
+    if (bound) {
+        bound->data[0] = 0x71;
+        bound->entries[GPT_MAX_BYTES - 1] = 0xaa;
+    }
     awaiting_answer = script[next].reason == CPU_CALL;
     return script[next++];
 }
@@ -87,9 +90,15 @@ unsigned cpu_stage_driver(void) {
     return 3;
 }
 
+uint32_t driver_namespace(const struct machine *state) {
+    assert(user_ready(state));
+    return 7;
+}
+
 void driver_bind(const struct machine *state, uintptr_t report, bool io) {
     assert(user_ready(state) && !bound && !mapped && io);
     bound = (struct nvme_report *)report;
+    assert(bound->nsid == 7 && !bound->entries[GPT_MAX_BYTES - 1]);
     assert(bound->mode == NVME_READ_BLOCK && bound->lba == 1 && !bound->data[0]);
 }
 

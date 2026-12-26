@@ -215,7 +215,8 @@ def check_live_binding(port, *, interrupt=False, read=False):
             table = descend(table, slot)
         dma = physical(port, table, count=512)
         slots = [0, 1, 2, 3, 4] if read else [0, 1, 4]
-        require([i for i, p in enumerate(cpu) if p] == [0, 1, *(2 + i for i in slots), 7],
+        reports = list(range(7, 12)) if read else [7]
+        require([i for i, p in enumerate(cpu) if p] == [0, 1, *(2 + i for i in slots), *reports],
                 "Unexpected CPU grant during driver run")
         require([i for i, p in enumerate(dma) if p] == slots,
                 "Unexpected DMA grant during driver run")
@@ -227,6 +228,10 @@ def check_live_binding(port, *, interrupt=False, read=False):
             require(page & 7 == (7 if rights == 1 else 5) and page >> 63,
                     "Wrong CPU permissions for a queue or answer")
             require(dma[index] == (page & 0xffffffffff000) | rights, "DMA mapping or rights")
+        private = {cpu[i] & 0xffffffffff000 for i in reports}
+        require(len(private) == len(reports) and all(cpu[i] & 7 == 7 and cpu[i] >> 63 for i in reports)
+                and private.isdisjoint(entry & 0xffffffffff000 for entry in dma if entry),
+                "Private report pages overlap a DMA grant or have incorrect permissions")
         queues = "admin and I/O queues" if read else "admin queues"
         print(f"QMP    live requester {sid:X} grants only {queues} and answer for DMA")
         if interrupt:

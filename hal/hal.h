@@ -7,6 +7,7 @@
 
 #pragma once
 #include "console.h"
+#include "../driver/nvme.h"
 #include "q35/msix.h"
 #include "q35/madt.h"
 #include "q35/resources.h"
@@ -25,7 +26,9 @@ struct dma_proof {
     uint64_t root, answer;
     struct dma_fault outside, revoked;
     uint8_t requester; // One segment, bus zero. The low byte selects a context.
-    char serial[7]; // The six significant bytes of the pinned serial and a NUL.
+    uint16_t pci_vendor;
+    uint32_t nsid;
+    struct nvme_identity controller;
 };
 
 // Numeric extents only. Parse their contents before replacing the

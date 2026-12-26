@@ -1,6 +1,6 @@
 // monitor/disk.h  |  Match a native read against the temporary boot disk.
 //
-// Use only on the single-partition Q35 fixture. See ../driver/docs/README.md.
+// Validate the selected Q35 boot partition. See ../driver/docs/README.md.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
@@ -8,5 +8,7 @@
 #include "../boot/stage0.h"
 #include "../driver/nvme.h"
 
+bool identity_match(const struct handoff *boot, const struct nvme_report *report,
+                    const struct nvme_identity *controller, uint16_t requester);
 bool boot_match(const struct handoff *boot, const struct nvme_report *report,
-                const char *serial, uint64_t block, uint16_t requester);
+                const struct nvme_identity *controller, uint64_t block, uint16_t requester);

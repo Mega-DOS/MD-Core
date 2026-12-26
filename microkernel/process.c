@@ -16,9 +16,10 @@ alignas(PAGE) static uint8_t stack[PAGE];
 // A new Process launch clears it before any new data can be published.
 alignas(PAGE) static union {
     struct nvme_report value;
-    uint8_t bytes[PAGE];
+    uint8_t bytes[NVME_REPORT_PAGES * PAGE];
 } report;
-static_assert(sizeof report == PAGE);
+static_assert(sizeof report == NVME_REPORT_PAGES * PAGE);
+static_assert(offsetof(struct nvme_report, entries) < PAGE);
 // A5 places a 16-byte entry for each live grant after its 48-byte
 // header. Keep the rest of this user-readable page free of kernel data.
 struct stream_grant {
@@ -41,11 +42,12 @@ static_assert(offsetof(struct launch, stream) == 48);
 alignas(PAGE) static struct launch record =
     {0x504c444d, 1, 48, 48, 0, 3 * PAGE, 3 * PAGE, 0, 0, 0, {}, {}};
 // Both driver modes own the private report page. Identify adds three
-// DMA pages. Only READ adds a submission and completion queue for I/O.
+// DMA pages. READ adds two I/O queues and four private report pages
+// for the GPT array. No report page is ever a DMA destination.
 alignas(PAGE) static const struct launch admin_record =
     {0x504c444d, 1, 48, 48, 0, 7 * PAGE, 7 * PAGE, 0, 0, 0, {}, {}};
 alignas(PAGE) static const struct launch read_record =
-    {0x504c444d, 1, 48, 48, 0, 9 * PAGE, 9 * PAGE, 0, 0, 0, {}, {}};
+    {0x504c444d, 1, 48, 48, 0, (8 + NVME_REPORT_PAGES) * PAGE, (8 + NVME_REPORT_PAGES) * PAGE, 0, 0, 0, {}, {}};
 static_assert(sizeof record == PAGE);
 
 static void clear(void *p, size_t size) {
@@ -277,6 +279,7 @@ struct process_result process_driver(const struct machine *state, enum nvme_oper
     const struct launch *launch = io ? &read_record : &admin_record;
     prepare(cpu_stage_driver(), launch->length, true);
     report.value.mode = mode;
+    report.value.nsid = driver_namespace(state);
     report.value.lba = lba;
     driver_bind(state, (uintptr_t)&report, io);
     user_map(state, launch, (uintptr_t)stack);

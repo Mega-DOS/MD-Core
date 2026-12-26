@@ -382,9 +382,11 @@ also compare the framebuffer with COM1 after a keyboard continuation.
 tests, two interruptions of an uploaded loop and driver teardown checks.
 See `.build/process.png` and `.build/read.png`. The [host](../check_storage.py)
 compares every byte from `READ 1`, `READ 2048` and `READ 135167` against
-the same in-memory disk used to start the guest. QMP must count three
-512-byte reads each time, covering the header, partition entry and
-requested block. The first out-of-range block must cause zero media reads.
+the same in-memory disk used to start the guest. Each success transfers
+34 sectors of 512 bytes, covering the header, all 32 sectors of the
+partition array and the requested block. The independent alternate
+fixture selects namespace 7 and partition 7. It moves the primary array
+to LBA 8 and the ESP to LBA 4096 and changes both GUIDs and the serial. The first out-of-range block must cause zero media reads.
 
 For the final test QMP adds an empty overlay to the temporary drive.
 Change its backing to a second read-only copy with a different disk GUID
@@ -477,11 +479,17 @@ The [host check](../check_dma.py) compares three observations.
 
 Then boot without the IOMMU, with `dma-drain=off`, with
 `dma-translation=off`, with a device translation cache,
-with scalable mode and with the controller serial changed to `MD0002`.
-The last boot exercises a failure after the permitted transfer. Each must
+and with scalable mode. Each must
 report its specific `STOP` over COM1 and reset without a monitor banner or
 prompt. The runner treats a timeout or emulator startup failure as a failed
 test.
+
+Changing the serial by itself is valid. The alternate storage boot repeats
+all three DMA checks with a 20-byte serial. The [storage checks](../check_storage.py)
+then compare reads against the host and replace the running default
+guest's backing with a changed disk GUID and a corrupted GPT entry array
+in turn. Each replacement must produce a boot identity mismatch with no
+data, writes or discards.
 
 ## How to check the display
 

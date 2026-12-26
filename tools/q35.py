@@ -10,6 +10,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import argparse
 import array
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -270,7 +271,7 @@ class Console:
 
 @contextmanager
 def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iommu",
-          nvme_serial="MD0001", nvme_slot=1):
+          nvme_serial="MD0001", nvme_slot=1, nvme_nsid=None, nvme_eui64=0):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / "disk.raw").write_bytes(disk)
@@ -283,12 +284,21 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
             # Attach a GPT disk behind NVMe and let OVMF load the application.
             # The snapshot and private variable store keep each boot disposable.
             # A guest reset ends QEMU so a reboot cannot look like recovery.
+            controller = f"nvme,serial={nvme_serial},bus=pcie.0,addr={nvme_slot:#x}"
+            if nvme_nsid is None:
+                storage = ["-device", controller + ",drive=d,bootindex=1"]
+            else:
+                # Attach the disk as an explicit namespace so firmware sees
+                # its configured NSID and EUI-64 in the loaded device path.
+                storage = ["-device", controller + ",id=loader",
+                           "-device", f"nvme-ns,bus=loader,drive=d,nsid={nvme_nsid},"
+                                      f"eui64={nvme_eui64:#x},bootindex=1"]
             args = [qemu, *MACHINES["q35"].arguments(),
                     *(("-device", iommu) if iommu else ()),
                     "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
                     "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
-                    "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr={nvme_slot:#x},drive=d,bootindex=1",
+                    *storage,
                     "-chardev", f"stdio,id={COM1},mux=off,signal=off", "-serial", f"chardev:{COM1}",
                     "-chardev", f"socket,id=qmp,fd={child.fileno()}", "-mon", "chardev=qmp,mode=control",
                     *extra]
@@ -519,9 +529,38 @@ def main():
     check_dma(guest, base, vga, BUILD, BANNER)
     check_native(base, vga)
     check_moved(base)
+    inputs["alternate_disk_sha256"] = check_alternate_storage(engine, image)
     inputs["boots"] = {"serial": serial, "vga": display}
     evidence(args.record, inputs, [serial["prompt"], display["prompt"]])
     print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
+
+
+def check_alternate_storage(engine, image):
+    """Boot a distinct controller identity, namespace and GPT layout."""
+    from check_dma import EVENTS, check_memory, check_trace
+    from check_guest import banner, nvme_requester, require
+    from check_storage import check_driver, check_read
+
+    serial, nsid, eui64 = "MD0001-ALT-123456789", 7, 0x0123456789abcdef
+    disk = disk_image(image, alternate=True)
+    digest = sha256(disk).hexdigest()
+    trace = BUILD / "alternate-storage.trace"
+    extra = ("-D", str(trace), *(arg for event in EVENTS for arg in ("-trace", event)))
+    print(f"\nAlternate GPT disk  {len(disk)} bytes  SHA-256 {digest}")
+    with guest(*engine, disk, extra=extra, nvme_serial=serial, nvme_nsid=nsid,
+               nvme_eui64=eui64) as port:
+        banner(port)
+        status = port.line(b"STATUS").decode()
+        answer, unit = check_memory(port, status, serial=serial)
+        check_trace(trace.read_text(), answer, nvme_requester(port), unit)
+        path = re.search(rb"^Device path ([0-9A-F]+)\r$", port.line(b"MAP"), re.M)
+        # The NVMe node stores a little-endian NSID followed by the exact
+        # eight EUI bytes returned by Identify Namespace.
+        node = bytes.fromhex("03 17 10 00") + nsid.to_bytes(4, "little") + eui64.to_bytes(8, "big")
+        require(path and node in bytes.fromhex(path[1].decode()), "Wrong firmware namespace path")
+        check_driver(port, serial=serial, nsid=nsid, blocks=len(disk) // 512)
+        check_read(port, disk)
+    return digest
 
 
 def check_moved(base):

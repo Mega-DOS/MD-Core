@@ -34,6 +34,7 @@ extern uint8_t user_code[PAGE];
 bool user_ready(const struct machine *state);
 void user_map(const struct machine *state, const void *record, uintptr_t stack);
 void user_unmap(void);
+uint32_t driver_namespace(const struct machine *state);
 void driver_bind(const struct machine *state, uintptr_t report, bool io);
 void driver_unbind(const struct machine *state);
 // Consume any pending console BREAK once, after completing the current call.

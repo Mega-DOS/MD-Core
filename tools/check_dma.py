@@ -18,7 +18,7 @@ TAKEOVER_EVENTS = ("vtd_dmar_enable", "vtd_dmar_fault", "vtd_iotlb_page_update",
 EVENTS = (*TAKEOVER_EVENTS, "pci_nvme_identify_ctrl", "pci_nvme_enqueue_req_completion")
 
 
-def check_memory(port, status):
+def check_memory(port, status, *, serial="MD0001"):
     unit = vtd_aperture(port)
     require(f"VT-d unit {unit.base:X}  IOTLB {unit.iotlb:X}  fault {unit.fault:X}\r\nVT-d root "
             in status, "STATUS does not match QMP VT-d aperture")
@@ -27,7 +27,7 @@ def check_memory(port, status):
     # The PASID field is unused on this legacy path, so ignore its value.
     match = re.search(
         r"VT-d root ([0-9A-F]+)  requester ([0-9A-F]+)  RAM mappings cleared\r\n"
-        r"Identify MD0001  allowed write ([0-9A-F]+)\r\n"
+        rf"Identify {re.escape(serial)}  allowed write ([0-9A-F]+)\r\n"
         r"Outside buffer ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n"
         r"After revoke   ([0-9A-F]+)  fault ([0-9A-F]+)  4 KiB intact\r\n", status)
     require(match, "Missing DMA records")
@@ -139,15 +139,13 @@ def check_dma(guest, base, vga, directory, banner_prefix):
                 "DMA alone must never authorize a missing program")
     check_trace(trace.read_text(), answer, sid, unit)
 
-    # Boot the exact same disk. The last case goes past VT-d setup,
-    # then fails the first command's identity check. None may prompt.
+    # None of these remapper profiles may reach the prompt.
     for options, reason in (
         (dict(iommu=None), "VT-d missing or unsupported"),
         (dict(iommu="intel-iommu,dma-drain=off"), "VT-d capabilities"),
         (dict(iommu="intel-iommu,dma-translation=off"), "VT-d capabilities"),
         (dict(iommu="intel-iommu,device-iotlb=on"), "VT-d routing"),
         (dict(iommu="intel-iommu,x-scalable-mode=on"), "VT-d capabilities"),
-        (dict(nvme_serial="MD0002"), "DMA allowed write"),
     ):
         with guest(*base, **options) as port:
             output, _ = port.proc.communicate(timeout=30)
