@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process test-target test-memory
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process test-target test-memory
 
 build:
 	python3 -B tools/build.py
@@ -22,8 +22,16 @@ portable:
 programs:
 	python3 -B tools/build_programs.py
 
+arm:
+	ARCH=aarch64 PLATFORM=virt python3 -B tools/build.py --negative
+	ARCH=aarch64 PLATFORM=virt python3 -Bu tools/virt.py --negative $(VIRT_ARGS)
+
 run: build
+ifeq ($(ARCH)/$(PLATFORM),aarch64/virt)
+	python3 -Bu tools/virt.py $(VIRT_ARGS)
+else
 	python3 -Bu tools/q35.py $(Q35_ARGS)
+endif
 
 display: build
 	python3 -Bu tools/q35.py --display $(Q35_ARGS)
@@ -102,5 +110,7 @@ endif
 	python3 -B tools/test_docs.py
 	python3 -B tools/test_build.py
 	python3 -B tools/test_ports.py
+	python3 -B tools/test_arm_stack.py
+	python3 -B tools/test_virt.py
 	python3 -B monitor/tests/test_serial_protocol.py
 	python3 -Bu tools/q35.py --test $(Q35_ARGS)

@@ -25,7 +25,7 @@ import time
 
 from artifacts import file_command
 from disk import disk_image
-from ports import BUILD, ROOT, check_pe, selected
+from ports import BUILD, ROOT, check_efi, selected
 from screen import capture, save_screen
 
 UTM = Path("/Applications/UTM.app/Contents")
@@ -374,9 +374,9 @@ def main():
     demonstration = args.recovery or args.artifacts
     if demonstration and (args.billy or args.test or args.display or args.dma or args.native):
         parser.error("A demonstration can run alone or with --serial or --keyboard")
-    port_config = selected()
+    port_config = selected(q35_only=True)
     image = (port_config.output / "monitor.efi").read_bytes()
-    check_pe(image, port_config.cpu, "monitor.efi")
+    check_efi(image, port_config.cpu, "monitor.efi")
     qemu = emulator()
     resources = args.resources
     code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"

@@ -83,6 +83,15 @@ int main(void) {
     record = UINT64_MAX - 7;
     reject_and_reset();
 
+    // ArmVirt appends low MMIO after high RAM. Descriptor order is
+    // unrelated to ownership. Overlaps must still fail in that order.
+    struct region first;
+    memcpy(&first, boot.map, sizeof first);
+    describe(0, (struct region){.type = 11, .base = device, .pages = 2});
+    describe(6, first);
+    accept();
+    describe(6, (struct region){.type = 11, .base = device, .pages = 2});
+    reject_and_reset();
     boot.map_bytes--;
     reject_and_reset();
     boot.map_bytes = (MAP_BYTES / boot.stride + 1) * boot.stride;

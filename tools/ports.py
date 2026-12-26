@@ -38,12 +38,12 @@ CPUS = {
                                     "hal/entry.S", "hal/switch.S", "hal/handoff.S",
                                     "hal/x86_64/execution.c", "hal/x86_64/presentation.c",
                                     "hal/protection.c"), 16384),
-    "aarch64": CPU("aarch64", 0xaa64, (), 16384),
+    "aarch64": CPU("aarch64", 0xaa64, ("hal/aarch64/efi.S", "hal/aarch64/takeover.S"), 16384),
 }
 BOARDS = {
     "q35": ("hal/q35.c", "hal/q35/timer.c", "hal/q35/evidence.c", "hal/video.c", "hal/serial.c",
             "hal/keyboard.c", "hal/nvme_probe.c", "hal/vtd.c"),
-    "virt": (),
+    "virt": ("hal/virt/start.c",),
 }
 UEFI = ("boot/loader.c", "boot/map.c")
 # Selected for both CPU and board independently of their native entry
@@ -63,17 +63,21 @@ class Port:
         return BUILD / f"{self.cpu.arch}-{self.platform}"
 
     def sources(self):
-        return sorted(Path(p) for p in CORE + UEFI + self.cpu.sources + BOARDS[self.platform])
+        # The first Arm milestone ends before device or user execution.
+        shared = CORE if self.platform == "q35" else ("microkernel/memory.c",)
+        return sorted(Path(p) for p in shared + UEFI + self.cpu.sources + BOARDS[self.platform])
 
     def includes(self):
         return ["-I", f"hal/{self.cpu.arch}", "-I", f"hal/{self.platform}"]
 
 
-def selected():
+def selected(*, q35_only=False):
     arch = os.getenv("ARCH", "x86_64")
     board = os.getenv("PLATFORM", "q35")
     if (arch, board) == ("aarch64", "virt"):
-        raise SystemExit("aarch64/virt reserved: Arm boot needs native UEFI entry, board support and stack checks")
+        if q35_only:
+            raise SystemExit("aarch64/virt: monitor and user programs are Q35 only")
+        return Port(CPUS[arch], board)
     if (arch, board) != ("x86_64", "q35"):
         raise SystemExit(f"Unsupported CPU/board pair {arch}/{board}")
     return Port(CPUS[arch], board)
@@ -100,8 +104,34 @@ def check_pe(data, cpu, unit):
     raise ValueError(f"{unit}: expected {cpu.arch} PE image")
 
 
+def check_efi(data, cpu, unit):
+    check_pe(data, cpu, unit)
+    pe, = unpack_from("<I", data, 60)
+    sections, = unpack_from("<H", data, pe + 6)
+    size, = unpack_from("<H", data, pe + 20)
+    opt = pe + 24
+    table = opt + size
+    if (size < 112 or table + 40 * sections > len(data)
+            or unpack_from("<H", data, opt)[0] != 0x20b
+            or unpack_from("<H", data, opt + 68)[0] != 10):
+        raise ValueError(f"{unit}: expected {cpu.arch} PE32+ EFI application")
+    # The entry must name initialized executable bytes of the selected
+    # file, never alignment padding or a writable data page.
+    entry, = unpack_from("<I", data, opt + 16)
+    for sh in range(table, table + 40 * sections, 40):
+        length, rva, raw, offset = unpack_from("<IIII", data, sh + 8)
+        flags, = unpack_from("<I", data, sh + 36)
+        if (rva and rva <= entry < rva + min(length, raw)
+                and table + 40 * sections <= offset and offset + raw <= len(data)
+                and flags & 0xa0000000 == 0x20000000
+                and (cpu.arch != "aarch64" or entry % 4 == 0)):
+            return
+    raise ValueError(f"{unit}: invalid {cpu.arch} EFI entry")
+
+
 def publish(port, image):
-    check_pe(image.read_bytes(), port.cpu, image.name)
+    verify = check_efi if image.suffix == ".efi" else check_pe
+    verify(image.read_bytes(), port.cpu, image.name)
     path = port.output / image.name
     image.replace(path)
     # Keep traditional terminal paths for the original Q35 port only.

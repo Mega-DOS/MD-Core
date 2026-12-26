@@ -1,6 +1,6 @@
 // boot/loader.c  |  Build the last record the kernel will receive from firmware.
 //
-// OVMF starts efi_main on its own stack. We can ask about the boot disk
+// UEFI starts efi_main on its own stack. We can ask about the boot disk
 // until ExitBootServices succeeds. The selected CPU supplies the terminal
 // halt and stack entry. See docs/README.md for the call path.
 //
@@ -8,15 +8,20 @@
 
 #include "stage0.h"
 #include "cpu.h"
+#include "firmware.h"
 
 // Firmware owns these binary layouts. Skip unused fields without moving
-// the ones we need. Each uint64_t placeholder consumes one x64 slot.
+// the ones we need. Each uint64_t placeholder consumes one 64-bit slot.
 // GUIDs are 16-byte identifiers. Two little-endian halves make it easy
 // to compare their in-memory bytes without formatting a string.
 struct guid { uint64_t lo, hi; };
 struct config { struct guid id; uint64_t table; };
 struct system_table {
-    uint64_t header[11], runtime, boot, count;
+    uint64_t signature;
+    uint32_t revision, header_size;
+    uint64_t checksum, vendor;
+    uint32_t firmware_revision, padding;
+    uint64_t reserved[6], runtime, boot, count;
     struct config *tables;
 };
 struct loaded_image {
@@ -28,7 +33,7 @@ struct loaded_image {
 static_assert(offsetof(struct loaded_image, base) == 64);
 static_assert(offsetof(struct system_table, boot) == 96);
 
-// efi.S reads these globals with RIP-relative loads. Only the copied info
+// The selected EFI stubs read these globals. Only the copied info
 // record and the new stack are inputs to the kernel. A firmware handle or
 // service pointer would have no useful lifetime in the command loop.
 uint64_t boot_services, runtime_services;
@@ -57,7 +62,7 @@ uint64_t firmware_exit(void *, uint64_t);
 
 // A UEFI device path is a chain of variable-sized records. Each begins
 // with type, subtype and a little-endian length INCLUDING that header.
-// OVMF supplies a readable path. Bound the copy and require an end node
+// Firmware supplies a readable path. Bound the copy and require an end node
 // so the monitor never has to follow a pointer back into firmware memory.
 static uint32_t copy_path(uint8_t *dest, const uint8_t *path) {
     if (!path) return 0;
@@ -126,17 +131,17 @@ static bool boot_source(void *image, const struct system_table *system) {
     info.device_bytes = copy_path(info.device, value);
 
     // BootCurrent is an optional boot menu number. The paths above are
-    // still useful when that number is absent. Save the ACPI root address
-    // as evidence only. No ACPI table is dereferenced after handoff.
+    // still useful when that number is absent. Save the selected board table address
+    // as evidence only. No firmware table is dereferenced after handoff.
     uint64_t bytes = sizeof info.boot_current;
     info.have_current = !firmware_variable(current, &global, NULL, &bytes, &info.boot_current)
                         && bytes == sizeof info.boot_current;
     for (uint64_t i = 0; i < system->count; ++i) {
         const struct config *c = &system->tables[i];
-        if (c->id.lo == 0x11d3e4f18868e871 && c->id.hi == 0x81883cc7800022bc)
-            info.rsdp = c->table;
+        if (c->id.lo == PLATFORM_GUID_LOW && c->id.hi == PLATFORM_GUID_HIGH)
+            info.platform_table = c->table;
     }
-    return info.file_bytes && info.rsdp && disk_source();
+    return info.file_bytes && platform_present(info.platform_table) && disk_source();
 }
 
 // GOP exposes three callable functions followed by a pointer to the
@@ -177,17 +182,24 @@ static void display_source(void) {
 }
 
 // Start here. The PE entry point is selected by /entry:efi_main in
-// tools/build.py. OVMF supplies the image handle and EFI system table.
+// tools/build.py. UEFI supplies the image handle and EFI system table.
 // Until the first exit attempt we can return an ordinary EFI load error.
 uint64_t efi_main(void *image, const struct system_table *system) {
     boot_services = system->boot;
     runtime_services = system->runtime;
+    info.uefi_revision = system->revision;
+    info.firmware_revision = system->firmware_revision;
     if (!boot_source(image, system)) return 0x8000000000000001; // EFI_LOAD_ERROR
-    display_source(); // Finish discovering devices before the final map.
+    if (BOOT_MONITOR) display_source(); // Finish discovering devices before the final map.
     info.magic = STAGE0;
     info.version = HANDOFF_VERSION;
     info.length = sizeof info;
-    info.armed = ARMED;
+    info.armed = BOOT_MONITOR ? ARMED : 0;
+#ifdef TEST_INVALID_HANDOFF
+    // The negative Arm disk follows the real firmware exit and entry.
+    // Only the receiving kernel can reject this expired record version.
+    info.version = 0;
+#endif
     // GetMemoryMap returns a snapshot and a key identifying that snapshot.
     // ExitBootServices accepts only the current key. Even a convenience
     // call that allocates memory between these two calls can invalidate it.

@@ -81,8 +81,8 @@ reported, which can exceed the part of the descriptor we understand.
 apertures. On Q35 the 96 pages between `A0000` and `100000` stay charged
 even though the firmware map skips them. PCI configuration space and
 flash sit outside RAM. [Startup accounting](../memory.c) adds bank lengths
-to check 128 MiB. It checks ordered, nonoverlapping ranges and complete
-bank coverage before publishing the ledger. Only loader-owned bytes
+to check 128 MiB. It checks disjoint ranges and complete bank
+coverage before publishing the ledger. Only loader-owned bytes
 overlapping the actual image count as image pages. This includes the
 entire handoff, so the map buffer is never counted twice.
 
@@ -127,7 +127,7 @@ before the next launch and can never be continued from the prompt.
 
 - **`unarmed or invalid handoff`** means the loader and kernel disagree on
   the record or the temporary boot did not arm the console.
-- **`memory map`** means a range was empty, out of order, overlapping,
+- **`memory map`** means a range was empty, overlapping,
   misaligned or too large for the address calculation. It also covers
   incomplete RAM coverage, invalid apertures and missing loader ownership.
 - **`unsupported PCI device`** comes from [q35.c](../../hal/q35.c).

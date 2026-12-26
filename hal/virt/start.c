@@ -1,0 +1,96 @@
+// hal/virt/start.c  |  Stop at the first native ArmVirt serial checkpoint.
+//
+// The single image keeps the firmware translations and all reservations.
+// PL011 polling follows the MD-Design UEFI probe. See ../../boot/docs/README.md.
+//
+// Copyright (c) 2026 Mega-DOS contributors. Co-authored with OpenAI Codex.
+// MIT, see LICENSE.
+
+#include "../../microkernel/memory.h"
+#include "cpu.h"
+
+enum { RAM_BASE = 0x40000000, UART = 0x09000000 };
+const struct memory_profile board_memory = {
+    .banks = {{RAM_BASE, RAM_BYTES}},
+    // Flash and the low peripheral window are outside installed RAM.
+    .devices = {{0, 0x08000000}, {0x08000000, 0x02000000}}
+};
+
+static void put(char c) {
+    volatile uint32_t *uart = (volatile uint32_t *)UART;
+    // PL011 FR at byte offset 0x18. Wait while TXFF says the transmit
+    // FIFO is full, then write one byte to DR at offset zero.
+    while (uart[6] & 32) {}
+    uart[0] = c;
+}
+
+static void line(const char *s) {
+    while (*s) put(*s++);
+}
+
+static void decimal(uint64_t value) {
+    char digits[20];
+    unsigned n = 0;
+    do {
+        digits[n++] = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    while (n) put(digits[--n]);
+}
+
+static bool same(const uint8_t *a, const void *expected, unsigned count) {
+    const uint8_t *b = expected;
+    for (unsigned i = 0; i < count; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
+static bool source(const struct handoff *boot) {
+    // This is a trusted test fixture, not a signature check. Match the
+    // actual loaded file, NVMe namespace and ESP to tools/disk.py.
+    static const uint16_t file[] = u"\\EFI\\BOOT\\BOOTAA64.EFI";
+    static const uint8_t disk[] = {
+        0x3b,0xa0,0x0c,0x22,0x51,0xe1,0xab,0x46,0x9a,0x6b,0x9a,0x2f,0x75,0x2d,0x2d,0x99
+    };
+    static const uint8_t esp[] = {
+        0xe0,0xac,0x1f,0x62,0x82,0xe9,0xfa,0x46,0x86,0x95,0x06,0xb3,0x2c,0x27,0x8c,0x5d
+    };
+    if (!boot->platform_table || !same(boot->disk_guid, disk, sizeof disk)
+        || boot->file_bytes != sizeof file + 8 || boot->file[0] != 4 || boot->file[1] != 4
+        || boot->file[2] != sizeof file + 4 || boot->file[3]
+        || !same(boot->file + 4, file, sizeof file)
+        || !same(boot->file + 4 + sizeof file, "\x7f\xff\x04\0", 4)
+        || boot->device_bytes > sizeof boot->device || boot->device_bytes < 62) return false;
+    // The final 46 bytes are a GPT hard drive node and end node.
+    // The preceding 16-byte messaging node must name NVMe namespace 1.
+    const uint8_t *hd = boot->device + boot->device_bytes - 46;
+    return same(hd - 16, "\x03\x17\x10\0\x01\0\0\0", 8)
+        && same(hd, "\x04\x01\x2a\0\x01\0\0\0", 8) && same(hd + 24, esp, sizeof esp)
+        && same(hd + 40, "\x02\x02\x7f\xff\x04\0", 6);
+}
+
+[[noreturn]] void kernel_entry(const struct handoff *boot, size_t bytes) {
+    // The native stub switched stacks and masked interrupts. Sample this
+    // C frame before reporting success. No UEFI calls or device takeover.
+    uintptr_t sp = cpu_stack(), bottom = (uintptr_t)bootstrap.data;
+    struct ledger sum;
+    if (bytes != sizeof *boot || boot->magic != STAGE0 || boot->version != HANDOFF_VERSION
+        || boot->length != bytes || boot->armed || sp % 16
+        || sp < bottom || sp >= bottom + sizeof bootstrap.data || !source(boot)
+        || !memory_account(boot, (uintptr_t)boot, &board_memory, &sum)) {
+        line("\r\nMD-CORE ARM HANDOFF REFUSED\r\n");
+        cpu_halt();
+    }
+    line("\r\nUEFI revision "); decimal(boot->uefi_revision);
+    line(" firmware "); decimal(boot->firmware_revision);
+    line("\r\nNative EL"); decimal(cpu_level());
+    line("  stack used "); decimal(bottom + sizeof bootstrap.data - sp);
+    line("\r\nMD-CORE AArch64 virt-10.0 DT PL011\r\n");
+    line("Boot NVMe GPT EFI/BOOT/BOOTAA64.EFI\r\n");
+    line("RAM base 40000000 pages "); decimal(sum.total);
+    line(" conventional "); decimal(sum.free);
+    line(" image "); decimal(sum.image);
+    line(" retained "); decimal(sum.retained);
+    line("\r\nMD-CORE ARM POST-UEFI OK\r\n");
+    cpu_halt();
+}

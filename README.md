@@ -43,8 +43,9 @@ make artifacts # Send monitor.efi through the running monitor and verify the ret
 ```
 
 The [CPU and board selectors](tools/docs/README.md#select-the-cpu-and-board)
-default to `ARCH=x86_64 PLATFORM=q35`. The reserved `aarch64/virt` pairing
-supports common object checks only. Boot requests stop before QEMU starts.
+default to `ARCH=x86_64 PLATFORM=q35`. Run `make arm` to boot the separate
+[AArch64 UEFI checkpoint](boot/docs/README.md#armvirt-serial-checkpoint).
+The Arm guest stops after memory accounting and serial output.
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
 for a real serial line BREAK or `:quit` to exit. These two commands belong

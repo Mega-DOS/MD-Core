@@ -26,11 +26,12 @@ struct video_mode {
 
 // This is a private in-memory agreement between loader.c and start.c.
 // Magic, version and length identify its shape. Only this temporary loader
-// sets ARMED unconditionally. We copy the path bytes before exit.
+// sets ARMED for the Q35 monitor. We copy the path bytes before exit.
 struct handoff {
     uint32_t magic, version, length, armed;
-    uint64_t image, image_bytes, rsdp;
+    uint64_t image, image_bytes, platform_table;
     uint64_t map_bytes, stride;
+    uint32_t uefi_revision, firmware_revision;
     uint32_t map_version, device_bytes, file_bytes;
     uint16_t boot_current, have_current;
     uint8_t device[256], file[256], disk_guid[16];
@@ -38,7 +39,7 @@ struct handoff {
     alignas(8) uint8_t map[MAP_BYTES];
 };
 
-// x86 pushes toward lower addresses. The HAL skips the low page when
+// Both stacks grow downward. The x64 HAL skips the low page when
 // building its mappings, so a small overrun faults instead of corrupting
 // a neighbor. The reserved frame still counts against the image footprint.
 struct stack {

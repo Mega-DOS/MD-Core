@@ -47,7 +47,7 @@ def build(port, work, source):
 
 
 if __name__ == "__main__":
-    port = selected()
+    port = selected(q35_only=True)
     os.chdir(ROOT)
     port.output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=port.output) as directory:

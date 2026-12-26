@@ -67,12 +67,22 @@ bool memory_account(const struct handoff *boot, uint64_t record_address,
         covered += p->holes[i].bytes / PAGE;
     }
 
-    uint64_t last = 0;
+    uint64_t highest = 0;
     for (size_t i = 0, n = map_count(boot); i < n; ++i) {
         struct span s;
         enum backing owner;
-        if (!map_extent(boot, i, &s, &owner) || s.base < last) return false;
-        last = s.base + s.bytes;
+        if (!map_extent(boot, i, &s, &owner)) return false;
+        // ArmVirt can append low device windows after high RAM. Above
+        // the previous high-water mark overlap is impossible. Below it,
+        // compare with every earlier descriptor in the bounded copy.
+        if (s.base < highest) {
+            for (size_t j = 0; j < i; ++j) {
+                struct span prior;
+                enum backing ignored;
+                if (!map_extent(boot, j, &prior, &ignored) || overlap(s, prior)) return false;
+            }
+        }
+        if (highest < s.base + s.bytes) highest = s.base + s.bytes;
         // A PCI aperture can be marked reserved or MMIO. Neither kind
         // contributes to installed memory when it is outside the banks.
         if (!inside(p->banks, COUNT(p->banks), s)) {

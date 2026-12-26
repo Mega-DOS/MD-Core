@@ -305,6 +305,19 @@ def build_driver(port, work):
         f"enum {{ DRIVER_ENTRY = {entry-rva} }};\nstatic const uint8_t driver_code[] = {{{code}}};\n")
 
 
+def arm_checkpoint(port, work, invalid):
+    from arm_stack import arm_objects
+    flags = port.cpu.flags() + port.includes()
+    if invalid:
+        flags.append("-DTEST_INVALID_HANDOFF")
+    objects = arm_objects(port, work, port.sources(), flags)
+    image = work / ("invalid.efi" if invalid else "checkpoint.efi")
+    subprocess.run(linker() + ["/machine:arm64", "/subsystem:efi_application",
+                   "/entry:efi_main", "/nodefaultlib", "/base:0x41000000",
+                   "/timestamp:0", "/out:" + str(image), *objects], check=True)
+    publish(port, image)
+
+
 def compile_image(port, work):
     sources = prepare_assembly(port, work, port.sources())
     build_driver(port, work)
@@ -337,8 +350,20 @@ def compile_image(port, work):
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--negative", action="store_true", help="also build the invalid Arm handoff")
+    args = parser.parse_args()
     port = selected()
+    if args.negative and port.platform != "virt":
+        parser.error("invalid handoff requires aarch64/virt")
     os.chdir(ROOT)
     port.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=port.output) as directory:
-        compile_image(port, Path(directory))
+        if port.platform == "virt":
+            arm_checkpoint(port, Path(directory), False)
+        else:
+            compile_image(port, Path(directory))
+    if args.negative:
+        with tempfile.TemporaryDirectory(dir=port.output) as directory:
+            arm_checkpoint(port, Path(directory), True)

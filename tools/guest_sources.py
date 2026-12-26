@@ -38,8 +38,20 @@ EXCEPTIONS = {
     ),
     "boot/loader.c": (
         "UEFI adapter",
-        "Uses x64 UEFI protocol layouts and the selected CPU halt path.",
-        "Verify the layouts, handoff and exit on both firmware builds.",
+        "Uses 64-bit UEFI layouts and the selected board table and CPU halt path.",
+        "Keep the selected firmware entry contracts on both CPUs.",
+    ),
+    "hal/aarch64/efi.S": (
+        "AArch64 UEFI adapter", "Uses X16 for table dispatch and preserves X30.",
+        "Keep the native dispatch stubs with their firmware calling convention.",
+    ),
+    "hal/aarch64/takeover.S": (
+        "AArch64 CPU", "Masks exceptions, installs SP from X2 and enters native C.",
+        "Keep the stack switch with its Arm assembly proof.",
+    ),
+    "hal/virt/start.c": (
+        "Arm virt board", "Checks the DT, NVMe fixture and high RAM bank and polls PL011.",
+        "Keep board-specific discovery and serial evidence with the board.",
     ),
     "driver/x86_64/support.c": (
         "x64 user ABI", "Uses MFENCE, PAUSE and the INT 80h exit gate.",

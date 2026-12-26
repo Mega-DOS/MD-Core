@@ -29,10 +29,10 @@ Use `make dma` for the live VT-d checks. The same selectors reach
 read the exported environment directly.
 
 [Port selection](../ports.py) checks the pair before the first output
-or firmware access. `make ARCH=aarch64 PLATFORM=virt run` reports missing
-Arm boot support. The CPU already has a compiler target for common
-objects. Its UEFI entry, board code and privileged stack proof are
-outstanding. Both crossed pairs and unknown names fail.
+or firmware access. `make ARCH=aarch64 PLATFORM=virt run` builds the
+[Arm checkpoint](#boot-the-arm-checkpoint) and boots it twice. Both
+crossed pairs and unknown names fail. Only Q35 supports programs and
+the interactive monitor. Follow the Q35 build below.
 
 1. Combine common sources, UEFI adaptation, CPU files and board files.
    Board and CPU include directories provide distinct private contracts.
@@ -54,6 +54,36 @@ outstanding. Both crossed pairs and unknown names fail.
 Run `python3 -B tools/test_ports.py` for the [selection checks](../test_ports.py).
 They include an old image beside an unsupported request, an omitted EFI
 adapter, a wrong stack register and an image of the wrong CPU type.
+
+## Boot the Arm checkpoint
+
+Use `make arm` for two fresh boots and a rejected handoff. The
+[runner](../virt.py) uses `qemu-system-aarch64` on PATH or builds the
+UTM engine adapter. It looks for `edk2-aarch64-code.fd` and
+`edk2-aarch64-vars.fd` in `.build/firmware`. If both are absent, UTM's
+installed template pair is eligible. Each boot uses its own variables
+copy and NVMe overlay. Nothing is downloaded. For explicit inputs use
+
+```sh
+make arm VIRT_ARGS="--qemu /path/qemu-system-aarch64 --resources /path/qemu --code /path/code.fd --vars /path/vars.fd --timeout 30"
+```
+
+The [build](../build.py) selects `aarch64-pc-windows-msvc`, C23,
+freestanding general registers, no red zone, stack protector, jump tables,
+unwind tables or sibling calls. See [CPU flags](../ports.py). Apple Clang
+21.0.0 (clang-2100.5.3.3) used `-Os`. LLD links `/machine:arm64` at
+`0x41000000` with `/entry:efi_main` and the EFI application subsystem.
+Each image in `.build/aarch64-virt` must have a valid aligned entry
+in initialized executable bytes. The disk builder places that image
+at the target's own FAT fallback path.
+
+[Arm stack checking](../arm_stack.py) compares the preprocessed stubs
+to their exact contracts and checks direct calls in IR before optimization
+passes and in the actual assembly. Both passes use the same preprocessing
+flags. BL sets X30. Clang's static frame report includes any spill, so
+there is no x64 return-address charge. The measured EFI bound was 96 of
+4,096 bytes excluding firmware internals. The native bound was 256 of
+16,384 bytes. See the [serial transcript and input hashes](../../boot/docs/README.md#armvirt-serial-checkpoint).
 
 ## Check guest portability
 

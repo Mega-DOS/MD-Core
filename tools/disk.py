@@ -14,7 +14,7 @@ from zlib import crc32
 
 
 def gpt_disk():
-    """Single disposable x64 fixture. Never attach two copies with these GUIDs."""
+    """Single disposable GPT fixture. Never attach two copies with these GUIDs."""
     # Numbers here are logical blocks of 512 bytes. Leave room for the
     # primary and backup partition tables. The ESP starts at block 2048.
     first, length = 2048, 131072
@@ -51,7 +51,8 @@ def gpt_disk():
     return disk, volume
 
 
-def disk_image(image):
+def disk_image(image, arch="x86_64"):
+    fallback = {"x86_64": b"BOOTX64 EFI", "aarch64": b"BOOTAA64EFI"}[arch]
     disk, volume = gpt_disk()
     # From here on use offsets into the partition. Skip 32 reserved sectors
     # and two 1024-sector FATs. Cluster numbers start at 2, the root directory.
@@ -81,7 +82,7 @@ def disk_image(image):
     cluster = len(fat)
     if not image or len(image) > len(volume) - offset(cluster):
         raise ValueError("Invalid image size")
-    record(offset(boot), 2, b"BOOTX64 EFI", cluster, len(image))
+    record(offset(boot), 2, fallback, cluster, len(image))
     fat.extend(range(cluster + 1, cluster + (len(image) + 511) // 512))
     fat.append(eof)
     volume[offset(cluster):offset(cluster) + len(image)] = image
@@ -91,4 +92,9 @@ def disk_image(image):
     pack_into("<I480xIII12xI", volume, 512, 0x41615252, 0x61417272,
               free, len(fat), 0xAA550000)
     volume[6 * 512:8 * 512] = volume[:1024]
+    # Check the actual boot record and bytes in the completed partition.
+    # The first data cluster follows the three directory clusters.
+    file = offset(boot) + 2 * 32
+    if (volume[file:file+11] != fallback or volume[offset(cluster):offset(cluster)+len(image)] != image):
+        raise ValueError(f"{arch}: wrong EFI disk payload")
     return disk

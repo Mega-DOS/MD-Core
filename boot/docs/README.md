@@ -116,3 +116,67 @@ return address yet. If the kernel ever returns, `ud2` deliberately faults.
 
 Next, follow [the kernel startup checks](../../microkernel/docs/README.md).
 The old firmware page tables are still active at this point.
+
+
+## ArmVirt serial checkpoint
+
+Run `make arm` with the [Arm host prerequisites](../../tools/docs/README.md#boot-the-arm-checkpoint).
+This builds MD-Core from source, boots the good disk twice and boots a
+separate invalid handoff once. The [earlier UEFI experiment](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/research/small-uefi.md#repeat-the-experiment)
+provided the machine settings, disk layout and UART polling example.
+This run uses UTM 5.0.9's ArmVirt firmware. The firmware pair differs
+from the upstream EDK II pair used for the experiment's main table.
+
+1. [ArmVirt](../../tools/virt.py) loads `EFI/BOOT/BOOTAA64.EFI` from the
+   disposable NVMe GPT disk. The [loader](../loader.c) records the
+   loaded-image paths and reads the parent disk GUID through firmware.
+   The [board](../../hal/virt/firmware.h) checks the device tree GUID and
+   magic before exit. Its address survives as evidence only.
+2. The [Arm service stubs](../../hal/aarch64/efi.S) preserve X0 through X4
+   and the return address in X30 while X16 selects the service. The loader
+   makes at most three map and exit attempts, retrying only a stale key.
+   Failure cannot enter the native path. No boot service is called after
+   success.
+3. [The CPU stub](../../hal/aarch64/takeover.S) masks exceptions and
+   switches SP to the aligned top in X2. X0 and X1 carry the private
+   handoff pointer and length. [Native entry](../../hal/virt/start.c)
+   checks its stack, the record, the exact fallback file, NVMe namespace,
+   disk and partition GUIDs. It uses the [shared ledger](../../microkernel/memory.c)
+   with a bank starting at 1 GiB. ArmVirt lists some low MMIO ranges after
+   RAM. The validator checks them against earlier ranges for overlap.
+4. Native code polls PL011 at `09000000`, emits the report and parks
+   with WFE. It retains the inherited translations, storage queues and
+   reservations. No page is reused. The guest makes no native NVMe
+   transfer. SMMUv3 is present but its isolation is untested. Interrupt
+   delivery, user mode and the interactive monitor remain future work.
+
+Both measured boots gave this serial report. The 80 bytes are the stack
+depth sampled in native entry. The static maximum includes its callees.
+
+```text
+UEFI revision 131142 firmware 65536
+Native EL1  stack used 80
+MD-CORE AArch64 virt-10.0 DT PL011
+Boot NVMe GPT EFI/BOOT/BOOTAA64.EFI
+RAM base 40000000 pages 32768 conventional 24998 image 18 retained 7752
+MD-CORE ARM POST-UEFI OK
+```
+
+The invalid image changes only the handoff version in the loader.
+It must produce `MD-CORE ARM HANDOFF REFUSED` and no success marker.
+The [host tests](../../tools/test_virt.py) reject firmware-only output,
+truncated reports and inconsistent page totals.
+
+### Measured Arm inputs
+
+QEMU 10.0.12, TCG, `virt-10.0`, one Cortex-A53, 128 MiB, GICv3, ACPI
+off, SMMUv3 with default bypass disabled, PL011, NVMe at 00:01.0 and
+no network. The host log records the full invocation and SHA-256 values.
+
+| Input | SHA-256 |
+| --- | --- |
+| UTM Arm engine | `f224276c2c1900979c82c588295edb131421d86add5513374026362fcc8a1337` |
+| ArmVirt code | `ee769c4bf42a5350d33345fc1b16d00156fe0c25fb3c68debd003bd844e4e3fa` |
+| Private variables template | `7b0a7f26192011e6e98c770694269b40f8b70620ca58fc4973a232fb223600d5` |
+| Native EFI application | `e619d1d7e16e1dfcc0dcaf1bf2712a4667c79cd200ac0308747249a17b7d9974` |
+| GPT disk before boot | `f622d10d68c29623ecbfc1e32937d887c7b3e0a88d597882bd0d39aaef206ecc` |

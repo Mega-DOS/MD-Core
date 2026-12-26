@@ -18,7 +18,7 @@ from ports import CPUS, Port
 
 
 class PortSelection(unittest.TestCase):
-    def test_crossed_pair_and_reserved_port_cannot_reuse_an_image(self):
+    def test_crossed_pair_and_unsupported_programs_cannot_reuse_an_image(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copyfile(ROOT / "Makefile", root / "Makefile")
@@ -29,8 +29,8 @@ class PortSelection(unittest.TestCase):
             for arch, platform, action, message in (
                     ("x86_64", "virt", "build", "Unsupported"),
                     ("aarch64", "q35", "programs", "Unsupported"),
-                    ("aarch64", "virt", "run", "Arm boot"),
-                    ("aarch64", "virt", "runner", "Arm boot")):
+                    ("aarch64", "virt", "programs", "Q35 only"),
+                    ("aarch64", "virt", "runner", "Q35 only")):
                 with self.subTest(arch=arch, platform=platform, action=action):
                     command = ["python3", "-B", "tools/q35.py"] if action == "runner" else [
                         "make", action, f"ARCH={arch}", f"PLATFORM={platform}"]
@@ -41,6 +41,34 @@ class PortSelection(unittest.TestCase):
                     self.assertIn(f"{arch}/{platform}", result.stderr)
                     self.assertEqual(previous.read_bytes(), b"previous x64 image")
                     self.assertEqual(list(previous.parent.iterdir()), [previous])
+
+    def test_arm_has_its_own_efi_and_only_the_shared_startup(self):
+        arm = Port(CPUS["aarch64"], "virt")
+        sources = arm.sources()
+        for name in ("hal/aarch64/efi.S", "hal/aarch64/takeover.S", "hal/virt/start.c",
+                     "boot/loader.c", "boot/map.c", "microkernel/memory.c"):
+            self.assertIn(Path(name), sources)
+        self.assertFalse(any("x86_64" in str(p) or "q35" in str(p)
+                             or p.parts[0] in ("driver", "monitor") for p in sources))
+
+    def test_efi_requires_an_initialized_aligned_entry_and_firmware_subsystem(self):
+        from program import executable
+        from ports import check_efi
+        from struct import pack_into
+        # Reuse the one-section PE builder. No instruction is executed.
+        image = bytearray(executable(bytes(8)))
+        pack_into("<H", image, 0x84, 0xaa64)
+        opt = 0x98
+        with self.assertRaisesRegex(ValueError, "EFI application"):
+            check_efi(image, CPUS["aarch64"], "fixture")
+        pack_into("<H", image, opt + 68, 10)
+        check_efi(image, CPUS["aarch64"], "fixture")
+        with self.assertRaisesRegex(ValueError, "x86_64"):
+            check_efi(image, CPUS["x86_64"], "fixture")
+        for entry in (0, 0x1001, 0x1008):
+            pack_into("<I", image, opt + 16, entry)
+            with self.assertRaisesRegex(ValueError, "EFI entry"):
+                check_efi(image, CPUS["aarch64"], "fixture")
 
     def test_all_common_kernel_sources_reach_the_selected_image(self):
         from guest_sources import PORTABLE
