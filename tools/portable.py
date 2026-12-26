@@ -55,6 +55,10 @@ def main():
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 compile_unit(Path(unit), cpu, obj)
                 print(f"{cpu} {target.machine:#06x}  {unit}")
+            native = Path(tmp) / cpu / "support.obj"
+            compile_unit(support(cpu), cpu, native)
+            check_driver(target, Path(tmp) / cpu / "driver/nvme.obj", native)
+            print(f"{cpu} {target.machine:#06x}  {support(cpu)}  driver calls and instructions verified")
     for path, (owner, reason, retirement) in sorted(EXCEPTIONS.items()):
         print(f"{path}  {owner}  {reason}  {retirement}")
     print(f"{len(PORTABLE)} common units on both CPUs, {len(EXCEPTIONS)} classified exceptions")

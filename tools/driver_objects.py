@@ -26,7 +26,7 @@ OPERATIONS = {
 }
 
 
-def inspect(path, arch, library):
+def inspect(path, arch, *, is_support_object):
     data = path.read_bytes()
     # Clang emits one .text section. The 20-byte file header points at
     # 18-byte symbols followed immediately by their long-name strings.
@@ -49,7 +49,7 @@ def inspect(path, arch, library):
             continue
         size, raw, rel, _, entries = unpack_from("<IIIIH", data, header + 16)
         code = data[raw:raw+size]
-        if library:
+        if is_support_object:
             for name, start, section in symbols.values():
                 if section == index + 1 and name in expected and code.startswith(bytes.fromhex(expected[name]), start):
                     found.add(name)
@@ -61,6 +61,9 @@ def inspect(path, arch, library):
                 if symbol not in symbols:
                     continue
                 name, _, section = symbols[symbol]
+                # AMD64 REL32 (4) names the displacement just after E8.
+                # ARM64 BRANCH26 (3) names the instruction itself. In its
+                # high byte the upper six bits distinguish BL from B.
                 call = (kind == 4 and 0 < at < len(code) and code[at-1] == 0xe8
                         if arch == "x86_64" else
                         kind == 3 and at + 4 <= len(code) and code[at+3] >> 2 == 0x25)
@@ -73,5 +76,5 @@ def inspect(path, arch, library):
 def check_driver(cpu, protocol, native):
     check_object("driver/nvme.c", cpu, protocol)
     check_object(support(cpu.arch), cpu, native)
-    inspect(protocol, cpu.arch, False)
-    inspect(native, cpu.arch, True)
+    inspect(protocol, cpu.arch, is_support_object=False)
+    inspect(native, cpu.arch, is_support_object=True)
