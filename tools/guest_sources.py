@@ -106,19 +106,19 @@ EXCEPTIONS = {
         "with nonzero RAM bases, holes and reserved pages.",
     ),
     "monitor/disk.c": (
-        "Monitor boot identity",
+        "Monitor boot identity, Q35/OVMF route and GPT protocol",
         "Matches one OVMF PCI route and reads GPT words in native little-endian order.",
         "Pass in board route evidence and decode little-endian fields explicitly. "
         "Reject a mismatched disk on the Q35 fixture.",
     ),
     "monitor/monitor.c": (
-        "Monitor",
+        "Monitor, x64 CPU and Q35 board",
         "Prints x64 registers and Q35 memory totals and interprets RAX as exit status.",
         "Use target-rendered snapshots, supplied memory totals and explicit Process status. "
         "Test REGS and completion without x86 registers.",
     ),
     "monitor/program.c": (
-        "Monitor image validator",
+        "Monitor image validator and x64 CPU ABI",
         "The PE32+ machine filter accepts only x64 (0x8664).",
         "Supply target machine, ABI, layout and entry constraints and reject "
         "wrong-target images before staging.",
