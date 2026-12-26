@@ -15,6 +15,7 @@ import time
 from check_guest import (HELP, banner, boot_record, check_status, pci_function, physical,
                          region_range, require)
 from screen import capture, save_screen
+from engine import MACHINES
 
 
 def font_rows():
@@ -177,7 +178,7 @@ def check_no_serial(port, image, screen=None):
             # Firmware also halts while waiting. Require the CLI, HLT pair
             # in a matching window of the image we put on this disk.
             rip = int(re.search(r"RIP=([0-9a-f]+)", regs)[1], 16)
-            if 32 <= rip < 128 * 1024 * 1024:
+            if 32 <= rip < MACHINES["q35"].ram_mib * 1024 * 1024:
                 window = bytes(physical(port, rip - 32, "b", 32))
                 if window.endswith(b"\xfa\xf4") and window in image:
                     break

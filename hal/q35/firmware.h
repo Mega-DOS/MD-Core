@@ -1,18 +1,19 @@
-// hal/q35/firmware.h  |  Select the ACPI 2.0 root from UEFI.
+// hal/q35/firmware.h  |  Check COM1 presence and select the ACPI 2.0 root.
 //
-// Match the two little-endian halves of the configuration GUID used
-// in the MD-Design UEFI experiment. See ../../boot/docs/README.md.
+// Include after the CPU port helpers. The GUID halves are little-endian.
+// See ../../boot/docs/README.md for the emergency display path.
 //
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #pragma once
-#include "resources.h"
+#include "uart_io.h"
 
 // Firmware still owns the UART. A single read of LSR (COM1 + 5)
 // can reveal a floating bus without resetting a FIFO or changing DLAB.
-// The full probe and authorization still belong to native takeover.
+// Reading LSR may acknowledge BREAK. Input belongs to firmware until
+// the native probe drops stale events and arms the monitor.
 static inline bool console_absent(void) {
-    return in8(COM1_PORT + 5) == UINT8_MAX;
+    return uart_absent(COM1_PORT);
 }
 
 #define PLATFORM_GUID_LOW 0x11d3e4f18868e871ULL

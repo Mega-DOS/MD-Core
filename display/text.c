@@ -84,14 +84,10 @@ static void draw(const struct terminal *t, unsigned x, unsigned y, uint8_t cell,
     unsigned left = t->left + x * CELL_W * t->scale;
     unsigned top = t->top + y * CELL_H * t->scale;
     for (unsigned line = 0; line < CELL_H * t->scale; ++line) {
-        // Bitmap row zero begins one pixel below the top of a cell.
-        // The five bits run left to right from bit 4 down to bit 0.
         unsigned row = line / t->scale;
-        unsigned bits = row >= 1 && row <= 9 ? glyph[row - 1] : 0;
         volatile uint32_t *out = s->pixels + (uintptr_t)(top + line) * s->stride + left;
         for (unsigned col = 0; col < CELL_W * t->scale; ++col) {
-            unsigned mask = 0x20u >> (col / t->scale);
-            uint32_t pixel = bits & mask ? ink : t->background;
+            uint32_t pixel = glyph_dot(glyph, row, col / t->scale) ? ink : t->background;
             out[col] = cursor && row == 10 ? t->accent : pixel;
         }
     }

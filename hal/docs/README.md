@@ -232,8 +232,9 @@ then operates over COM1 alone. To follow a pixel store, continue to the
 
 ## Which port can arm the monitor?
 
-Only COM1 can accept serial commands on this board. The
-[emergency path](../serial.c) first uses the designated 16550A on
+Only COM1 can accept serial commands on this board. A floating bus
+at loader entry triggers the [firmware display stop](../../boot/docs/README.md#when-the-serial-console-is-missing).
+After exit the [emergency path](../serial.c) probes the designated 16550A on
 eight byte ports starting at `3F8`. This lets a failed CPU check or
 a broken ACPI directory report a reason. No input handler is armed.
 

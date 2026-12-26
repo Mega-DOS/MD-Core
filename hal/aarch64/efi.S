@@ -1,7 +1,7 @@
 // hal/aarch64/efi.S  |  Dispatch the loader's calls to 64-bit Arm UEFI.
 //
-// The loader calls each label with BL. X0 through X4 hold up to five
-// arguments, and X30 holds the return address. X16 is scratch. BR leaves
+// The loader calls each label with BL. X0 through X7 and then the stack
+// carry arguments. X30 holds the return address. X16 is scratch. BR leaves
 // X30 and SP alone so firmware returns straight to C with status in X0.
 // See ../../boot/docs/README.md for the lifetime of the service tables.
 //
@@ -28,7 +28,9 @@ firmware_read:
 .globl firmware_blt
 firmware_blt:
     // X0 names Graphics Output. Blt follows two function pointers.
-    // Preserve all eight argument registers and both stack arguments.
+    // X1 holds the pixel buffer, X2 the operation, X3..X6 the source
+    // and destination coordinates, X7 the width. Leave height and stride
+    // on the stack so firmware receives the whole call and returns to C.
     ldr x16, [x0, #16]
     br x16
 

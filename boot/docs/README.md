@@ -71,8 +71,12 @@ if a drawing call fails.
 ArmVirt has no early port to sample. If the first firmware map and
 device tree cannot establish a safe board and serial binding, the
 loader can show a corresponding error on an available firmware display.
-The serial-only Arm fixture has none. After any exit attempt a failure
-can only halt or use a proven native path. No boot service is safe then.
+The normal serial-only Arm fixture has no display. In a separate
+virt-10.0 check, removing `stdout-path` and attaching a VirtIO GPU
+produced `STOP  Cannot verify board or serial console` at 800 by 600.
+The same firmware provided no graphics protocol for `ramfb` alone.
+After any exit attempt a failure can only halt or use a proven native
+path. No boot service is safe then.
 
 ## Where the screen description comes from
 
@@ -189,8 +193,9 @@ from the upstream EDK II pair used for the experiment's main table.
    The first [UEFI memory map](../map.c) must place the tree entirely
    within boot services data or ACPI reclaim storage. The actual ArmVirt
    allocation was 1,052,672 bytes of boot services data.
-2. The [Arm service stubs](../../hal/aarch64/efi.S) preserve X0 through X4
-   and the return address in X30 while X16 selects the service. The loader
+2. The [Arm service stubs](../../hal/aarch64/efi.S) preserve X0 through X7
+   and the return address in X30 while X16 selects the service. The
+   display error path passes the last two Blt arguments on the stack. The loader
    makes at most three map and exit attempts, retrying only a stale key.
    Between map and exit the [board](../../hal/virt/binding.c) uses only
    preallocated storage. It decodes the tree once, clears its address and
@@ -257,5 +262,5 @@ no network. The host log records the full invocation and SHA-256 values.
 | UTM Arm engine | `f224276c2c1900979c82c588295edb131421d86add5513374026362fcc8a1337` |
 | ArmVirt code | `ee769c4bf42a5350d33345fc1b16d00156fe0c25fb3c68debd003bd844e4e3fa` |
 | Private variables template | `7b0a7f26192011e6e98c770694269b40f8b70620ca58fc4973a232fb223600d5` |
-| Native EFI application | `76737104a29f7fe9340d2ec0a344a2577017a607e9d4c58a1501c2841ad447e9` |
-| GPT disk before boot | `9c070311545bdcc7e37ebfe5db4c9b3a5c6b6f8849e6fff08600f07463d30f15` |
+| Native EFI application | `dc8e39a4d6fb1cfa51f79378b44e2cf7a3156f99cb05eea8c815249ebc7437f8` |
+| GPT disk before boot | `641253df4f4e15fe1e18fe4e480e698c3b6a81d7895784f62543619b4d73b8d7` |

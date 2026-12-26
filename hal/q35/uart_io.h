@@ -14,6 +14,10 @@
 // Offset 2 reads interrupt identification but writes FIFO control.
 enum { DATA = 0, IER, IIR, LCR, MCR, LSR, MSR, SCR };
 
+static inline bool uart_absent(uint16_t port) {
+    return in8(port + LSR) == UINT8_MAX;
+}
+
 static inline bool uart_fifo_works(uint16_t port) {
     // Both high IIR bits indicate working FIFOs on the 16550A. A
     // firmware-enabled FIFO already reports its capability.
@@ -28,7 +32,7 @@ static inline bool uart_fifo_works(uint16_t port) {
 static inline bool uart_prepare(uint16_t port, uint32_t clock) {
     // The board has already reserved this single consecutive I/O range.
     // A floating bus returns all ones. Stop before writing any register.
-    if (port != COM1_PORT || clock != COM1_CLOCK || in8(port + LSR) == UINT8_MAX)
+    if (port != COM1_PORT || clock != COM1_CLOCK || uart_absent(port))
         return false;
 
     uint8_t scratch = in8(port + SCR);

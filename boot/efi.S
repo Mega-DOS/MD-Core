@@ -30,8 +30,10 @@ firmware_read:
 
 .globl firmware_blt
 firmware_blt:
-    // RCX points to Graphics Output. Blt follows QueryMode and SetMode
-    // (two pointers). Tail-jump so the six stack arguments stay in place.
+    // Blt follows QueryMode and SetMode (two pointers). RCX holds GOP,
+    // RDX the pixel buffer, R8 the operation and R9 the source X.
+    // Preserve source Y, destination, size and stride on the stack.
+    // The tail jump lets firmware return directly to C.
     jmp *16(%rcx)
 
 .globl firmware_protocol

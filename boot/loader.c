@@ -155,6 +155,10 @@ static bool boot_source(void *image, const struct system_table *system) {
             info.platform_table = c->table;
         }
     }
+    // Q35 without an ACPI root is an ordinary load error. On Arm the
+    // table also supplies the serial binding, so let the board diagnose
+    // missing tree evidence before any exit attempt.
+    if (BOOT_MONITOR && !info.platform_table) return false;
     return info.file_bytes && disk_source();
 }
 
@@ -228,10 +232,8 @@ static void show_failure(const char *message) {
         const uint8_t *glyph = stage0_font.rows[(uint8_t)message[i]];
         for (unsigned y = 0; y < h; ++y) {
             unsigned row = y / scale;
-            unsigned bits = row >= 1 && row <= 9 ? glyph[row - 1] : 0;
             for (unsigned x = 0; x < w; ++x) {
-                unsigned col = x / scale;
-                bool lit = col >= 1 && col <= 5 && (bits & (1u << (5 - col)));
+                bool lit = glyph_dot(glyph, row, x / scale);
                 tile[y * w + x] = lit ? 0xfff1d2 : 0x381420;
             }
         }

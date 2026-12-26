@@ -13,6 +13,13 @@
 enum { CELL_W = 7, CELL_H = 12, COLUMNS = 88, ROWS = 32 };
 struct font { uint8_t rows[128][9]; };
 
+// A cell leaves one blank dot above and to the left of the glyph.
+// Within the bitmap, bit 4 is the leftmost dot and bit 0 the rightmost.
+static inline bool glyph_dot(const uint8_t *glyph, unsigned row, unsigned col) {
+    return row >= 1 && row <= 9 && col >= 1 && col <= 5
+        && (glyph[row - 1] & (1u << (5 - col)));
+}
+
 struct terminal {
     const struct surface *screen;
     const struct font *font;
