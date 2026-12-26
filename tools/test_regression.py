@@ -195,6 +195,20 @@ proof.write_text(json.dumps(dict(markers=["\r\nMEGA-DOS MACHINE MONITOR 0.1"])))
         self.assertEqual(self.outcome("q35"), "failed")
         self.assertEqual(self.outcome("q35-utm"), "pending")
 
+    def test_missing_mode_is_distinct_from_the_last_vga_launch(self):
+        args = self.pc_inputs()
+        for missing, present in (("serial", "vga"), ("vga", "serial")):
+            with self.subTest(missing=missing):
+                (self.root / "tools/q35.py").write_text(f"""
+import json, sys
+from pathlib import Path
+print("Q35 mode=vga []")
+proof = Path(sys.argv[sys.argv.index("--record") + 1])
+proof.write_text(json.dumps(dict(markers=["{present}"], boots=dict({present}=dict(prompt="ok")))))
+""")
+                self.assertIn(f"missing mode={missing}", self.boot(*args))
+                self.assertEqual(self.outcome("q35"), "failed")
+
     def test_template_changed_during_guest_run(self):
         args = self.pc_inputs()
         (self.root / "tools/q35.py").write_text("""

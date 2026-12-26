@@ -75,13 +75,17 @@ def firmware(args, name):
 
 def pc_evidence(record, expected):
     markers, boots = record.get("markers", []), record.get("boots", {})
-    if len(markers) != 2 or set(boots) != {"serial", "vga"}:
-        raise ValueError("Expected serial and VGA command evidence")
-    for mode, prompt in zip(("serial", "vga"), markers):
+    modes = ("serial", "vga")
+    missing = [f"missing mode={mode}" for mode in modes if mode not in boots]
+    if missing:
+        raise ValueError("Expected serial and VGA command evidence, " + ", ".join(missing))
+    if len(markers) != len(modes) or set(boots) != set(modes):
+        raise ValueError("Expected one prompt for mode=serial and one for mode=vga")
+    for mode, prompt in zip(modes, markers):
         boot = boots[mode]
         status = boot.get("status", "")
         ledger = re.search(r"RAM pages 32768  conventional (\d+)  image (\d+)  retained (\d+)", status)
-        if (not prompt.startswith("\r\nMEGA-DOS MACHINE MONITOR ") or not prompt.endswith("\r\n*")
+        if (not isinstance(prompt, str) or not prompt.startswith("\r\nMEGA-DOS MACHINE MONITOR ") or not prompt.endswith("\r\n*")
                 or prompt != boot.get("prompt") or boot.get("help") != HELP
                 or "UEFI type" not in boot.get("map", "") or not ledger
                 or sum(map(int, ledger.groups())) != 32768):
@@ -179,7 +183,7 @@ def main():
     for name in targets:
         save(name, {}, "pending")
         (REPORTS / f"{name}.log").write_text("")
-    board = "host"
+    report_name = "host"
     record = {}
     try:
         with (REPORTS / "host.log").open("w") as log:
@@ -191,43 +195,45 @@ def main():
         for target in targets:
             if target == "q35":
                 # Fail a missing second pair before launching the first PC.
-                for board in PAIRS:
+                for pair_name in PAIRS:
+                    report_name = pair_name
                     record = {}
-                    pairs[board] = firmware(args, board)
-                    verify_pair(pairs[board], manifest[board])
-            board = target
-            port = ARM if board == "virt" else PC
-            record = dict(arch=port.cpu.arch, board=port.platform, target=board,
+                    pairs[pair_name] = firmware(args, pair_name)
+                    verify_pair(pairs[pair_name], manifest[pair_name])
+            report_name = target
+            port = ARM if report_name == "virt" else PC
+            record = dict(arch=port.cpu.arch, board=port.platform, target=report_name,
                           **asdict(MACHINES[port.platform]))
-            print(f"{board} booting")
-            with (REPORTS / f"{board}.log").open("w") as log:
+            print(f"{report_name} booting")
+            with (REPORTS / f"{report_name}.log").open("w") as log:
                 try:
-                    run_guest(port, args, record, log, board, pairs.get(board))
+                    run_guest(port, args, record, log, report_name, pairs.get(report_name))
                 finally:
-                    if board in PAIRS:
-                        verify_pair(pairs[board], manifest[board])
+                    if report_name in PAIRS:
+                        verify_pair(pairs[report_name], manifest[report_name])
                         record["templates_unchanged"] = True
-            if board in PAIRS:
-                identity = pc_evidence(record, manifest[board])
+            if report_name in PAIRS:
+                identity = pc_evidence(record, manifest[report_name])
                 if baseline is not None and identity != baseline:
                     raise ValueError("Q35 EFI or disk changed between firmware pairs")
                 baseline = identity
-            save(board, record, "passed")
-            print(f"{board} passed", record["markers"][0].strip().splitlines()[0 if board in PAIRS else -1],
-                  f"(.build/regression/{board}.json)")
+            save(report_name, record, "passed")
+            lines = record["markers"][0].strip().splitlines()
+            print(f"{report_name} passed", lines[0 if report_name in PAIRS else -1],
+                  f"(.build/regression/{report_name}.json)")
     except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError,
             subprocess.SubprocessError, KeyboardInterrupt) as error:
-        output = (REPORTS / f"{board}.log").read_text(errors="replace")
+        output = (REPORTS / f"{report_name}.log").read_text(errors="replace")
         tail = output[-1200:]
         # This identifies the last attempted launch even if its process
         # group was killed. A log line can never establish success.
         launches = [line for line in output.splitlines() if line.startswith("Q35 mode=")]
         if launches:
             record["last_launch"] = launches[-1]
-            tail = launches[-1] + "\n" + tail
-        if board != "host":
-            save(board, dict(record, error=f"{error}\n{tail}".rstrip()), "failed")
-        raise SystemExit(f"{tail}\n{board} failed: {error} (see .build/regression/{board}.log)")
+            tail = "Last launch " + launches[-1] + "\n" + tail
+        if report_name != "host":
+            save(report_name, dict(record, error=f"{error}\n{tail}".rstrip()), "failed")
+        raise SystemExit(f"{tail}\n{report_name} failed: {error} (see .build/regression/{report_name}.log)")
 
 
 if __name__ == "__main__":
