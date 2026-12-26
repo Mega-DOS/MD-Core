@@ -49,15 +49,19 @@ The firmware describes a possible route. The first live check happens
 before the HAL allows the controller to use it.
 
 1. [Board discovery](../q35/discovery.c) verifies the XSDT children in
-   retained RAM and saves the extent of a single ACPI DMA remapping
-   table (DMAR). After PCI enumeration the [scope walk](../q35/dmar.c)
-   checks hardware unit definitions (DRHD) against the functions present
-   on segment zero, bus zero. An explicit endpoint wins. A final
+   retained RAM using [bounded field reads](../q35/acpi.h) and saves the
+   extent of a single ACPI DMA remapping table (DMAR). After PCI
+   enumeration the [scope walk](../q35/dmar.c)
+   checks [hardware unit definitions](https://cdrdv2-public.intel.com/671081/vt-directed-io-spec.pdf#page=157)
+   (DRHD) against the functions present on segment zero, bus zero. An
+   explicit endpoint wins. A final
    include-all unit can cover an otherwise unmatched requester. QEMU's
    separate I/O APIC scope cannot authorize a disk. Duplicate or missing
    coverage, bridges and reserved memory requests (RMRR) stop the boot.
    This port cannot safely preserve a device's identity mapping to RAM.
-2. Before reading a version, [check the whole page](../q35/bar.c).
+2. Before restoring NVMe decode, [check the whole page](../q35/bar.c)
+   of every unit, including any assigned to other functions. A second
+   unit claiming the controller's BAR would make that address ambiguous.
    This profile supports aligned register pages in the upper half of the
    32-bit address space below the local APIC. Exclude ECAM, PCI decoders
    and the chipset range from the I/O APIC through the LPC registers.

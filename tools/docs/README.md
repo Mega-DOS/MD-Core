@@ -417,7 +417,7 @@ before changing the supported hardware.
 
 ## How to check DMA isolation
 
-Run `make dma` from MD-Core. `make test` includes these five boots.
+Run `make dma` from MD-Core. `make test` includes these seven boots.
 Use the [normal firmware and toolchain](../../README.md#run-the-monitor).
 The reference run used QEMU 10.0.12 with its text trace backend,
 `pc-q35-10.0`, TCG, one Nehalem CPU, 128 MiB RAM, Intel IOMMU and NVMe
@@ -451,7 +451,8 @@ The [host check](../check_dma.py) compares three observations.
    QEMU event names and text format.
 
 Then boot without the IOMMU, with `dma-drain=off`, with
-`dma-translation=off` and with the controller serial changed to `MD0002`.
+`dma-translation=off`, with a device translation cache,
+with scalable mode and with the controller serial changed to `MD0002`.
 The last boot exercises a failure after the permitted transfer. Each must
 report its specific `STOP` over COM1 and reset without a monitor banner or
 prompt. The runner treats a timeout or emulator startup failure as a failed

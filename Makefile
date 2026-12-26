@@ -94,7 +94,7 @@ test-windows:
 test-remapping:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		hal/tests/test_dmar.c hal/q35/dmar.c -o .build/test-dmar
+		hal/tests/test_dmar.c hal/q35/dmar.c hal/q35/bar.c -o .build/test-dmar
 	.build/test-dmar
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		hal/tests/test_vtd.c hal/q35/vtd_layout.c -o .build/test-vtd

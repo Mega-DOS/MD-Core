@@ -110,7 +110,7 @@ static bool extra_decoder(unsigned fn) {
         || (config(fn, 0x30) & 1);
 }
 
-static void retire_nvme(struct machine *state, struct span video) {
+static void retire_nvme(struct machine *state, struct q35_bus *bus) {
     unsigned fn = state->dma.requester;
     uint16_t command = config(fn, COMMAND);
     uint64_t raw = read_bar(fn);
@@ -129,23 +129,27 @@ static void retire_nvme(struct machine *state, struct span video) {
 
     // The only other memory decoders on this topology are standard
     // VGA BAR0 and BAR2, and the on-board AHCI function's BAR5.
-    struct bar_limits limits = {.address_bits = cpu_physical_bits(), .ecam = state->ecam,
-                                .video = video};
+    struct bar_limits *limits = &bus->peers;
+    limits->address_bits = cpu_physical_bits();
+    limits->ecam = state->ecam;
     if (state->video_requester && (config(state->video_requester, COMMAND) & MEMORY))
-        limits.vga_regs = config(state->video_requester, 0x18);
+        limits->vga_regs = config(state->video_requester, 0x18);
     if (config(0xfa, 0) == 0x29228086 && (config(0xfa, COMMAND) & MEMORY))
-        limits.ahci = config(0xfa, 0x24);
-    struct span bar;
-    if (!q35_bar(raw, mask, &limits, &bar)) stop("NVMe BAR");
-    if (!q35_remapper(state->dma.unit.base, &limits, bar)) stop("VT-d register page");
-    if (!interrupts(fn, bar.bytes, &state->msix)) stop("NVMe interrupt mode");
-    state->nvme_bar = bar.base;
-    state->nvme_bytes = bar.bytes;
+        limits->ahci = config(0xfa, 0x24);
+    if (!q35_bar(raw, mask, limits, &bus->nvme)) stop("NVMe BAR");
+    // All decoders are known and BAR0 is still disabled. Check every
+    // DMAR register extent against this inventory under the inherited
+    // identity map. No pointer into ACPI survives this lookup.
+    if (!q35_dmar((const uint8_t *)state->dmar.base, state->dmar.bytes, bus,
+                  fn, &state->dma.unit.base)) stop("VT-d routing");
+    if (!interrupts(fn, bus->nvme.bytes, &state->msix)) stop("NVMe interrupt mode");
+    state->nvme_bar = bus->nvme.base;
+    state->nvme_bytes = bus->nvme.bytes;
     write_command(fn, command);
     if ((uint16_t)config(fn, COMMAND) != command) stop("NVMe decode restore");
-    state->nvme_cap = *(volatile uint64_t *)(bar.base + CAP);
+    state->nvme_cap = *(volatile uint64_t *)(bus->nvme.base + CAP);
     if (!nvme_queue_supported(state->nvme_cap, 8)) stop("NVMe capabilities");
-    state->nvme_cc = *(volatile uint32_t *)(bar.base + CC);
+    state->nvme_cc = *(volatile uint32_t *)(bus->nvme.base + CC);
     if (state->nvme_cc == UINT32_MAX) stop("NVMe absent");
     state->pci_after = stop_nvme(state, false);
 }
@@ -236,13 +240,13 @@ static bool is_vga(uint32_t id, uint32_t type) {
 void contain_devices(const struct handoff *boot, struct machine *state) {
     // Finish the scan even after finding an extra endpoint. Clear every
     // bus-master bit before accepting a route or touching a device BAR.
-    uint64_t present[4] = {0};
+    struct q35_bus bus = {0};
     unsigned nvme = 0, vga = 0;
     bool unsupported = false;
     for (unsigned fn = 0; fn < 256; ++fn) {
         uint32_t id = config(fn, 0);
         if (id == UINT32_MAX) continue;
-        present[fn / 64] |= 1ULL << (fn % 64);
+        pci_mark(&bus.present, fn);
         uint32_t type = config(fn, 8) >> 8;
         uint16_t before = config(fn, COMMAND);
         block_master(fn);
@@ -266,15 +270,9 @@ void contain_devices(const struct handoff *boot, struct machine *state) {
     if (!q35_boot_route(boot, nvme, &route)) stop("boot PCI route");
     state->dma.requester = nvme;
     state->video_requester = vga;
-    // Read the bounded XSDT child under the inherited identity map.
-    // No pointer into ACPI survives this lookup. The selected register
-    // page still has to clear all PCI decoders before the first load.
     if (!state->dmar.bytes) stop("VT-d missing or unsupported");
-    if (!q35_dmar((const uint8_t *)state->dmar.base, state->dmar.bytes, present,
-                  nvme, &state->dma.unit.base)) stop("VT-d routing");
-    struct span video = {0};
-    if (vga) state->video_bar = display_bar(vga, &video);
-    retire_nvme(state, video);
+    if (vga) state->video_bar = display_bar(vga, &bus.peers.video);
+    retire_nvme(state, &bus);
 }
 
 static void check_driver_binding(const struct machine *state, bool mastering) {

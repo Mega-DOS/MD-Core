@@ -9,7 +9,6 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 PORTABLE = (
     "boot/map.c", "boot/route.c",
-    "hal/q35/dmar.c", "hal/q35/vtd_layout.c",
     "microkernel/memory.c",
     "display/text.c",
     "driver/nvme.c",
@@ -105,6 +104,14 @@ EXCEPTIONS = {
     "hal/x86_64/window.c": (
         "x64 CPU", "Walks four-level x86 page tables and sets MMIO access bits.",
         "Keep descriptors and transient page ownership in the CPU adapter.",
+    ),
+    "hal/q35/dmar.c": (
+        "Q35 board", "Matches the single root bus and QEMU's synthetic I/O APIC scope.",
+        "Keep the supported PCI hierarchy and reservation policy with the board.",
+    ),
+    "hal/q35/vtd_layout.c": (
+        "Q35 board", "Restricts legacy VT-d registers to the noncoherent QEMU profile.",
+        "Keep remapping capabilities with the board that owns the DMA contract.",
     ),
     "hal/q35/msix.c": (
         "Q35 board", "The QEMU capability policy excludes MSI-X from two register pages.",

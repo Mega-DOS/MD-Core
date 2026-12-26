@@ -6,30 +6,11 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "discovery.h"
+#include "acpi.h"
 #include "board.h"
 #include "../../boot/map.h"
 
 enum { ECAM_BYTES = 256 * 1024 * 1024 };
-
-// Tables can be unaligned. Copy little-endian fields only after checking
-// the containing byte range. Both this port and its host tests are LE.
-static uint32_t read_le32(const uint8_t *p) {
-    uint32_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
-}
-
-static uint64_t read_le64(const uint8_t *p) {
-    uint64_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
-}
-
-static bool checksum(const uint8_t *p, unsigned length) {
-    uint8_t sum = 0;
-    for (unsigned i = 0; i < length; ++i) sum += p[i];
-    return !sum;
-}
 
 static const uint8_t *retained(const struct handoff *boot, uintptr_t bias,
                                uint64_t address, unsigned length) {

@@ -28,7 +28,7 @@ the guest. The [boot adapter](boot/docs/README.md) leaves UEFI and hands
 its evidence to the kernel. The [boot adapter decodes the device path](boot/route.c)
 and the [board matches the route](hal/q35/route.h). The HAL owns
 [PCI register ranges](hal/q35/bar.c), [MSI-X exclusion](hal/q35/msix.c),
-[DMAR routing](hal/q35/dmar.c), [VT-d register validation](hal/q35/vtd_layout.c)
+[ACPI fields](hal/q35/acpi.h), [DMAR routing](hal/q35/dmar.c), [VT-d register validation](hal/q35/vtd_layout.c)
 and [temporary CPU mappings](hal/x86_64/window.c). For the screen the HAL maps the framebuffer,
 the [shared renderer](display/docs/README.md) draws into a supplied
 surface and the [monitor](monitor/monitor.c) chooses the font and prompt.

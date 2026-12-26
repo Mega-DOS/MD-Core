@@ -18,7 +18,7 @@ bool q35_vtd_layout(uint64_t cap, uint64_t ext, struct vtd_unit *unit) {
     // FRO and IRO count 16-byte blocks. The IOTLB command follows
     // an 8-byte invalidation address. A fault occupies the whole block.
     unsigned fault = ((cap >> 24) & 1023) * 16;
-    unsigned pair = ((ext >> 8) & 1023) * 16;
+    unsigned iotlb_block = ((ext >> 8) & 1023) * 16;
     // SAGAW bit 1 selects three levels. MGAW is encoded as width
     // minus one. Require both drains, one fault record and no advanced
     // fault log, write-buffer flush, protected region or caching mode.
@@ -31,8 +31,8 @@ bool q35_vtd_layout(uint64_t cap, uint64_t ext, struct vtd_unit *unit) {
     // noncoherent walks only, without device TLBs, PASID or scalable mode.
     const uint64_t supported = (15ULL << 20) | (1023ULL << 8) | 0x4a;
     if (ext & ~supported) return false;
-    if (!register_block(fault) || !register_block(pair) || fault == pair) return false;
-    unit->iotlb = pair + 8;
+    if (!register_block(fault) || !register_block(iotlb_block) || fault == iotlb_block) return false;
+    unit->iotlb = iotlb_block + 8;
     unit->fault = fault;
     return true;
 }

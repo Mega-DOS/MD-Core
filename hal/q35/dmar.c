@@ -6,35 +6,12 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "dmar.h"
+#include "acpi.h"
 
 enum { DMAR_HEADER = 48, MAX_DMAR_BYTES = 65536, DRHD_HEADER = 16, DEVICE_SCOPE = 8 };
 enum { INTR_REMAP = 1, INCLUDE_PCI_ALL = 1, PCI_ENDPOINT = 1, IOAPIC = 3 };
 
-// ACPI fields can be unaligned. As in board discovery, the guest and
-// host fixture run little-endian, so a byte copy can load them safely.
-static uint16_t read_le16(const uint8_t *p) {
-    uint16_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
-}
-
-static uint32_t read_le32(const uint8_t *p) {
-    uint32_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
-}
-
-static uint64_t read_le64(const uint8_t *p) {
-    uint64_t value;
-    __builtin_memcpy_inline(&value, p, sizeof value);
-    return value;
-}
-
-static uint64_t function_bit(unsigned fn) {
-    return 1ULL << (fn % 64);
-}
-
-bool q35_dmar(const uint8_t *table, size_t bytes, const uint64_t present[4],
+bool q35_dmar(const uint8_t *table, size_t bytes, const struct q35_bus *bus,
               uint16_t requester, uint64_t *base) {
     if (bytes < DMAR_HEADER || read_le32(table) != 0x52414d44 /* DMAR */ || table[8] != 1)
         return false;
@@ -42,22 +19,20 @@ bool q35_dmar(const uint8_t *table, size_t bytes, const uint64_t present[4],
     // The first 36 bytes are the ordinary ACPI header. DMAR adds
     // the host address width minus one, flags and ten reserved bytes.
     unsigned width = table[36] + 1;
-    if (length < DMAR_HEADER + DRHD_HEADER || length > bytes || length > MAX_DMAR_BYTES
+    if (length < DMAR_HEADER + DRHD_HEADER || length != bytes || length > MAX_DMAR_BYTES
         || width < 32 || width > 52) return false;
     // Interrupt-remapping support is informational on the polled
     // path. The other DMAR flags and reserved fields are unsupported.
     if ((table[37] & ~INTR_REMAP) || read_le16(table + 38) || read_le64(table + 40))
         return false;
-    uint8_t sum = 0;
-    for (unsigned i = 0; i < length; ++i) sum += table[i];
-    if (sum) return false;
+    if (!checksum(table, length)) return false;
 
     // Only a present function zero in slots 1–30 can be the
     // requester for the NVMe controller on this root bus.
     if (requester < 0x08 || requester > 0xf0 || requester % 8
-        || !(present[requester / 64] & function_bit(requester))) return false;
+        || !pci_present(&bus->present, requester)) return false;
 
-    uint64_t seen[4] = {0};
+    struct pci_functions seen = {0};
     uint64_t selected = 0;
     bool ioapic = false;
     for (unsigned at = DMAR_HEADER; at < length;) {
@@ -73,7 +48,10 @@ bool q35_dmar(const uint8_t *table, size_t bytes, const uint64_t present[4],
         bool include_all = unit[4] & INCLUDE_PCI_ALL;
         if (include_all ? unit_bytes != length - at : unit_bytes == DRHD_HEADER) return false;
         uint64_t address = read_le64(unit + 8);
-        if (!address || address % 4096 || address >= (1ULL << width)) return false;
+        // Even a unit serving another endpoint could alias our BAR.
+        // Check all ranges before touching any controller register.
+        if (address >= (1ULL << width) || !q35_remapper(address, &bus->peers, bus->nvme))
+            return false;
         // Earlier lengths are already checked. Each explicit unit
         // consumes at least one unique scope, bounding this walk.
         for (unsigned earlier = DMAR_HEADER; earlier < at;
@@ -99,9 +77,8 @@ bool q35_dmar(const uint8_t *table, size_t bytes, const uint64_t present[4],
             if (include_all || scope[0] != PCI_ENDPOINT || scope[5] || scope[6] > 31 || scope[7] > 7)
                 return false;
             unsigned fn = scope[6] * 8 + scope[7];
-            uint64_t bit = function_bit(fn);
-            if (!(present[fn / 64] & bit) || (seen[fn / 64] & bit)) return false;
-            seen[fn / 64] |= bit;
+            if (!pci_present(&bus->present, fn) || pci_present(&seen, fn)) return false;
+            pci_mark(&seen, fn);
             if (fn == requester) selected = address;
         }
         if (include_all && !selected) selected = address;

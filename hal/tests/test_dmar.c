@@ -30,14 +30,17 @@ static const uint8_t qemu_dmar[] = {
     0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x03,
 };
 
-static const uint64_t present[4] = {
-    (1ULL << 0) | (1ULL << 8) | (1ULL << 16), 0, 0,
-    (1ULL << 56) | (1ULL << 58) | (1ULL << 59),
+static const struct q35_bus qemu_bus = {
+    .peers = {.ecam = {0xb0000000, 1ULL << 28}}, .nvme = {0xd1234000, 0x4000},
+    .present.bits = {
+        (1ULL << 0) | (1ULL << 8) | (1ULL << 16), 0, 0,
+        (1ULL << 56) | (1ULL << 58) | (1ULL << 59),
+    }
 };
 
 static void qemu_route(void) {
     uint64_t base = 0;
-    assert(q35_dmar(qemu_dmar, sizeof qemu_dmar, present, 0x08, &base));
+    assert(q35_dmar(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0x08, &base));
     assert(base == 0xfed90000);
 }
 
@@ -50,15 +53,18 @@ static void seal(uint8_t *table, uint32_t bytes) {
     table[9] -= sum;
 }
 
-static void refused(const uint8_t *table, size_t bytes, const uint64_t functions[4],
+static void refused(const uint8_t *table, size_t bytes, const struct q35_bus *bus,
                     uint16_t requester) {
     uint64_t base = UINT64_MAX;
-    assert(!q35_dmar(table, bytes, functions, requester, &base));
+    assert(!q35_dmar(table, bytes, bus, requester, &base));
     assert(base == UINT64_MAX);
 }
 
 static void distinct_routes(void) {
-    const uint64_t functions[4] = {1ULL << 16, 0, 1ULL << 48, 0};
+    const struct q35_bus functions = {
+        .peers = {.ecam = {0xb0000000, 1ULL << 28}}, .nvme = {0xd1234000, 0x4000},
+        .present.bits = {1ULL << 16, 0, 1ULL << 48, 0}
+    };
     const uint8_t units[] = {
         // VGA is assigned to the first unit.
         0, 0, 24, 0, 0, 0, 0, 0, 0, 0x10, 0xd9, 0xfe, 0, 0, 0, 0,
@@ -73,20 +79,30 @@ static void distinct_routes(void) {
     seal(table, sizeof table);
 
     uint64_t base = 0;
-    assert(q35_dmar(table, sizeof table, functions, 0xb0, &base));
+    assert(q35_dmar(table, sizeof table, &functions, 0xb0, &base));
     assert(base == 0xfed92000);
+
+    // A second unit cannot occupy RAM, an NVMe BAR or a chipset page,
+    // even if its only explicit scope is a different PCI function.
+    const uint64_t conflicts[] = {0x200000, 0xd1234000, 0xfec00000, 0xb0000000};
+    for (unsigned i = 0; i < sizeof conflicts / sizeof *conflicts; ++i) {
+        memcpy(table + HEADER + 8, &conflicts[i], 8);
+        seal(table, sizeof table);
+        refused(table, sizeof table, &functions, 0xb0);
+    }
+    memcpy(table + HEADER, units, sizeof units);
 
     // Describing the same requester twice is ambiguous, even if
     // both structures claim otherwise plausible physical addresses.
     table[HEADER + DRHD + 6] = 22;
     seal(table, sizeof table);
-    refused(table, sizeof table, functions, 0xb0);
+    refused(table, sizeof table, &functions, 0xb0);
 
     // A physical unit may only be described once.
     table[HEADER + DRHD + 6] = 2;
     table[HEADER + 9] = 0x20;
     seal(table, sizeof table);
-    refused(table, sizeof table, functions, 0xb0);
+    refused(table, sizeof table, &functions, 0xb0);
 }
 
 static void fallback_route(void) {
@@ -102,33 +118,33 @@ static void fallback_route(void) {
     memcpy(table + HEADER, units, sizeof units);
     seal(table, sizeof table);
     uint64_t base = 0;
-    assert(q35_dmar(table, sizeof table, present, 0x08, &base));
+    assert(q35_dmar(table, sizeof table, &qemu_bus, 0x08, &base));
     assert(base == 0xfed93000);
-    assert(q35_dmar(table, sizeof table, present, 0x10, &base));
+    assert(q35_dmar(table, sizeof table, &qemu_bus, 0x10, &base));
     assert(base == 0xfed91000);
 
     // Even a missing explicit route must be covered by a unit.
     seal(table, HEADER + UNIT);
-    refused(table, HEADER + UNIT, present, 0x08);
+    refused(table, HEADER + UNIT, &qemu_bus, 0x08);
 
     // The fallback may omit the IOAPIC scope.
     table[HEADER + UNIT + 2] = DRHD;
     seal(table, HEADER + UNIT + DRHD);
-    assert(q35_dmar(table, HEADER + UNIT + DRHD, present, 0x08, &base));
+    assert(q35_dmar(table, HEADER + UNIT + DRHD, &qemu_bus, 0x08, &base));
     assert(base == 0xfed93000);
 
     // An include-all DRHD must come after every other segment 0 unit.
     memcpy(table + HEADER, units + UNIT, UNIT);
     memcpy(table + HEADER + UNIT, units, UNIT);
     seal(table, sizeof table);
-    refused(table, sizeof table, present, 0x10);
+    refused(table, sizeof table, &qemu_bus, 0x10);
 
     // The ordered fallback cannot also claim a PCI endpoint scope.
     memcpy(table + HEADER, units, sizeof units);
     const uint8_t endpoint[] = {1, 8, 0, 0, 0, 0, 1, 0};
     memcpy(table + HEADER + UNIT + DRHD, endpoint, sizeof endpoint);
     seal(table, sizeof table);
-    refused(table, sizeof table, present, 0x08);
+    refused(table, sizeof table, &qemu_bus, 0x08);
 }
 
 static void incompatible_table(void) {
@@ -168,21 +184,21 @@ static void incompatible_table(void) {
         memcpy(table, qemu_dmar, sizeof table);
         table[edits[i].offset] = edits[i].value;
         seal(table, sizeof table);
-        refused(table, sizeof table, present, 0x08);
+        refused(table, sizeof table, &qemu_bus, 0x08);
     }
     memcpy(table, qemu_dmar, sizeof table);
     memset(table + HEADER + 8, 0, 8);
     seal(table, sizeof table);
-    refused(table, sizeof table, present, 0x08);
+    refused(table, sizeof table, &qemu_bus, 0x08);
     memcpy(table, qemu_dmar, sizeof table);
     table[9]++;
-    refused(table, sizeof table, present, 0x08);
+    refused(table, sizeof table, &qemu_bus, 0x08);
 
-    refused(qemu_dmar, sizeof qemu_dmar, present, 0x00);
-    refused(qemu_dmar, sizeof qemu_dmar, present, 0x09);
-    refused(qemu_dmar, sizeof qemu_dmar, present, 0x108);
-    refused(qemu_dmar, sizeof qemu_dmar, present, 0xf8);
-    refused(qemu_dmar, sizeof qemu_dmar, present, 0x18);
+    refused(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0x00);
+    refused(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0x09);
+    refused(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0x108);
+    refused(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0xf8);
+    refused(qemu_dmar, sizeof qemu_dmar, &qemu_bus, 0x18);
 }
 
 static void incomplete_table(void) {
@@ -192,14 +208,21 @@ static void incomplete_table(void) {
         // sanitizers can detect actual out-of-bounds reads.
         uint8_t *start = truncated + sizeof truncated - bytes;
         memcpy(start, qemu_dmar, bytes);
-        refused(start, bytes, present, 0x08);
+        refused(start, bytes, &qemu_bus, 0x08);
     }
+    // A shorter, checksum-valid replacement must not silently drop a
+    // trailing reservation from the exact extent recorded at discovery.
+    memcpy(truncated, qemu_dmar, sizeof truncated);
+    truncated[HEADER + 2] -= 8;
+    seal(truncated, sizeof truncated - 8);
+    refused(truncated, sizeof truncated, &qemu_bus, 0x08);
+
     // The retained span and DMAR header agree, but the last scope
     // extends beyond the DRHD's new length.
     memcpy(truncated, qemu_dmar, sizeof truncated - 1);
     truncated[HEADER + 2]--;
     seal(truncated, sizeof truncated - 1);
-    refused(truncated, sizeof truncated - 1, present, 0x08);
+    refused(truncated, sizeof truncated - 1, &qemu_bus, 0x08);
 }
 
 static void reservation(void) {
@@ -215,7 +238,7 @@ static void reservation(void) {
     memcpy(table, qemu_dmar, sizeof qemu_dmar);
     memcpy(table + sizeof qemu_dmar, rmrr, sizeof rmrr);
     seal(table, sizeof table);
-    refused(table, sizeof table, present, 0x08);
+    refused(table, sizeof table, &qemu_bus, 0x08);
 }
 
 int main(void) {

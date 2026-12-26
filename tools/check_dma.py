@@ -144,6 +144,8 @@ def check_dma(guest, base, vga, directory, banner_prefix):
         (dict(iommu=None), "VT-d missing or unsupported"),
         (dict(iommu="intel-iommu,dma-drain=off"), "VT-d capabilities"),
         (dict(iommu="intel-iommu,dma-translation=off"), "VT-d capabilities"),
+        (dict(iommu="intel-iommu,device-iotlb=on"), "VT-d routing"),
+        (dict(iommu="intel-iommu,x-scalable-mode=on"), "VT-d capabilities"),
         (dict(nvme_serial="MD0002"), "DMA allowed write"),
     ):
         with guest(*base, **options) as port:
