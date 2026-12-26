@@ -102,12 +102,19 @@ static bool interrupts(unsigned fn, uint64_t bytes, struct msix_layout *layout) 
     return q35_msix(snapshot, bytes, layout);
 }
 
+static bool extra_decoder(unsigned fn) {
+    // BAR0 consumes slots 0 and 1. A controller memory buffer or
+    // persistent memory region can add another decoder in slots 2..5.
+    return config(fn, 0x18) || config(fn, 0x1c) || config(fn, 0x20) || config(fn, 0x24)
+        || (config(fn, 0x30) & 1);
+}
+
 static void retire_nvme(struct machine *state, struct span video) {
     unsigned fn = state->dma.requester;
     uint16_t command = config(fn, COMMAND);
     uint64_t raw = read_bar(fn);
     if (!(command & MEMORY) || (command & BUS_MASTER) || (raw & 15) != 4
-        || (config(fn, 0x30) & 1)) stop("NVMe BAR type");
+        || extra_decoder(fn)) stop("NVMe BAR type");
     // BAR0 is 64 bits on the supported controller. Keep PCI bus mastering
     // off. Disable memory decode and mask the interrupt pin before sizing
     // either half. Firmware queues and all inherited RAM remain reserved.
@@ -268,7 +275,7 @@ static void check_driver_binding(const struct machine *state, bool mastering) {
     struct msix_layout current;
     uint16_t expected = MEMORY | DISABLE_INTX | (mastering ? BUS_MASTER : 0);
     if (!is_nvme(config(fn, 0), config(fn, 8) >> 8)
-        || (config(fn, 0xc) & 0xff0000) || (config(fn, 0x30) & 1)
+        || (config(fn, 0xc) & 0xff0000) || extra_decoder(fn)
         || (config(fn, COMMAND) & (MEMORY | DISABLE_INTX | BUS_MASTER)) != expected
         || read_bar(fn) != (state->nvme_bar | 4)
         || !interrupts(fn, state->nvme_bytes, &current)

@@ -471,6 +471,15 @@ def check_moved(base):
                     f"Expected refusal of {extra}, got {output[-160:]!r}")
             print(f"STOP   unsupported PCI device with {extra}")
 
+    # The same PCI identity can expose a controller memory buffer.
+    # Its controls share the driver register page. Refuse it before DMA.
+    with guest(*base, extra=("-global", "nvme.cmb_size_mb=1")) as port:
+        output, _ = port.proc.communicate(timeout=30)
+        require(port.proc.returncode == 0 and BANNER not in output and b"\r\n*" not in output
+                and output.endswith(b"\r\nSTOP  NVMe BAR type\r\n"),
+                f"Expected refusal of the additional NVMe decoder, got {output[-160:]!r}")
+        print("STOP   NVMe BAR type with controller memory buffer")
+
     # On the last launch OVMF receives a different 64-bit allocation
     # budget and QEMU needs enough private MSI-X state for 513 vectors.
     # Confirm both changes independently before counting the launch.

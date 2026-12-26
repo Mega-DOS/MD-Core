@@ -19,7 +19,9 @@ pin and turns off memory decoding. Writing ones to both halves of the
 restoring decode. The [range check](../q35/bar.c) requires a nonprefetchable,
 naturally aligned power-of-two aperture within the CPU width and the first
 512 GiB. It must miss RAM, the private process window, ECAM, chipset registers,
-the VGA windows and SATA registers. Old queues stay reserved.
+the VGA windows and SATA registers. Old queues stay reserved. Reject extra
+BARs, controller memory buffers and persistent memory regions. Their control
+registers could otherwise give the driver access to another decoder.
 
 The [capability walk](../q35/msix.c) follows each next pointer within the
 256-byte PCI header and capability area. Unknown, overlapping, truncated
@@ -84,7 +86,10 @@ the physical pages and checks the permissions. On the first run the host
 queues BREAK while the binding is live. The next timer tick stops the
 driver. The monitor reports vector 80 without an exit code and refuses
 `CONT`. On a second run the driver reaches the absent I/O queue and
-faults at `40204000`. After every return the host checks the PCI command
+faults at `40204000`. For READ, QEMU slows the disposable disk so the host can
+pause the driver and check both additional I/O queue pages. The guest
+runs the same image and the host compares every byte of the sector.
+After every return the host checks the PCI command
 and MSI-X state, controller status, queue registers, active root,
 invalidations and pending faults. These
 observations cannot establish when a physical device finishes a delayed

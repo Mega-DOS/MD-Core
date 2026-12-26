@@ -44,6 +44,8 @@ int main(void) {
     assert(bar.bytes == 128 * 1024);
     const uint64_t cap = 0x4008200f0107ff;
     assert(nvme_queue_supported(cap, 8));
+    assert(!nvme_queue_supported(cap | (1ULL << 56), 8)); // Persistent memory region.
+    assert(!nvme_queue_supported(cap | (1ULL << 57), 8)); // Controller memory buffer.
     assert(!nvme_queue_supported(cap & ~(1ULL << 37), 8)); // No NVM command set.
     assert(!nvme_queue_supported(cap | (1ULL << 48), 8));
     assert(!nvme_queue_supported(cap | (1ULL << 32), 8));

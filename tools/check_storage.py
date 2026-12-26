@@ -7,7 +7,7 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 from artifacts import upload
 from check_guest import require
-from check_driver_dma import check_admin_binding, check_driver_dma
+from check_driver_dma import check_live_binding, check_driver_dma
 from program import EXIT, executable
 
 
@@ -29,7 +29,7 @@ def check_driver(port):
     identity = b"NVMe MD0001 NS 1 blocks 135168 bytes 512"
     # Timer vector 80 interrupted the driver before it could exit.
     # A driver stop must neither invent an exit code nor offer CONT.
-    reply = check_admin_binding(port, interrupt=True)
+    reply = check_live_binding(port, interrupt=True)
     check_driver_dma(port)
     require(reply == b"Driver failed  vector 80\r\n*", f"Interrupted driver: {reply!r}")
     require(port.line(b"CONT") == b"No suspended process\r\n*", "Resumed a retired driver")
@@ -38,7 +38,7 @@ def check_driver(port):
     for command, expected in ((b"TEST NVME", identity),
                               (b"TEST DRIVERFAULT", b"Driver fault 40204000"),
                               (b"TEST NVME", identity)):
-        reply = check_admin_binding(port) if command == b"TEST DRIVERFAULT" else port.line(command)
+        reply = check_live_binding(port) if command == b"TEST DRIVERFAULT" else port.line(command)
         suffix = b"  CS 33  controller stopped\r\n*" if command == b"TEST DRIVERFAULT" else b"  CS 33\r\n*"
         require(reply == expected + suffix, f"Driver leaked an unexpected result: {reply!r}")
         check_driver_dma(port)
@@ -54,7 +54,9 @@ def check_read(port, disk):
         rows = [sector[i:i + 32].hex().upper() for i in range(0, 512, 32)]
         expected = f"READ {lba} OK 512 bytes\r\n" + "\r\n".join(rows) + "\r\n"
         before = statistics(port)
-        require(expected.encode() + b"*" == port.line(f"READ {lba}".encode()),
+        reply = (check_live_binding(port, read=True) if lba == 1
+                 else port.line(f"READ {lba}".encode()))
+        require(expected.encode() + b"*" == reply,
                 f"Guest bytes differ from the fixture at LBA {lba}")
         require(statistics(port) - before == 3 * 512, "Expected three native reads")
         check_driver_dma(port)

@@ -1,6 +1,6 @@
 """tools/check_driver_dma.py  |  Inspect live and retired Q35 driver mappings.
 
-Use QMP before a deliberate fault and after each return to the monitor.
+Use QMP during READ, before a deliberate fault and after each return to the monitor.
 See ../hal/docs/driver-dma.md for the single-controller fixture.
 
 Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
@@ -157,10 +157,15 @@ def check_retired_bar(port, function, base, size):
     print("QMP    retired driver and BAR aliases are absent, including MSI-X pages")
 
 
-def check_admin_binding(port, *, interrupt=False):
-    """Freeze the running fault fixture and walk the two hardware views."""
+def check_live_binding(port, *, interrupt=False, read=False):
+    """Freeze the running driver and walk the CPU and device views."""
     sid = nvme_requester(port)
-    port.write(b"TEST DRIVERFAULT\r\n")
+    if read:
+        # Space out the three disk reads so QMP can stop the real driver
+        # in ring 3 without a timing loop in the guest or a modified image.
+        port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=8192,
+                     bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
+    port.write(b"READ 1\r\n" if read else b"TEST DRIVERFAULT\r\n")
     deadline = time.monotonic() + 3
     while True:
         require(time.monotonic() < deadline, "Did not observe the live driver")
@@ -179,7 +184,7 @@ def check_admin_binding(port, *, interrupt=False):
 
     try:
         # CPU virtual 40200000 and device address 20000000 use different
-        # roots. Both should lead to the same three physical DMA pages.
+        # roots. Both should lead to the same physical DMA pages.
         root = int(re.search(r"CR3=([0-9a-f]+)", regs)[1], 16)
         check_active_bar(port, root)
         for slot in (0, 1, 1):
@@ -200,23 +205,32 @@ def check_admin_binding(port, *, interrupt=False):
         for slot in (0, 256):
             unit = descend(unit, slot)
         dma = physical(port, unit, count=512)
-        require([i for i, p in enumerate(cpu) if p] == [0, 1, 2, 3, 6, 7],
-                "CPU can reach extra pages during Identify")
-        require([i for i, p in enumerate(dma) if p] == [0, 1, 4],
-                "Device can reach extra pages during Identify")
-        for index, rights in ((0, 1), (1, 2), (4, 2)):
+        slots = [0, 1, 2, 3, 4] if read else [0, 1, 4]
+        require([i for i, p in enumerate(cpu) if p] == [0, 1, *(2 + i for i in slots), 7],
+                "Unexpected CPU grant during driver run")
+        require([i for i, p in enumerate(dma) if p] == slots,
+                "Unexpected DMA grant during driver run")
+        require(len({dma[i] & 0xffffffffff000 for i in slots}) == len(slots),
+                "Queue or answer pages overlap")
+        for index in slots:
+            rights = 1 if index in (0, 2) else 2
             page = cpu[2 + index]
             require(page & 7 == (7 if rights == 1 else 5) and page >> 63,
                     "Wrong CPU permissions for a queue or answer")
             require(dma[index] == (page & 0xffffffffff000) | rights, "DMA mapping or rights")
-        print(f"QMP    live requester {sid:X} grants only admin queues and answer for DMA")
+        queues = "admin and I/O queues" if read else "admin queues"
+        print(f"QMP    live requester {sid:X} grants only {queues} and answer for DMA")
         if interrupt:
             # Queue BREAK while paused in ring 3 with the binding live.
             # The next timer tick should stop the driver before its fault.
             port.execute("chardev-send-break", id="com1")
     finally:
         port.execute("cont")
-    return port.until(b"*")
+    reply = port.until(b"*")
+    if read:
+        port.execute("block_set_io_throttle", device="d", bps=0, bps_rd=0,
+                     bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
+    return reply
 
 
 def check_driver_dma(port):

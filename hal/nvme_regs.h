@@ -20,6 +20,9 @@ static inline bool nvme_queue_supported(uint64_t cap, unsigned depth) {
     // MQES counts from zero. CSS bit 37 must allow NVM reads. The driver
     // uses 4 KiB pages (MPSMIN zero) and adjacent doorbells (DSTRD zero).
     // Four doorbells cover submission and completion for queues 0 and 1.
+    // PMRS and CMBS would put controls for additional memory windows
+    // in the page the driver can write. Neither mode is supported.
+    if (cap & (3ULL << 56)) return false;
     unsigned stride = 4u << ((cap >> 32) & 15);
     return depth >= 2 && (uint16_t)cap >= depth - 1 && (cap & (1ULL << 37))
         && !((cap >> 48) & 15) && DOORBELLS + 3 * stride + 4 <= 8192 && stride == 4;

@@ -36,27 +36,11 @@ The hardware identity attached to a direct memory access (DMA) request. The rema
 
 **DMA mapping**
 
-A translation from a device address to physical memory with read or write permission for a **BAR**
-
-A PCI base address register. [The HAL](docs/driver-dma.md#bind-before-dispatch) measures the full decoded range and grants selected pages inside it.
-
-**MSI-X**
-
-A PCI interrupt mechanism with a vector table and pending bits in device memory. Both stay private on the polled Q35 NVMe path.
-
-**DMA requester**. It is distinct from a [process grant](../microkernel/GLOSSARY.md).
+A translation from a device address to physical memory with read or write permission for a **DMA requester**. It is distinct from a [process grant](../microkernel/GLOSSARY.md).
 
 **DMA isolation**
 
-Hardware enforcement of the **DMA mappings** that limit which memory each **BAR**
-
-A PCI base address register. [The HAL](docs/driver-dma.md#bind-before-dispatch) measures the full decoded range and grants selected pages inside it.
-
-**MSI-X**
-
-A PCI interrupt mechanism with a vector table and pending bits in device memory. Both stay private on the polled Q35 NVMe path.
-
-**DMA requester** may read or write.
+Hardware enforcement of the **DMA mappings** that limit which memory each **DMA requester** may read or write.
 
 **BREAK**
 
