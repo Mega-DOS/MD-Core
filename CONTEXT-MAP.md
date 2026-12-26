@@ -71,6 +71,7 @@ containing the loader, kernel, hardware abstraction layer (HAL) and monitor.
 
 | Question | Read | Follow in the source |
 | --- | --- | --- |
+| Which code can build on both CPUs? | [Portability rule](docs/adr/0001-guest-portability.md) · [Run the host check](tools/docs/README.md#check-guest-portability) | [Inventory](tools/guest_sources.py) → [Compile and inspect](tools/portable.py) → [Failure fixtures](tools/test_portable.py) |
 | How do C and assembly become a bootable disk? | [Host tools](tools/docs/README.md) | [compile_image](tools/build.py) → [disk_image](tools/disk.py) → [guest](tools/q35.py) |
 | How does C call firmware and then leave it? | [Boot](boot/docs/README.md) | [efi_main](boot/loader.c) → [firmware_exit and enter](boot/efi.S) |
 | What has to succeed before the prompt? | [Microkernel](microkernel/docs/README.md) | [kernel_entry](microkernel/start.c) runs the checklist |

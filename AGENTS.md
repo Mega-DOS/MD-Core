@@ -26,6 +26,10 @@ Use the five default triage labels to indicate issue status. See [the label defi
 
 Use the [ownership map](CONTEXT-MAP.md#where-code-belongs) to choose the layer that needs the behavior. Link each new source component there, add its walkthrough to the reading order and define terms in the owning glossary.
 
+### Portability
+
+Apply the [shared portability decision](docs/adr/0001-guest-portability.md) to every guest source and its headers. Name the CPU, board, firmware or protocol owner of each machine assumption. Add common C to the [two-target inventory](tools/guest_sources.py). For an exception, record the owner, concrete dependency and condition for retiring it, or why it stays native. Run `make portable` and test the affected behavior separately.
+
 ### Domain docs
 
 MD-Core is a multi-context monorepo. Start with the [context map](CONTEXT-MAP.md) for execution order, the [glossary map](GLOSSARY-MAP.md) for terminology and [the domain guide](docs/agents/domain.md) for shared and component decisions.

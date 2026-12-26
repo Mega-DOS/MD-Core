@@ -20,6 +20,35 @@ A link in the reading order or troubleshooting table alone leaves the owner
 unclear. The ordinary link check also verifies the destination and any
 heading fragment.
 
+## Check guest portability
+
+Run `make portable` with Python 3.9 or later and Clang supporting C23
+and both Windows COFF targets. The check runs in `make test` too.
+It needs no linker, emulator, firmware or Arm host. The measured run
+used Apple Clang 21.0.0 (clang-2100.5.3.3).
+
+The [inventory](../guest_sources.py) lists each guest C or assembly
+unit by path, including the uploaded probes under `programs/tests`.
+The [checker](../portable.py) walks visible directories for `.c`,
+`.S` and `.s`. It skips host tools, hidden output and the host-only
+test directories in display, HAL, microkernel and monitor. Headers
+participate through their including source. A new unit, a removed
+exception or overlapping classifications require an inventory update.
+
+The first common set covers bitmap text, key decoding, monitor buffers,
+hex input, byte streams and transfer framing. Each compiles with the
+freestanding guest flags into a fresh temporary directory. Check the
+first little-endian COFF word for AMD64 (`8664`) or ARM64 (`AA64`).
+No object enters the guest build. The command prints the compiler,
+per-target successes and each exception with its owner and reason.
+The [negative cases](../test_portable.py) try an x86 fence on Arm,
+a real object of the wrong machine type and an out-of-date inventory.
+
+See the [shared decision](../../docs/adr/0001-guest-portability.md)
+for the limits of this evidence. Run `make build` for the selected
+port's stack checks and `make native` for protected execution and
+storage behavior on Q35.
+
 ## What connects a C function to an assembly label?
 
 Look at `firmware_exit` in [loader.c](../../boot/loader.c). There's a
