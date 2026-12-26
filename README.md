@@ -30,7 +30,9 @@ an explicit QEMU data directory.
 make portable # Compile common guest C to x86-64 and AArch64 COFF on the host
 make test-process # Run Process with a scripted CPU and real buffers on the host
 make build    # Cross-build .build/monitor.efi
-make test     # Run host checks and the disposable guest suite
+make test-host # Run host checks without either emulator
+make test     # Run host checks and the full Q35 suite
+make regression # Run host checks, Q35 and the Arm UEFI checkpoint
 make programs # Cross-build count, copy and the stream test programs
 make billy    # Exercise hand entry, editing and privileged transfer on Q35
 make native   # Exercise programs, streams, driver recovery and native reads
@@ -46,6 +48,11 @@ The [CPU and board selectors](tools/docs/README.md#select-the-cpu-and-board)
 default to `ARCH=x86_64 PLATFORM=q35`. Run `make arm` to boot the separate
 [AArch64 UEFI checkpoint](boot/docs/README.md#armvirt-serial-checkpoint).
 The Arm guest stops after memory accounting and serial output.
+
+For the [two-guest regression](tools/docs/README.md#check-both-uefi-guests),
+use both COFF targets and both QEMU engines. Supply the pinned OVMF pair
+above even with UTM. ArmVirt can come from UTM or separate firmware
+files. The run writes one report per guest under `.build/regression/`.
 
 At `*`, try [the commands](monitor/README.md#at-the-prompt). Type `:break`
 for a real serial line BREAK or `:quit` to exit. These two commands belong

@@ -10,12 +10,10 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 import argparse
 import array
 from contextlib import contextmanager
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import select
-import shutil
 import socket
 import subprocess
 import sys
@@ -25,27 +23,14 @@ import time
 
 from artifacts import file_command
 from disk import disk_image
-from ports import BUILD, ROOT, check_efi, selected
+from engine import MACHINES, describe, evidence, flash, resolve
+from ports import BUILD, check_efi, selected
 from screen import capture, save_screen
 
-UTM = Path("/Applications/UTM.app/Contents")
 BANNER = b"\r\nMEGA-DOS MACHINE MONITOR "
 READY = b"READY LOAD\r\n"
 RUNNING = b"Running\r\n"
 NAK, ENQ, ACK_PROMPT = b"\x15", b"\x05", b"\x06*"
-
-
-def emulator():
-    executable = shutil.which(os.getenv("QEMU", "qemu-system-x86_64"))
-    if not executable and UTM.is_dir() and "QEMU" not in os.environ:
-        executable = BUILD / "utm-qemu"
-        frameworks = UTM / "Frameworks"
-        subprocess.run(["clang", ROOT / "tools/utm.c", "-F", frameworks,
-                        "-framework", "qemu-x86_64-softmmu", "-Wl,-rpath," + str(frameworks),
-                        "-o", executable], check=True)
-    if not executable:
-        raise SystemExit("Set QEMU to qemu-system-x86_64")
-    return Path(executable).resolve()
 
 
 class Console:
@@ -252,8 +237,7 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / "disk.raw").write_bytes(disk)
-        shutil.copyfile(code, work / "code.fd")
-        shutil.copyfile(variables, work / "vars.fd")
+        fmt = flash(work, code, variables)
         # Standard input and output carry raw serial bytes. Pass the other
         # end of this private socket to QEMU for control. No TCP listener.
         host, child = socket.socketpair()
@@ -262,12 +246,10 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
             # Attach a GPT disk behind NVMe and let OVMF load the application.
             # The snapshot and private variable store keep each boot disposable.
             # A guest reset ends QEMU so a reboot cannot look like recovery.
-            args = [qemu, "-machine", "pc-q35-10.0", "-accel", "tcg", "-cpu", "Nehalem",
-                    "-m", "128", "-smp", "1", "-nodefaults", "-no-reboot", "-display", "none",
-                    "-nic", "none", "-monitor", "none",
+            args = [qemu, *MACHINES["q35"].arguments(),
                     *(("-device", iommu) if iommu else ()),
                     "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
-                    "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
+                    "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
                     "-drive", "if=none,id=d,file=disk.raw,format=raw,snapshot=on",
                     "-device", f"nvme,serial={nvme_serial},bus=pcie.0,addr=0x1,drive=d,bootindex=1",
                     "-chardev", "stdio,id=com1,mux=off,signal=off", "-serial", "chardev:com1",
@@ -284,6 +266,10 @@ def guest(qemu, resources, code, variables, disk, extra=(), *, iommu="intel-iomm
                         port = Console(proc, control, started)
                         try:
                             yield port
+                            # Reset checks explicitly reap QEMU and verify
+                            # its last bytes. Every other guest stays live.
+                            if proc.returncode is None and proc.poll() is not None:
+                                raise RuntimeError(f"QEMU exited unexpectedly ({proc.returncode})")
                         finally:
                             if port.link:
                                 port.link.close()
@@ -367,7 +353,9 @@ def main():
     mode.add_argument("--display", action="store_true", help="attach VGA and capture each prompt")
     mode.add_argument("--serial", action="store_true", help="stay on COM1 after a demonstration")
     mode.add_argument("--keyboard", action="store_true", help="show guest pixels in a PS/2 window")
-    parser.add_argument("--resources", type=Path, default=UTM / "Resources/qemu" if UTM.is_dir() else None)
+    parser.add_argument("--record", type=Path, help="write checked --test evidence")
+    parser.add_argument("--qemu")
+    parser.add_argument("--resources", type=Path)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
     args = parser.parse_args()
@@ -377,18 +365,13 @@ def main():
     port_config = selected(q35_only=True)
     image = (port_config.output / "monitor.efi").read_bytes()
     check_efi(image, port_config.cpu, "monitor.efi")
-    qemu = emulator()
-    resources = args.resources
-    code = args.code or BUILD / "firmware/edk2-x86_64-code.fd"
-    variables = args.vars or BUILD / "firmware/edk2-i386-vars.fd"
-    if not code.is_file() or not variables.is_file():
-        parser.error("Specify OVMF --code and --vars")
+    engine = resolve(port_config.cpu.arch, port_config.output, args.qemu,
+                     args.resources, args.code, args.vars)
     disk = disk_image(image)
-    print(subprocess.check_output([qemu, "--version"], text=True).splitlines()[0])
-    for label, data in (("EFI", image), ("disk", disk), ("OVMF", code.read_bytes()),
-                        ("vars", variables.read_bytes())):
-        print(f"{label:4s}  {len(data):8d} bytes  SHA-256 {sha256(data).hexdigest()}")
-    base = qemu, resources, code, variables, disk
+    inputs = describe(engine, image, disk)
+    if args.test:
+        evidence(args.record, inputs, [])
+    base = (*engine, disk)
     vga = ("-device", "VGA,bus=pcie.0,addr=0x2,vgamem_mb=16")
     print("Q35   Expect VT-d permission faults during the NVMe startup check.")
     if args.billy or args.test:
@@ -423,7 +406,7 @@ def main():
                 return operate(port, greeting)
             return interactive(port, greeting, args.display)
         from check_guest import check
-        check(port, BUILD / "handoff.txt")
+        marker = check(port, BUILD / "handoff.txt")
     print("\nExtra PCI device, same disk")
     with guest(*base, extra=("-device", "qemu-xhci,addr=0x3")) as port:
         transcript, _ = port.proc.communicate(timeout=30)
@@ -461,6 +444,7 @@ def main():
         check_artifacts(port, BUILD)
     check_dma(guest, base, vga, BUILD, BANNER)
     check_native(base, vga)
+    evidence(args.record, inputs, [marker])
     print("Stage 0 console, buffers, transfers, DMA, process and storage checks passed")
 
 

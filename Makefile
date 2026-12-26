@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process test-target test-memory
+.PHONY: build arm portable programs run display keyboard recovery artifacts dma native billy test regression test-host test-display test-keys test-buffers test-transfer test-process test-target test-memory
 
 build:
 	python3 -B tools/build.py
@@ -103,7 +103,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test: portable build programs test-display test-keys test-buffers test-transfer test-process test-target test-memory
+test-host: portable test-display test-keys test-buffers test-transfer test-process test-target test-memory
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif
@@ -112,5 +112,12 @@ endif
 	python3 -B tools/test_ports.py
 	python3 -B tools/test_arm_stack.py
 	python3 -B tools/test_virt.py
+	python3 -B tools/test_engine.py
+	python3 -B tools/test_regression.py
 	python3 -B monitor/tests/test_serial_protocol.py
+
+regression:
+	python3 -Bu tools/regression.py $(REGRESSION_ARGS)
+
+test: test-host build programs
 	python3 -Bu tools/q35.py --test $(Q35_ARGS)

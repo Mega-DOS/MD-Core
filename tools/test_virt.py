@@ -68,6 +68,15 @@ class ArmBoot(unittest.TestCase):
                 with self.subTest(field=field), self.assertRaisesRegex(ValueError, "self-contained"):
                     virt.boot("false", None, template, template, b"disk", timeout=2)
 
+    def test_checkpoint_must_stay_halted_until_the_host_stops_qemu(self):
+        with TemporaryDirectory() as folder:
+            # A reset just after the marker exits QEMU with -no-reboot.
+            script = Path(folder) / "fixture"
+            script.write_text(f"#!/bin/sh\nprintf '{REPORT.decode()}' > serial.log\nsleep 0.08\n")
+            script.chmod(0o700)
+            with self.assertRaisesRegex(RuntimeError, "QEMU exited"):
+                virt.observe([script], Path(folder), timeout=1)
+
     def test_firmware_only_times_out(self):
         with TemporaryDirectory() as folder:
             script = Path(folder) / "fixture"

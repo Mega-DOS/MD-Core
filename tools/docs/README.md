@@ -4,6 +4,83 @@
 
 [Context map](../../CONTEXT-MAP.md) · [Build prerequisites](../../README.md#run-the-monitor)
 
+## Check both UEFI guests
+
+From the checkout root run `make regression`. Repeat in the same checkout
+with `make regression REGRESSION_ARGS=--arm-first` to reverse the build
+and boot order. Both runs leave the PC monitor and Arm checkpoint in
+[separate output directories](#select-the-cpu-and-board). Compare the
+EFI and disk digests across runs. Save the first reports before the
+second run if you want to keep both.
+
+### Prepare the host
+
+Use the [monitor prerequisites](../../README.md#run-the-monitor) with
+Clang and LLD supporting **both** Windows COFF targets. Both emulators
+need TCG, NVMe and their machine's IOMMU. The measured run used Python
+3.9.6, Apple Clang 21.0.0, Zig 0.14.1's LLD and both QEMU 10.0.12
+engines from UTM 5.0.9.
+
+1. Put `qemu-system-x86_64` and `qemu-system-aarch64` on PATH or install
+   UTM 5 in Applications on macOS. The [selector](../engine.py) tries
+   each executable separately. If absent, it builds the [UTM CLI
+   adapter](../utm.c) for that CPU and uses the bundle's ROM directory.
+   Standalone engines use their own defaults. `QEMU` selects x86-64
+   and `QEMU_AARCH64` selects Arm. Explicit flags override those variables.
+   A missing requested executable or resource directory fails that guest.
+2. Prepare the [pinned OVMF pair and check the hashes](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/research/small-uefi.md#repeat-the-experiment).
+   Place `edk2-x86_64-code.fd` and `edk2-i386-vars.fd` in `.build/firmware/`
+   or supply their paths. This applies even with UTM. Its bundled x86
+   firmware places the PCIe configuration window at `B0000000`. The
+   [Q35 board profile](../../hal/q35.c) expects `E0000000`. If you see
+   `STOP  memory map`, check the two hashes first. This stop comes from
+   [kernel entry](../../microkernel/start.c) after firmware exit.
+3. Supply the [ArmVirt pair](#boot-the-arm-checkpoint) or leave both
+   local Arm files absent to use UTM's installed templates. Each guest
+   gets a private variables copy and fresh GPT disk with a temporary
+   overlay. The runner refuses variable containers that depend on an
+   external file. No firmware download, display, network or physical
+   disk is involved.
+
+For example, with paths set in your shell, the same command accepts
+all inputs separately. Omit either resources flag if unneeded.
+
+```sh
+python3 -Bu tools/regression.py \
+  --q35-qemu "$pc_qemu" --q35-resources "$pc_roms" \
+  --q35-code "$ovmf" --q35-vars "$pc_vars" \
+  --virt-qemu "$arm_qemu" --virt-resources "$arm_roms" \
+  --virt-code "$armvirt" --virt-vars "$arm_vars"
+```
+
+### Read the results
+
+The [combined runner](../regression.py) starts with `make test-host`.
+That includes the [two-CPU object checks](#check-guest-portability),
+synthetic Process and monitor targets, memory fixtures, ownership checks
+and stack tests. Each real build also checks its own assembly, stack and
+linked image. Then look under `.build/regression/`.
+
+| Report | What a pass establishes |
+| --- | --- |
+| `q35.json` | The x86-64 monitor reached COM1 and completed the full `make test` guest suite. QMP and serial checks cover protected execution, BREAK and CONT, DMA denial and revocation, driver recovery, and [independent sector reads](#how-to-check-native-reads). |
+| `virt.json` | Two fresh boots reported [native entry and a balanced memory ledger](../../boot/docs/README.md#armvirt-serial-checkpoint) on PL011. The invalid handoff produced only the refusal marker. Arm stops there. User execution, interrupts, independent NVMe reads, SMMU isolation and an interactive monitor remain open. |
+
+Each JSON report includes the target, CPU, memory, compiler, command
+arguments, emulator version, firmware and image hashes, checked serial
+output and outcome when available. Replay the command arrays from the
+root with `ARCH` and `PLATFORM` set to the report's `arch` and `board`.
+The matching logs and `host.log` keep command output and diagnostics.
+
+The first failing step stops the run. A pending report means the target
+has no result from this attempt. A successful host check or a marker
+printed to host stdout cannot pass a guest. The default deadline is
+600 seconds per command (`--timeout`) and 30 seconds per Arm boot
+(`--virt-timeout`). On timeout the host stops the runner and its guest.
+The [failure tests](../test_regression.py) use disposable files and
+short deadlines. Use `make test` for Q35 alone or `make arm` for Arm.
+Neither guest provides physical-machine evidence.
+
 ## Check the ownership map
 
 Run `python3 -B tools/test_docs.py` from the checkout. This part of

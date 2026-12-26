@@ -180,3 +180,4 @@ def check(port, output):
     stop = b"\r\nSTOP  processor exception\r\n"
     require(port.until(stop) == stop and port.proc.wait(timeout=5) == 0, "Emergency stop failed")
     print("QMP    injected NMI, guest reported processor exception and reset")
+    return ready

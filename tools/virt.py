@@ -10,21 +10,17 @@ MIT, see LICENSE.
 import argparse
 from hashlib import sha256
 import math
-import os
 from pathlib import Path
-import plistlib
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 import time
 
 from disk import disk_image
-from ports import BUILD, CPUS, ROOT, check_efi, selected
+from engine import MACHINES, describe, evidence, flash, resolve
+from ports import CPUS, check_efi, selected
 
-UTM = Path("/Applications/UTM.app/Contents")
-RESOURCES = UTM / "Resources/qemu"
 SUCCESS = b"MD-CORE ARM POST-UEFI OK\r\n"
 REFUSAL = b"MD-CORE ARM HANDOFF REFUSED\r\n"
 CHECKPOINT = re.compile(
@@ -73,7 +69,13 @@ def observe(command, work, timeout, negative=False):
                 if proc.poll() is not None:
                     raise RuntimeError(f"QEMU exited ({proc.returncode}), PL011: {serial[-512:]!r}")
                 if SUCCESS in serial or REFUSAL in serial:
-                    break
+                    # The checkpoint halts in place. Give a reset right
+                    # after the last byte time to reach -no-reboot.
+                    try:
+                        proc.wait(timeout=0.15)
+                    except subprocess.TimeoutExpired:
+                        break
+                    raise RuntimeError(f"QEMU exited ({proc.returncode}) after PL011 checkpoint")
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for PL011 checkpoint: {serial[-512:]!r}")
                 time.sleep(0.05)
@@ -92,26 +94,8 @@ def boot(qemu, resources, code, variables, disk, timeout, negative=False):
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         (work / "disk.raw").write_bytes(disk)
-        shutil.copyfile(code, work / "code.fd")
-        shutil.copyfile(variables, work / "vars.fd")
-        # UTM ships a qcow2 template with the same .fd suffix as raw
-        # flash. Name the format explicitly on the private writable copy.
-        with (work / "vars.fd").open("rb") as stream:
-            header = stream.read(80)
-        fmt = "raw"
-        if header.startswith(b"QFI\xfb"):
-            # Copying a container alone cannot isolate a backing chain or
-            # external data file. The backing offset starts at 8. For v3,
-            # bit 2 of the big-endian incompatible features word is external data.
-            version = int.from_bytes(header[4:8], "big")
-            if (len(header) < 80 or version not in (2, 3) or any(header[8:16])
-                    or (version == 3 and header[79] & 4)):
-                raise ValueError("Expected a self-contained qcow2 variables template")
-            fmt = "qcow2"
-        command = [str(qemu), "-accel", "tcg", "-machine",
-                   "virt-10.0,gic-version=3,secure=off,iommu=smmuv3,default-bus-bypass-iommu=off,acpi=off",
-                   "-cpu", "cortex-a53", "-m", "128", "-smp", "1", "-nodefaults",
-                   "-display", "none", "-no-reboot", "-nic", "none", "-monitor", "none",
+        fmt = flash(work, code, variables)
+        command = [str(qemu), *MACHINES["virt"].arguments(),
                    "-serial", "file:serial.log",
                    "-drive", "if=pflash,format=raw,readonly=on,unit=0,file=code.fd",
                    "-drive", f"if=pflash,format={fmt},unit=1,file=vars.fd",
@@ -123,35 +107,10 @@ def boot(qemu, resources, code, variables, disk, timeout, negative=False):
         return observe(command, work, timeout, negative)
 
 
-def identify(path):
-    print(f"SHA-256 {sha256(path.read_bytes()).hexdigest()}  {path}")
-
-
-def emulator(requested, output):
-    if requested is not None:
-        executable = shutil.which(requested)
-        if not executable:
-            raise SystemExit(f"Cannot find QEMU executable {requested!r}")
-        return Path(executable).resolve()
-    executable = shutil.which("qemu-system-aarch64")
-    if executable:
-        return Path(executable).resolve()
-    frameworks = UTM / "Frameworks"
-    engine = "qemu-aarch64-softmmu"
-    library = frameworks / (engine + ".framework") / engine
-    if not library.is_file():
-        raise SystemExit("Set QEMU_AARCH64 to qemu-system-aarch64")
-    identify(library)
-    wrapper = output / "utm-qemu"
-    subprocess.run(["clang", ROOT / "tools/utm.c", "-F", frameworks,
-                    "-framework", engine, "-Wl,-rpath," + str(frameworks),
-                    "-o", wrapper], check=True, timeout=30)
-    return wrapper
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--qemu", default=os.getenv("QEMU_AARCH64"))
+    parser.add_argument("--record", type=Path, help="write checked PL011 evidence")
+    parser.add_argument("--qemu")
     parser.add_argument("--code", type=Path)
     parser.add_argument("--vars", type=Path)
     parser.add_argument("--resources", type=Path)
@@ -167,38 +126,31 @@ def main():
     images = [port.output / "checkpoint.efi"]
     if args.negative:
         images.append(port.output / "invalid.efi")
-    inputs = []
+    images_to_boot = []
     for path in images:
         data = path.read_bytes()
         check_efi(data, port.cpu, path.name)
-        inputs.append(data)
+        images_to_boot.append((path, data))
 
-    code = BUILD / "firmware/edk2-aarch64-code.fd"
-    variables = BUILD / "firmware/edk2-aarch64-vars.fd"
-    # Avoid silently pairing half a local firmware kit with UTM's other half.
-    if not code.exists() and not variables.exists() and RESOURCES.is_dir():
-        code = RESOURCES / "edk2-aarch64-code.fd"
-        variables = RESOURCES / "edk2-arm-vars.fd"
-    code, variables = args.code or code, args.vars or variables
-    if code.parent == RESOURCES or variables.parent == RESOURCES:
-        with (UTM / "Info.plist").open("rb") as stream:
-            print("UTM firmware bundle", plistlib.load(stream)["CFBundleShortVersionString"])
-    identify(code)
-    identify(variables)
-    qemu = emulator(args.qemu, port.output)
-    identify(qemu)
-    subprocess.run([qemu, "--version"], check=True, timeout=10)
-    resources = args.resources or (RESOURCES if qemu.parent == port.output else None)
-
-    for path, data in zip(images, inputs):
+    engine = resolve(port.cpu.arch, port.output, args.qemu,
+                     args.resources, args.code, args.vars)
+    markers = []
+    for path, data in images_to_boot:
         negative = path.name == "invalid.efi"
         disk = disk_image(data, port.cpu.arch)
-        print(f"SHA-256 {sha256(data).hexdigest()}  {path}")
-        print(f"SHA-256 {sha256(disk).hexdigest()}  disk.raw")
+        if negative:
+            inputs.update(invalid_efi_sha256=sha256(data).hexdigest(),
+                          invalid_disk_sha256=sha256(disk).hexdigest())
+            print("Invalid handoff EFI", inputs["invalid_efi_sha256"], "disk", inputs["invalid_disk_sha256"])
+        else:
+            inputs = describe(engine, data, disk)
+        evidence(args.record, inputs, [])
         for attempt in range(1 if negative else 2):
             print(f"Boot {attempt + 1} of {path.name}")
-            serial = boot(qemu, resources, code, variables, disk, args.timeout, negative)
-            print(serial.decode("ascii"), end="")
+            serial = boot(*engine, disk, args.timeout, negative)
+            markers.append(serial.decode("ascii"))
+            print(markers[-1], end="")
+    evidence(args.record, inputs, markers)
 
 
 if __name__ == "__main__":
