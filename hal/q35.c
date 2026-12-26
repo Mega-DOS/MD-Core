@@ -10,6 +10,15 @@
 #include "board.h"
 #include "cpu.h"
 
+// The 128 MiB bank includes the PC legacy gap absent from the UEFI map.
+// OVMF also describes PCI configuration space and flash above RAM.
+// Neither aperture provides backing for a kernel allocation.
+const struct memory_profile board_memory = {
+    .banks = {{0, RAM_BYTES}},
+    .holes = {{0xa0000, 0x60000}},
+    .devices = {{0xe0000000, 0x10000000}, {0xffc00000, 0x400000}}
+};
+
 enum { COMMAND = 4, MEMORY = 2 };
 
 static void select_register(uint32_t function, unsigned offset) {

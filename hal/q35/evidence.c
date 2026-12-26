@@ -9,7 +9,7 @@
 #include "../hal.h"
 
 const struct surface *board_screen(const struct machine *state) { return &state->screen; }
-uint64_t board_free_pages(const struct machine *state) { return state->free_pages; }
+uint64_t board_free_pages(const struct machine *state) { return state->memory.free; }
 const char *board_disk_serial(const struct machine *state) { return state->dma.serial; }
 
 static void denied(const char *label, const struct dma_fault *fault) {
@@ -19,10 +19,10 @@ static void denied(const char *label, const struct dma_fault *fault) {
 }
 
 void board_status(const struct machine *state) {
-    text("Q35  RAM pages "); number(RAM_BYTES / PAGE, 10);
-    text("  conventional "); number(state->free_pages, 10);
-    text("  image "); number(state->image_pages, 10);
-    text("  retained "); number(RAM_BYTES / PAGE - state->image_pages - state->free_pages, 10);
+    text("Q35  RAM pages "); number(state->memory.total, 10);
+    text("  conventional "); number(state->memory.free, 10);
+    text("  image "); number(state->memory.image, 10);
+    text("  retained "); number(state->memory.retained, 10);
     cpu_translation_status(state);
     text("  COM1 IRQs "); number(serial_interrupts(), 10);
     text("\r\nNVMe BAR "); number(state->nvme_bar, 16);

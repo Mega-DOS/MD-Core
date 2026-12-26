@@ -84,6 +84,23 @@ the stack. Firmware can return straight to that address with its status
 in RAX. This matters for `firmware_map` too. Its fifth argument lives on
 the stack after the [four reserved argument slots](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention).
 
+## What survives the memory map
+
+[The decoder](../map.c) accepts complete version 1 descriptors with an
+eight-byte aligned stride large enough for the known prefix. It keeps
+runtime pages reserved even when a descriptor calls them conventional.
+The monitor reads the same saved bytes for `MAP`.
+
+The image owns the entire handoff, including the path copies and map
+buffer. It stays live for this boot. The Q35 ACPI root address is a
+record of discovery only. No later step follows firmware handles or
+reclaims tables, firmware stacks or queue storage based on that address.
+The private record expires at the [bootstrap boundary](https://github.com/Mega-DOS/MD-Design/blob/5451a303d4868f66b2612000a5c56ba2c9e86317/docs/specs/04-execution-abi.md#bootstrap-handoff)
+when we load a startup process or try a separately built kernel.
+
+See [physical accounting](../../microkernel/docs/README.md#read-a-line-of-map)
+for the board ranges, coverage checks and host fixtures.
+
 ## The first call on our own stack
 
 On success firmware returns to the C loader. From there, `enter` in [takeover.S](../../hal/x86_64/takeover.S)

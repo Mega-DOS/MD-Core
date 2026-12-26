@@ -1,0 +1,13 @@
+// boot/map.h  |  Decode the saved firmware map without calling firmware.
+//
+// Only the adapter interprets UEFI type numbers and runtime attributes.
+// The monitor may also display the raw fields. See docs/README.md.
+//
+// Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
+
+#pragma once
+#include "stage0.h"
+
+enum backing { CONVENTIONAL, LOADER, RETAINED, RESERVED, DEVICE };
+size_t map_count(const struct handoff *boot);
+enum backing map_entry(const struct handoff *boot, size_t index, struct region *out);

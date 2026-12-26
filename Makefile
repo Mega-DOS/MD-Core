@@ -10,7 +10,7 @@ ARCH ?= x86_64
 PLATFORM ?= q35
 export ARCH PLATFORM
 
-.PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process test-target
+.PHONY: build portable programs run display keyboard recovery artifacts dma native billy test test-display test-keys test-buffers test-transfer test-process test-target test-memory
 
 build:
 	python3 -B tools/build.py
@@ -50,13 +50,13 @@ test-display:
 	mkdir -p .build
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
 		hal/x86_64/presentation.c hal/q35/evidence.c display/tests/test_display.c display/text.c hal/video.c \
-		monitor/monitor.c monitor/hex.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
+		boot/map.c monitor/monitor.c monitor/hex.c monitor/disk.c monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-display
 	.build/test-display
 
 test-target:
 	python3 -B tools/program.py .build/fixtures
 	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
-		monitor/tests/test_target.c display/text.c monitor/monitor.c monitor/hex.c monitor/disk.c \
+		monitor/tests/test_target.c display/text.c boot/map.c monitor/monitor.c monitor/hex.c monitor/disk.c \
 		monitor/program.c monitor/buffers.c monitor/stream.c monitor/transfer.c -o .build/test-target
 	.build/test-target .build/fixtures/EXIT.EXE
 	for enabled in 0 1; do \
@@ -64,6 +64,12 @@ test-target:
 		monitor/tests/test_program.c monitor/program.c monitor/buffers.c -o .build/test-program && \
 		.build/test-program .build/fixtures/EXIT.EXE || exit 1; \
 	done
+
+test-memory:
+	mkdir -p .build
+	$(CLANG) -std=c23 -Wall -Wextra -Werror -DMD_STACK_BYTES=16384 \
+		microkernel/tests/test_memory.c microkernel/memory.c boot/map.c -o .build/test-memory
+	.build/test-memory
 
 test-keys:
 	mkdir -p .build
@@ -89,7 +95,7 @@ test-transfer:
 	.build/test-transfer
 	python3 -B tools/test_artifacts.py
 
-test: portable build programs test-display test-keys test-buffers test-transfer test-process test-target
+test: portable build programs test-display test-keys test-buffers test-transfer test-process test-target test-memory
 ifeq ($(shell uname -s),Darwin)
 	$(CLANG) -fobjc-arc -Wall -Wextra -Werror -fsyntax-only tools/mac_view.m
 endif

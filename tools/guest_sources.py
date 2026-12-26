@@ -8,6 +8,8 @@ Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 """
 
 PORTABLE = (
+    "boot/map.c",
+    "microkernel/memory.c",
     "display/text.c",
     "driver/nvme.c",
     "microkernel/process.c",
@@ -113,11 +115,9 @@ EXCEPTIONS = {
         "Remapping stays with the board.",
     ),
     "microkernel/start.c": (
-        "Microkernel accounting and Q35 board",
-        "Bounds the image by a zero-based Q35 RAM bank ending at 128 MiB "
-        "and requires a Q35 DMA proof before the prompt.",
-        "Supply board ranges and separate board startup. Test shared accounting "
-        "with nonzero RAM bases, holes and reserved pages.",
+        "Q35 bootstrap",
+        "Requires the armed monitor, board console, x64 protection and Q35 DMA proof.",
+        "Keep the Q35 startup sequence separate from shared physical accounting.",
     ),
     "monitor/disk.c": (
         "Monitor boot identity, Q35/OVMF route and GPT protocol",

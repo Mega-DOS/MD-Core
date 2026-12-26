@@ -45,10 +45,10 @@ BOARDS = {
             "hal/keyboard.c", "hal/nvme_probe.c", "hal/vtd.c"),
     "virt": (),
 }
-UEFI = ("boot/loader.c",)
+UEFI = ("boot/loader.c", "boot/map.c")
 # Selected for both CPU and board independently of their native entry
 # points. The inventory tracks remaining Stage 0 dependencies in these units.
-CORE = ("display/text.c", "hal/keys.c", "microkernel/start.c", "microkernel/process.c",
+CORE = ("microkernel/memory.c", "display/text.c", "hal/keys.c", "microkernel/start.c", "microkernel/process.c",
         "monitor/monitor.c", "monitor/stream.c", "monitor/transfer.c", "monitor/buffers.c",
         "monitor/hex.c", "monitor/disk.c", "monitor/program.c")
 

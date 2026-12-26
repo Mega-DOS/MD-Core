@@ -7,6 +7,7 @@
 
 #pragma once
 #include "console.h"
+#include "../microkernel/memory.h"
 #include "../display/surface.h"
 
 // One record per denied device write. Save both halves of the VT-d
@@ -27,7 +28,8 @@ struct dma_proof {
 // STATUS runs. The monitor reads the saved numbers without touching NVMe.
 struct machine {
     uint64_t cr3, nvme_bar;
-    uint32_t free_pages, image_pages, tables, nvme_cc;
+    struct ledger memory;
+    uint32_t tables, nvme_cc;
     uint16_t pci_before, pci_after;
     struct dma_proof dma;
     uint32_t video_bar;

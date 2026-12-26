@@ -40,7 +40,7 @@ Only the [built-in driver](../driver/docs/README.md) can request a new NVMe bind
   access. The HAL uses the pinned Q35 layout and does not parse ACPI yet.
 - Reserve the whole image including five physically backed guard slots. Keep
   firmware reservations, boot services storage, page tables and old queue
-  memory outside the native mapping. The RAM count assumes one 128 MiB bank
+  memory outside the native mapping. The [Q35 profile](docs/README.md#what-survives-the-memory-map) supplies one 128 MiB bank
   with the Q35 legacy holes charged to retained memory. No allocator runs.
 - While still on the firmware identity map, enumerate the single root bus.
   Allow the Q35 chipset, its empty SATA controller, one QEMU NVMe and

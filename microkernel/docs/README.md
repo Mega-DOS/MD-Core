@@ -18,7 +18,7 @@ operations. A failure such as an unknown device prevents the later calls.
 | --- | --- |
 | `serial_init` | Report a fatal error by polling the serial port before interrupts work. |
 | `install_exceptions` | Give the CPU a known place to go if an instruction faults. |
-| Check the handoff and call `account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
+| Check the handoff and call `memory_account` | Establish which image we received, whether the monitor is armed and how the memory totals fit together. |
 | `contain_devices` | Stop the inherited disk controller and check the optional VGA window while the firmware map is active. |
 | `prove_dma` | [Check device permissions](../../hal/docs/dma.md) on a fresh admin queue and stop the controller again. |
 | `protect_image` | Map the image, interrupt controllers and any [validated framebuffer](../../hal/docs/README.md#which-video-pages-are-safe). |
@@ -73,9 +73,23 @@ and [driver retirement](../../tools/check_storage.py).
 
 A **frame** is one physical chunk of RAM. A **page** is the corresponding
 unit of address translation. Both are 4 KiB here. Firmware groups consecutive
-frames into descriptors. `account` reads one descriptor at a time from the
+frames into descriptors. `memory_account` reads one descriptor at a time from the
 [handoff record](../../boot/stage0.h). It advances by the spacing firmware
 reported, which can exceed the part of the descriptor we understand.
+
+[The board](../../hal/q35.c) declares the RAM banks, holes and external
+apertures. On Q35 the 96 pages between `A0000` and `100000` stay charged
+even though the firmware map skips them. PCI configuration space and
+flash sit outside RAM. [Startup accounting](../memory.c) adds bank lengths
+to check 128 MiB. It checks ordered, nonoverlapping ranges and complete
+bank coverage before publishing the ledger. Only loader-owned bytes
+overlapping the actual image count as image pages. This includes the
+entire handoff, so the map buffer is never counted twice.
+
+Use `make test-memory` to repeat the [host cases](../tests/test_memory.c)
+at zero, at 4 GiB and across separated banks. Compare `MAP` and `STATUS`
+on the same guest. Conventional, image and retained pages must sum to
+32,768. Boot-services exit alone releases no page for reuse here.
 
 For example, the first run included this line in `MAP`.
 
@@ -114,9 +128,8 @@ before the next launch and can never be continued from the prompt.
 - **`unarmed or invalid handoff`** means the loader and kernel disagree on
   the record or the temporary boot did not arm the console.
 - **`memory map`** means a range was empty, out of order, overlapping,
-  misaligned or too large for the address calculation.
-- **`image ownership`** or **`image coverage`** means the kernel cannot
-  account for all image frames as loader storage.
+  misaligned or too large for the address calculation. It also covers
+  incomplete RAM coverage, invalid apertures and missing loader ownership.
 - **`unsupported PCI device`** comes from [q35.c](../../hal/q35.c).
   The second boot in `make test` deliberately adds a USB controller.
 - **`VT-d`** errors mean the remapping unit is absent, unsuitable or

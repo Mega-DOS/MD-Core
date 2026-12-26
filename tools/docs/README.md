@@ -70,7 +70,8 @@ test directories in display, HAL, microkernel and monitor. Headers
 participate through their including source. A new unit, a removed
 exception or overlapping classifications require an inventory update.
 
-The common set covers [Process](../../microkernel/docs/README.md#follow-a-process-result),
+The common set covers [UEFI decoding and accounting](../../microkernel/docs/README.md#read-a-line-of-map),
+[Process](../../microkernel/docs/README.md#follow-a-process-result),
 [NVMe protocol](../../driver/docs/README.md#what-belongs-in-user-support),
 bitmap text, key decoding, monitor buffers, hex input, byte streams,
 transfer framing, [command decisions and PE checks](../../monitor/docs/program.md#how-the-target-participates). Each compiles with the

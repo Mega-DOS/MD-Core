@@ -7,6 +7,7 @@
 // Mega-DOS contributors and OpenAI Codex. MIT, see LICENSE.
 
 #include "monitor.h"
+#include "../boot/map.h"
 #include "../microkernel/process.h"
 #include "target.h"
 #include "buffers.h"
@@ -93,7 +94,7 @@ static void report(const struct handoff *boot, const struct machine *state) {
     if (boot->have_current) number(boot->boot_current, 16);
     else text("absent");
     text("  image "); number(boot->image, 16);
-    text("  map entries "); number(boot->map_bytes / boot->stride, 10);
+    text("  map entries "); number(map_count(boot), 10);
     text("\r\nPhysical scratch "); number((uintptr_t)scratch, 16);
     text("-"); number((uintptr_t)scratch + sizeof scratch - 1, 16);
     text("\r\n");
@@ -112,9 +113,9 @@ static void memory_map(const struct handoff *boot) {
     text("Device path "); bytes(boot->device, boot->device_bytes);
     text("File path "); bytes(boot->file, boot->file_bytes);
     text("UEFI type  physical base  pages  attributes (hex)\r\n");
-    for (size_t i = 0; i < boot->map_bytes; i += boot->stride) {
+    for (size_t i = 0, count = map_count(boot); i < count; ++i) {
         struct region d;
-        __builtin_memcpy(&d, boot->map + i, sizeof d);
+        map_entry(boot, i, &d);
         number(d.type, 16); text("  "); number(d.base, 16);
         text("  "); number(d.pages, 16); text("  "); number(d.attributes, 16);
         text("\r\n");
