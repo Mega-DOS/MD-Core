@@ -48,8 +48,8 @@ def object_bytes(name):
             + code + abi + symbol + strings)
 
 
-def check_collection(data, members):
-    require(len(members) in (2, 3, 4) and 8 <= len(data) <= 128*1024 and
+def check_collection(data, members, limit=128*1024):
+    require(len(members) in (2, 3, 4) and 8 <= len(data) <= limit and
             unpack_from("<4sI", data) == (b"MDL0", len(members)), "Bad collection header")
     cursor = 8
     for i, obj in enumerate(members, 1):

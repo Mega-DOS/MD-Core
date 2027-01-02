@@ -189,10 +189,11 @@ before writing any byte.
   exact produced lengths. The [MDL0 stream](https://github.com/Mega-DOS/Buildchain/blob/ba70dc12cae6e768bca58ce7ad8830a08ce5cf11/experiments/ld/README.md#counted-input-for-the-core-experiment)
   starts with the four ASCII bytes `MDL0` and a little-endian 32-bit count.
   Each member has a little-endian 32-bit byte length followed immediately
-  by its bytes. The total must fit the destination and 128 KiB.
+  by its bytes. The total must fit the destination and 256 KiB.
 - A refusal leaves the destination and all sources unchanged. The command
-  charges no additional pages. A maximum-size destination occupies 32 of
-  the pool's 512 pages. Drop it when LD no longer needs it.
+  charges no additional pages. A maximum-size destination occupies 64 of
+  the pool's 512 pages: 256 KiB, or 32 pages more than the former ceiling.
+  Drop it when LD no longer needs it.
 
 Collection checks lengths and availability. LD checks the object format,
 ordinary role, ABI and symbol references. Both report input numbers from

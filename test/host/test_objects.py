@@ -4,7 +4,7 @@ See monitor/docs/operator.md. Mega-DOS contributors and OpenAI Codex. MIT.
 """
 
 from pathlib import Path
-from struct import unpack_from
+from struct import pack, unpack_from
 import unittest
 
 from monitor.tools.artifacts import frame
@@ -48,6 +48,16 @@ class Objects(unittest.TestCase):
                 check_collection(broken, members)
         with self.assertRaises(RuntimeError):
             check_collection(data, members[::-1])
+
+    def test_explicit_collection_limit(self):
+        members = (b"a"*131064, b"b"*131064)
+        data = b"MDL0" + pack("<I", 2) + b"".join(pack("<I", len(x))+x for x in members)
+        self.assertEqual(len(data), 256*1024)
+        with self.assertRaises(RuntimeError):
+            check_collection(data, members)
+        check_collection(data, members, limit=256*1024)
+        with self.assertRaises(RuntimeError):
+            check_collection(data, members, limit=256*1024-1)
 
     def test_reference_objects_and_images(self):
         self.assertEqual([len(object_bytes(k)) for k in "ABCDS"], [264, 162, 137, 162, 159])

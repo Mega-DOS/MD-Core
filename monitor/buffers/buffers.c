@@ -218,7 +218,7 @@ static void object_word(struct slot *s, size_t offset, uint32_t value) {
 }
 
 const char *buffer_objects(buffer_id output, const buffer_id *inputs, unsigned count, unsigned *bad) {
-    enum { LIMIT = 128 * 1024 };
+    enum { LIMIT = 256 * 1024 };
     *bad = 0;
     if (count < 2 || count > OBJECT_INPUTS) return "Expected two to four objects";
     struct slot *dest = resolve(output), *source[OBJECT_INPUTS];
@@ -236,7 +236,7 @@ const char *buffer_objects(buffer_id output, const buffer_id *inputs, unsigned c
             if (source[i] == source[j]) return "Repeated input";
         const struct buffer_info *b = &source[i]->info;
         if (b->state != COMPLETE || !b->length) return "Expected complete nonempty buffer";
-        if (b->length > LIMIT - total) return "Exceeds 128 KiB including framing";
+        if (b->length > LIMIT - total) return "Exceeds 256 KiB including framing";
         total += b->length;
     }
     *bad = 0;

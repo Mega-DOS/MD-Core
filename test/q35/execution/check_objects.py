@@ -10,7 +10,7 @@ import re
 from unittest.mock import patch
 
 from monitor.tools.artifacts import CHUNK, frame, packets
-from test.guest.probes.objects import CALLER, EDIT, HELPER, LARGE, LEGACY, THIRD
+from test.guest.probes.objects import CALLER, EDIT, HELPER, LARGE, LARGE_OVER, LEGACY, THIRD
 from test.q35.execution.check_compiler import ERROR, OK, get, put
 from test.q35.execution.check_streams import command
 from test.q35.execution.check_toolchain import Boot, incomplete, inventory
@@ -133,15 +133,31 @@ def exercise(boot):
             ("objects PACK A B C", "OBJECTS refused Exceeds buffer capacity")):
         refused(boot, line, reason)
     drop(port, "NIL")
-    # Generate the oversized object in the guest from a small data directive.
-    put(port, "BIGS", LARGE)
-    command(port, "create BIG 128K")
-    command(port, "create LOG 512")
-    boot.run("run AS BIGS BIG LOG")
-    require(re.search(rb"^BIG +130793 +131072 +COMPLETE", port.line(b"buffers"), re.M),
-            "Expected a one-byte aggregate overflow")
-    refused(boot, "objects PACK A BIG", "OBJECTS refused input 2 Exceeds 128 KiB including framing")
-    drop(port, "BIG", "BIGS", "LOG")
+    # Generate the 256 KiB boundary entirely in the guest from small data
+    # directives. The exact collection must publish; one extra member byte
+    # must leave every reservation unchanged.
+    for name, source, length in (("BIG1", LARGE, 130847), ("BIG2", LARGE, 130847),
+                                 ("OVER", LARGE_OVER, 130848)):
+        put(port, name+"S", source)
+        command(port, f"create {name} 128K")
+        command(port, "create LOG 512")
+        boot.run(f"run AS {name}S {name} LOG")
+        require(re.search(fr"^{name} +{length} +131072 +COMPLETE".encode(),
+                          port.line(b"buffers"), re.M), f"Wrong {name} object size")
+        drop(port, name+"S", "LOG")
+    command(port, "create LIMIT 256K")
+    command(port, "objects LIMIT A B BIG1 BIG2")
+    require(re.search(rb"^LIMIT +262144 +262144 +COMPLETE", port.line(b"buffers"), re.M),
+            "Exact 256 KiB collection did not publish")
+    big1 = get(port, "BIG1", folder/"BIG1.obj")
+    big2 = get(port, "BIG2", folder/"BIG2.obj")
+    exact = get(port, "LIMIT", folder/"limit-256k.mdl")
+    check_collection(exact, [object_bytes("A"), object_bytes("B"), big1, big2], limit=256*1024)
+    drop(port, "LIMIT")
+    command(port, "create LIMIT 256K")
+    refused(boot, "objects LIMIT A B BIG1 OVER",
+            "OBJECTS refused input 4 Exceeds 256 KiB including framing")
+    drop(port, "LIMIT", "BIG1", "BIG2", "OVER")
 
     # The Monitor owns completeness, while LD owns malformed object rejection.
     # Keep LD's failed destination around to exercise the next preflight.

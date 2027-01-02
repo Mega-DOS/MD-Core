@@ -162,7 +162,7 @@ def exercise(boot, tools):
         elif key == "O":
             command(port, "create PACK 128K")
             refused(boot, "objects PACK O H D G",
-                    "OBJECTS refused input 4 Exceeds 128 KiB including framing")
+                    "OBJECTS refused Exceeds buffer capacity")
             objects[key] = member(boot, key)
             require(24 + sum(len(objects[k]) for k in "OHDG") == LIMIT + 1, "Wrong overflow")
             drop(port, "PACK")

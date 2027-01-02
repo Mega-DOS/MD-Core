@@ -255,11 +255,11 @@ static void object_limit(unsigned count) {
     // Split the destination across a live page. The second member's length
     // crosses the first page boundary. Fill the pool before collecting.
     assert(!buffer_create("hole", "1") && !buffer_create("A", "4082"));
-    assert(!buffer_drop(buffer_find("hole")) && !buffer_create("OUT", "128K"));
+    assert(!buffer_drop(buffer_find("hole")) && !buffer_create("OUT", "256K"));
     // A fourth input adds eight length bytes and two one-byte payloads
-    // compared with the pair. Keep both framed totals exactly 128 KiB.
-    assert(!buffer_create("B", count == 4 ? "126964" : "126974"));
-    assert(!buffer_create("C", count == 4 ? "126965" : "126975"));
+    // compared with the pair. Keep both framed totals exactly 256 KiB.
+    assert(!buffer_create("B", count == 4 ? "258036" : "258046"));
+    assert(!buffer_create("C", count == 4 ? "258037" : "258047"));
     buffer_id a = buffer_find("A"), b = buffer_find("B"), c = buffer_find("C");
     buffer_id out = buffer_find("OUT"), ids[] = {a, b, 0, 0, 0};
     if (count == 4) {
@@ -276,25 +276,33 @@ static void object_limit(unsigned count) {
         assert(buffer_finish(ids[i], true));
     }
     unsigned bad;
-    assert(!buffer_create("SHORT", "131071"));
-    assert(buffer_objects(buffer_find("SHORT"), ids, count, &bad) && !bad);
+    assert(!buffer_create("SHORT", "262143"));
+    const char *error = buffer_objects(buffer_find("SHORT"), ids, count, &bad);
+    assert(error && !strcmp(error, "Exceeds buffer capacity") && !bad);
     assert(!put_hex(buffer_find("SHORT"), "-"));
-    assert(buffer_objects(out, (buffer_id[]){a, buffer_find("SHORT")}, 2, &bad) && bad == 2);
+    error = buffer_objects(out, (buffer_id[]){a, buffer_find("SHORT")}, 2, &bad);
+    assert(error && !strcmp(error, "Expected complete nonempty buffer") && bad == 2);
     ids[count-1] = c;
-    assert(buffer_objects(out, ids, count, &bad) && bad == count);
+    error = buffer_objects(out, ids, count, &bad);
+    assert(error && !strcmp(error, "Exceeds 256 KiB including framing") && bad == count);
     ids[count-1] = a;
-    assert(buffer_objects(out, ids, count, &bad) && bad == count);
+    error = buffer_objects(out, ids, count, &bad);
+    assert(error && !strcmp(error, "Repeated input") && bad == count);
     ids[count-1] = out;
-    assert(buffer_objects(out, ids, count, &bad) && bad == count);
+    error = buffer_objects(out, ids, count, &bad);
+    assert(error && !strcmp(error, "Aliases destination") && bad == count);
     ids[count-1] = b;
-    assert(buffer_pin(b, true) && buffer_objects(out, ids, count, &bad) && bad == count);
+    assert(buffer_pin(b, true));
+    error = buffer_objects(out, ids, count, &bad);
+    assert(error && !strcmp(error, "Expected complete nonempty buffer") && bad == count);
     assert(buffer_pin(b, false));
+    size_t length;
+    assert(!strcmp(buffer_export(out, false, &length), "Buffer is empty"));
     char remaining[32];
     snprintf(remaining, sizeof remaining, "%zu", buffer_free_bytes());
     assert(!buffer_create("FILL", remaining) && !buffer_free_bytes());
     assert(!buffer_objects(out, ids, count, &bad));
-    size_t length;
-    assert(!buffer_export(out, false, &length) && length == 128*1024);
+    assert(!buffer_export(out, false, &length) && length == 256*1024);
     const uint8_t header[] = {'M','D','L','0', (uint8_t)count, 0,0,0};
     for (size_t i = 0; i < sizeof header; ++i) {
         uint8_t byte;

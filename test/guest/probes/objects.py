@@ -27,6 +27,8 @@ helper:
 THIRD = b".role program\n.text\nretq\n"
 EDIT = HELPER.replace(b"42", b"43")
 LEGACY = b".text\n.globl program_main\nprogram_main:\n movq $42, %rax\n retq\n"
-# 202 bytes of headers, code and metadata plus the data bytes. With
-# CALLER (264 bytes) and 16 framing bytes, the pair exceeds 128 KiB by one.
-LARGE = HELPER + b".data\n.zero 130591\n"
+# Each object has 202 bytes of headers, code and metadata in addition to
+# the data bytes. Two LARGE objects, CALLER (264), HELPER (162) and the
+# 24-byte four-member framing total exactly 256 KiB. LARGE_OVER adds one.
+LARGE = HELPER + b".data\n.zero 130645\n"
+LARGE_OVER = HELPER + b".data\n.zero 130646\n"
